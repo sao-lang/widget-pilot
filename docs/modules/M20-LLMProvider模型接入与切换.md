@@ -1069,3 +1069,13 @@ embedding_active: "emb_a"             # 当前激活 embedding；切换必须走
 - 实现 `EmbeddingPort.embed()/similarity()` 与 `RerankPort.rerank()`（真实 embed/rerank 端点），由装配层注入 `RetrievalService`。
 - 注入后置 `vector_available=True`，并把 `hybrid_search._SNAPSHOT_VERSIONS["embedding"/"rerank"]` 替换为真实端点版本（写进 `retrieval_snapshot`）。
 - 切换评测以 M19 回归矩阵为门禁；解除条件与实测证据见 `docs/modules/M10-模型依赖与测试缺口标注.md` §4。
+
+### 附：M10 公共语料脱敏 NER 端点接线约定（2026-11-25，用户拍板 A，见 ADR-019）
+
+> 用户已拍板：M10 的 D-1 脱敏残留（无显式标签的自由文本姓名/地址，正则无法枚举）走**路径 A：接 NER 模型**，否决「只入库结构化字段」。本轮只登记、不实现；M20 提供 NER Provider 时遵守：
+- **追加层而非替代**：NER 在 `redact_text()` 的 7 段规则掩码 + 命中即 REJECT 之后工作，只处理「已过规则」文本；不削弱第一道硬门禁（ADR-019 §4.1）。
+- **端口化 + fail-fast**：定义 `NerPort`（识别 PERSON/LOCATION/ORG + 返回 span），由 M20 Provider 注入；生产缺端点 fail-fast，禁 fake；测试 mock 放 `tests/support/`（同 `EmbeddingPort`/`RerankPort` 纪律）。
+- **真值校验二次确认**：沿用 M06 `is_valid_pii` 口径对识别结果做确认，避免误掩（ADR-019 §4.3）。
+- **版本绑定**：NER 模型/版本写进 `hybrid_search._SNAPSHOT_VERSIONS`（与 embedding/rerank 并列），模型变更触发 M10 索引/快照升版，保证 I5 同快照结果一致（ADR-019 §4.4）。
+- **审计留证**：NER 掩码命中记入 D-1 入库审计（复用 M04 `PgAuditLedger`）；唤醒测试用「无标签姓名/地址 → 被掩码 → 未落原文」回放（ADR-019 §4.5/§5）。
+- 解除条件与证据见 `ADR-019` §5 与 `docs/modules/M10-模型依赖与测试缺口标注.md`「D-1 脱敏残留限制」。
