@@ -39,12 +39,12 @@ def _case(assertions: list[Assertion], **kw: object) -> EvalCaseV2:
 
 
 def _ok_result(**kw: object) -> TrajectoryResult:
-    base = dict(
-        terminal_kind="DONE", reason_code="OK", first_failed_segment="",
-        repair_count=0, spec_valid=True, grid="2x2", widget_type="clock",
-        sandbox_all_pass=True, contract_check_pass=True, seq_contiguous=True,
-        trace_hash_chain_ok=True, tokens_used=500,
-    )
+    base: dict[str, object] = {
+        "terminal_kind": "DONE", "reason_code": "OK", "first_failed_segment": "",
+        "repair_count": 0, "spec_valid": True, "grid": "2x2", "widget_type": "clock",
+        "sandbox_all_pass": True, "contract_check_pass": True, "seq_contiguous": True,
+        "trace_hash_chain_ok": True, "tokens_used": 500,
+    }
     base.update(kw)
     return TrajectoryResult(**base)
 

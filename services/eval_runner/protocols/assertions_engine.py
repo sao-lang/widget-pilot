@@ -178,7 +178,6 @@ def dry_run(case: EvalCaseV2) -> DryRunReport:
 
 __all__ = [
     "AssertionResult",
-    "SandboxClient",
     "TrajectoryResult",
     "dry_run",
     "run_assertions",

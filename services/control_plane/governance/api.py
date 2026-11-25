@@ -63,9 +63,12 @@ def register_governance_routes(
     alerts: PgAlertStore,
     audit: PgAuditLedger,
     current_user: Callable[[str | None], UserRow],
+    dsn: str = "",
 ) -> None:
-    """挂 M11 治理路由（current_user 为 create_app 的 JWT 闭包）。"""
+    """挂 M11 治理路由（current_user 为 create_app 的 JWT 闭包；dsn 供指标趋势聚合）。"""
     from fastapi import Depends
+
+    from services.control_plane.governance.metrics_trends import metrics_trends
 
     CurrentUser = Depends(current_user)
 
@@ -116,3 +119,21 @@ def register_governance_routes(
                 for r in rows
             ]
         })
+
+    @app.get("/api/metrics/trends")
+    def metrics_trends_route(
+        metric: str,
+        range: str = "7d",
+        user: UserRow = CurrentUser,
+    ) -> ApiEnvelope:
+        """指标趋势（M11 §9.4 SLO 面 / M17 MetricChart 数据源）。
+
+        权限沿用治理面（curator/admin）：跨会话聚合指标仅治理角色可见；
+        user 归属限定聚合范围（只聚合本人数据 + 管理员视角待基线 Q2）。
+        """
+        _require_curator(user)
+        try:
+            trends = metrics_trends(dsn, str(user.id), metric, range)
+        except ValueError as exc:
+            raise HTTPException(400, {"code": "INPUT_INVALID", "message": str(exc)}) from exc
+        return _envelope(trends)

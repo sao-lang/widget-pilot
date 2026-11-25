@@ -10,6 +10,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import ReasoningPanel from "./components/ReasoningPanel.tsx";
 import TurnBranchPanel, { type BranchInfo } from "./components/TurnBranchPanel.tsx";
 import TracePage from "./trace/TracePage.tsx";
+import MetricsTrendPage from "./metrics/MetricsTrendPage.tsx";
 import {
   type AgentEventLike,
   type SessionViewState,
@@ -35,7 +36,10 @@ interface TurnRow {
 
 export default function App() {
   // M18 最小接线：URL ?traceId= 存在时整页渲染链路追踪（不动下方会话渲染分支）
-  const traceId = new URLSearchParams(window.location.search).get("traceId");
+  // M11 趋势看板：URL ?view=metrics 时整页渲染指标趋势（M17 MetricChart 复用）
+  const urlParams = new URLSearchParams(window.location.search);
+  const traceId = urlParams.get("traceId");
+  const showMetrics = urlParams.get("view") === "metrics";
   const [sessions, setSessions] = useState<SessionRow[]>([]);
   const [sessionId, setSessionId] = useState<string>("");
   const [view, setView] = useState<SessionViewState>(() => createSessionView(""));
@@ -148,6 +152,7 @@ export default function App() {
   useEffect(() => { void loadBranches(); }, [loadBranches]);
 
   if (traceId) return <TracePage traceId={traceId} />;
+  if (showMetrics) return <MetricsTrendPage />;
 
   const editTurn = async (turnId: string, description: string) => {
     const resp = await fetch(

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
+from typing import Self
 from uuid import uuid4
 
 from sqlalchemy.orm import Session, sessionmaker
@@ -57,7 +58,7 @@ class _PgSpan:
         self._start_ts: datetime | None = None
         self._ctx: tuple[str, str, str] | None = None
 
-    def __enter__(self) -> _PgSpan:
+    def __enter__(self) -> Self:
         self._start_ts = datetime.now(UTC)
         self._ctx = run_trace_context.get()
         return self
@@ -66,17 +67,16 @@ class _PgSpan:
         """写一个 span 属性（如 CALL_MODEL 的 tokens）。"""
         self._attrs[key] = value
 
-    def __exit__(  # noqa: ANN001
+    def __exit__(
         self,
         exc_type: type[BaseException] | None,
         exc_value: BaseException | None,
-        traceback: BaseException | None,
+        traceback: object,
     ) -> None:
         """落一行 trace_span；上下文缺席 / 写库失败均不打挂业务。
 
         traceback 参数为 Span 协议签名载体（异常信息已在 attrs["error"] 落证）。
         """
-        del traceback
         if self._ctx is None:
             return  # 无归属上下文（run() 之外直接调 tracer）→ 丢弃，不编造
         session_id, run_id, trace_id = self._ctx

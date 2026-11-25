@@ -320,6 +320,7 @@ def create_app(
         register_governance_routes(
             app, governance_stores.kill, governance_stores.alerts,
             governance_stores.audit, current_user,
+            dsn=trace_dsn or "",
         )
     # M18 trace 只读端点（§4.1；dsn 缺省不挂载——无 trace 数据源的部署形态）。
     if trace_dsn:

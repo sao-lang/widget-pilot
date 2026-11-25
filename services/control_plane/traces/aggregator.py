@@ -141,7 +141,6 @@ def _derive_pipeline(
 ) -> list[PipelineNodeModel]:
     """14 步管线节点状态派生（证据齐全才 OK，缺证据 SKIPPED，不发明状态，I7）。"""
     kinds = {e.kind for e in events}
-    span_names = {s.segment for s in spans}
     error_kinds = {e.seq for e in events if e.kind == "error"}
     repair_seqs = {s.seq for s in spans if s.segment == "REPAIR"}
     denied = any(h.decision not in ("OK", "PASS", "ALLOWED", "") for h in hits)
