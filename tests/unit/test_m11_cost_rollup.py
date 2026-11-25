@@ -21,7 +21,8 @@ def _entry(tier: str, tokens: int, sid: str = "s-1", run: str = "r-1") -> CostEn
     return CostEntry(
         run_id=run, session_id=sid, user_id="u-1", model_tier=tier,
         tokens=tokens, iterations=2, tool_calls=1, sandbox_minutes=1.5,
-        repro_fingerprint="fp", created_at=datetime(2026, 1, 1, tzinfo=UTC),
+        repro_fingerprint="fp", generation_path="llm-only",
+        created_at=datetime(2026, 1, 1, tzinfo=UTC),
     )
 
 

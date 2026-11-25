@@ -41,7 +41,8 @@ class TestM11Runtime:
         entry = CostEntry(
             run_id="r-1", session_id="s-1", user_id="u-1", model_tier="cheap",
             tokens=5, iterations=1, tool_calls=0, sandbox_minutes=0.0,
-            repro_fingerprint="fp", created_at=datetime.now(UTC),
+            repro_fingerprint="fp", generation_path="llm-only",
+            created_at=datetime.now(UTC),
         )
         # 注入超阈值成本（P95=15 > 默认 10）→ 告警必带 traceId+runbook
         high_cost = replace(entry, run_id="r-2", tokens=15)
