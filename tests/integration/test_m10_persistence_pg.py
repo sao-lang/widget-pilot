@@ -9,7 +9,7 @@ import pytest
 from services.retriever.persistence import PgM10Persistence
 from tests.support.pg import pg_available, pg_connection, pg_execute
 
-PG_DSN = "postgresql://widgetpilot:widgetpilot_dev@127.0.0.1:5432/widgetpilot_m10m11"
+PG_DSN = "postgresql://widgetpilot:widgetpilot_dev@127.0.0.1:5432/widgetpilot"
 
 
 @pytest.mark.skipif(not pg_available(PG_DSN), reason="PG 未就绪")

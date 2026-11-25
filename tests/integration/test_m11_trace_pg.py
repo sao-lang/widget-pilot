@@ -9,7 +9,7 @@ import pytest
 from services.control_plane.observability.trace import TraceCollector
 from tests.support.pg import pg_available, pg_connection, pg_execute
 
-PG_DSN = "postgresql://widgetpilot:widgetpilot_dev@127.0.0.1:5432/widgetpilot_m10m11"
+PG_DSN = "postgresql://widgetpilot:widgetpilot_dev@127.0.0.1:5432/widgetpilot"
 
 
 @pytest.mark.skipif(not pg_available(PG_DSN), reason="PG 未就绪")
@@ -19,7 +19,7 @@ class TestTraceCollector:
     @pytest.fixture(autouse=True)
     def clean(self) -> None:
         with pg_connection(PG_DSN) as conn:
-            pg_execute(conn, "TRUNCATE agent_event_mirror, trace_span")
+            pg_execute(conn, "TRUNCATE agent_event_history, trace_span")
 
     def test_ingest_span_and_replay_events_by_seq(self) -> None:
         collector = TraceCollector(PG_DSN)
@@ -31,9 +31,9 @@ class TestTraceCollector:
         assert events[1]["kind"] == "routing"
 
     def test_mirror_is_idempotent_on_same_session_seq(self) -> None:
+        """统一历史表后与 ADR-008 同语义：同 (session_id, seq) 冲突跳过不重复落行。"""
         collector = TraceCollector(PG_DSN)
         collector.mirror_event(1, "s-x", "r-x", "run", {}, "t-x")
-        from sqlalchemy.exc import IntegrityError
-
-        with pytest.raises(IntegrityError):
-            collector.mirror_event(1, "s-x", "r-x", "run", {}, "t-x")  # 唯一约束拒绝重复
+        collector.mirror_event(1, "s-x", "r-x", "run", {}, "t-x")  # on_conflict_do_nothing 幂等
+        events = collector.replay_session("s-x")
+        assert len(events) == 1  # 不报错、不重复落行

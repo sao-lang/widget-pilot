@@ -584,6 +584,8 @@ class AgentEventHistoryRow(Base):
     """ADR-008 §7A.3 历史事件（迁移 0020）：PK(session_id, seq)，JSONB payload。
 
     只落 L1/L2 受控摘要；原始 CoT 在 adapter 边界已剥离，不入库。
+    2026-11-26 合并收敛：原 M11 `agent_event_mirror`（迁移 0023 建、0024 删）
+    与本表重复存储同一事件流，已统一到本表（TraceCollector 同表写入）。
     """
 
     __tablename__ = "agent_event_history"
@@ -669,23 +671,6 @@ class EvalRun(Base):
     state: Mapped[str] = mapped_column(Text, nullable=False, server_default="QUEUED")
     report_ref: Mapped[str | None] = mapped_column(Text, nullable=True)
     gate_verdict: Mapped[str | None] = mapped_column(Text, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(_TzDateTime, nullable=False, server_default=func.now())
-
-
-class AgentEventMirror(Base):
-    """M11 agent_event PG 镜像（ADR-008 §7A 双写，fail-closed）。"""
-
-    __tablename__ = "agent_event_mirror"
-    __table_args__ = (Index("ix_agent_event_mirror_session_seq", "session_id", "seq"),)
-
-    row_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
-    seq: Mapped[int] = mapped_column(BigInteger, nullable=False)
-    session_id: Mapped[str] = mapped_column(Text, nullable=False)
-    run_id: Mapped[str] = mapped_column(Text, nullable=False)
-    kind: Mapped[str] = mapped_column(Text, nullable=False)
-    phase: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
-    payload: Mapped[JsonValue] = mapped_column(JSONB, nullable=False, server_default="{}")
-    trace_id: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
     created_at: Mapped[datetime] = mapped_column(_TzDateTime, nullable=False, server_default=func.now())
 
 
