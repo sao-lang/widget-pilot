@@ -83,7 +83,7 @@ from services.control_plane.sessions.service import (
     SessionError,
     SessionService,
 )
-from services.control_plane.sessions.sse import EventTailPort, EventWindow
+from services.control_plane.sessions.sse import EventTailPort, EventWindow, SSEEvent
 from services.control_plane.sessions.stores import SessionRow, SessionStore
 from services.guardrails.grid_resolver import resolve_grid
 from services.orchestrator.memory.ports import PreferenceStorePort
@@ -494,6 +494,7 @@ def create_app(
                 forked = branch_service.fork(
                     task_id, turn_id=turn_id, description=req.description,
                     user_id=user.id, allowed=allowed,
+                    session_id=session_id,  # 复审 Round1 B2：多任务时 task_id != session_id
                 )
             except PermissionError as exc:
                 raise HTTPException(status.HTTP_403_FORBIDDEN, _CODE_FORBIDDEN) from exc
@@ -757,13 +758,26 @@ def create_app(
         except SessionError as exc:
             raise HTTPException(status.HTTP_404_NOT_FOUND, _CODE_INPUT_INVALID) from exc
 
+        def _frame(event: SSEEvent) -> str:
+            """把一条 SSEEvent 编码为帧；有 branchId 时挂保留键供前端归约（复审修复）。"""
+            payload = event["payload"]
+            branch = event.get("branchId")
+            # 仅分支事件注入保留键；N=1 无分支事件 data 形状零回归。
+            if isinstance(branch, str) and branch and isinstance(payload, dict):
+                data_obj = {**payload, "__branchId": branch}
+            else:
+                data_obj = payload
+            return (
+                f"id: {event['seq']}\nevent: {event['kind']}\n"
+                f"data: {json.dumps(data_obj, default=str)}\n\n"
+            )
+
         def frames() -> Iterator[str]:
             """生成 SSE 帧：回放存量 → （有 tail 时）XREAD tail → 周期心跳。"""
             emitted_seq = last_event_id or 0
             for event in events.since(emitted_seq, session_id):
-                payload = json.dumps(event["payload"], default=str)
-                yield f"id: {event['seq']}\nevent: {event['kind']}\ndata: {payload}\n\n"
-                emitted_seq = max(emitted_seq, event["seq"])
+                yield _frame(event)
+                emitted_seq = max(int(event["seq"]), emitted_seq)
             if event_tail is None:
                 # 有限窗口部署形态：真实 RedisEventSource 发完 + 心跳即关（§4.5）
                 yield ": keepalive\n\n"
@@ -779,11 +793,10 @@ def create_app(
                     idle_ticks = 0
                     for stream_id, event in batch:
                         last_id = stream_id
-                        if event["seq"] <= emitted_seq:
+                        if int(event["seq"]) <= emitted_seq:
                             continue  # 回放已发，去重
-                        payload = json.dumps(event["payload"], default=str)
-                        yield f"id: {event['seq']}\nevent: {event['kind']}\ndata: {payload}\n\n"
-                        emitted_seq = event["seq"]
+                        yield _frame(event)
+                        emitted_seq = int(event["seq"])
                         frame_count += 1
                 else:
                     idle_ticks += 1

@@ -43,6 +43,8 @@ class ReasoningSink(Protocol):
         *,
         task_id: str | None = None,
         branch_id: str | None = None,
+        session_id: str = "",
+        run_id: str = "",
     ) -> None: ...
 
 
@@ -64,9 +66,13 @@ class ReasoningEmitter:
         *,
         task_id: str | None = None,
         branch_id: str | None = None,
+        session_id: str = "",
+        run_id: str = "",
     ) -> None:
+        # 复审修复（BLOCKER）：原写死 run_id="" 使 segment_id 恒为 ":harness:{stage}"，
+        # 多轮同 stage 的前端按段聚合被合并成一段。真实 run_id 由 dispatcher 透传。
         event: ReasoningEvent = self._policy.harness(
-            text=text, stage=stage, run_id="", session_id="", seq=0
+            text=text, stage=stage, run_id=run_id, session_id=session_id, seq=0
         )
         self._emitter.emit(
             "reasoning", event.to_payload(), task_id=task_id, branch_id=branch_id

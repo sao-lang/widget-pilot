@@ -205,17 +205,20 @@ class SSEWindow:
         self._window_n = window_n
         self._events: list[SSEEvent] = []
 
-    def emit(self, seq: int, kind: str, payload: JsonValue) -> None:
+    def emit(self, seq: int, kind: str, payload: JsonValue, branch_id: str | None = None) -> None:
         """追加一条事件并裁剪超出窗口的旧事件（保留最近 N 条）。
 
         Args:
             seq: 会话内递增序号（由调用方保证连续、无重复）。
             kind: 事件类型（AgentEventKind 值）。
             payload: 事件载荷，JSON 兼容。
+            branch_id: ADR-012 复审：可选的分支归因，下发给 SSEEvent.branchId。
 
         超窗的旧事件由上层拉快照补（§4.5），这里直接丢弃不占内存。
         """
-        self._events.append({"seq": seq, "kind": kind, "payload": payload})
+        self._events.append(
+            {"seq": seq, "kind": kind, "payload": payload, "branchId": branch_id}
+        )
         # 窗口裁剪：只保留最后 N 条，超窗的旧事件由上层拉快照补（§4.5）
         if len(self._events) > self._window_n:
             self._events = self._events[-self._window_n :]

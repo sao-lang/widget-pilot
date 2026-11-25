@@ -67,6 +67,26 @@ def downgrade() -> None:
     names = {c["name"] for c in insp.get_unique_constraints(_TURN)}
     if _NEW_UQ in names:
         op.drop_constraint(_NEW_UQ, _TURN, type_="unique")
+    # 复审修复（BLOCKER）：回退到无分支形态前必须归并分叉数据，否则同 (task_id, turn_index)
+    # 在多个 branch 重复，重建旧唯一约束直接违反、downgrade→upgrade 闭环不可达。
+    # 语义：分支是 ADR-012 引入的分叉产物，回退即丢弃非 main 分支；main 分支轮与根任务保留。
+    # 顺序：先删非 main 分支的 task_turn（释放引用），再删分支 generation_task 行。
+    if _has_column(insp, _TURN, "branch_id"):
+        op.execute(
+            sa.text(
+                "DELETE FROM task_turn WHERE branch_id IS DISTINCT FROM 'main'"
+            )
+        )
+    if _has_column(insp, _TASK, "root_task_id"):
+        # 复审 Round1 B1：只删真正的分支行（root_task_id 指向另一个任务）。
+        # 普通任务的 root_task_id 可能为 NULL（create_many 不写该列），
+        # 用 IS DISTINCT FROM id 会把 NULL 也算作分支而误删全部普通任务。
+        op.execute(
+            sa.text(
+                "DELETE FROM generation_task "
+                "WHERE root_task_id IS NOT NULL AND root_task_id <> id"
+            )
+        )
     if _OLD_UQ not in names:
         op.create_unique_constraint(_OLD_UQ, _TURN, ["task_id", "turn_index"])
     if _has_column(insp, _TURN, "parent_turn_id"):

@@ -83,13 +83,22 @@ def test_branch_endpoints_mounted():
 
 
 def test_migration_0021_structure():
-    """迁移 0021 存在：branch 列 + 唯一约束变更 + 存量回填（静态结构核对）。"""
+    """迁移 0021 可被导入且 revision 链正确（非行为测试；行为闭环见真 PG 集成用例）。
+
+    复审修复：原纯字符串包含断言无法证明迁移可执行。此处改为 import 模块校验
+    revision 符号为真、模块可加载；真实 upgrade→downgrade→upgrade 行为由
+    tests/integration/test_adr012_branch_pg.py::test_migration_downgrade_roundtrip 覆盖。
+    """
+    import importlib.util
     from pathlib import Path
 
     mig = Path("services/control_plane/migrations/versions/0021_turn_branch.py")
     assert mig.exists()
-    text = mig.read_text(encoding="utf-8")
-    assert 'revision = "0021_turn_branch"' in text
-    assert 'down_revision = "0020_agent_event_history"' in text
-    assert "active_branch_id" in text and "branch_id" in text and "parent_turn_id" in text
-    assert "uq_task_turn_task_turn" in text  # 旧约束删除
+    spec = importlib.util.spec_from_file_location("_m0021", mig)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    assert mod.revision == "0021_turn_branch"
+    assert mod.down_revision == "0020_agent_event_history"
+    assert callable(mod.upgrade) and callable(mod.downgrade)

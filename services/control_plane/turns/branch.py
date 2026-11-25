@@ -15,6 +15,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from hashlib import sha256
 from typing import Protocol, runtime_checkable
+from uuid import uuid4
 
 
 @dataclass(frozen=True)
@@ -72,8 +73,11 @@ class BranchPort(Protocol):
 
     def get_turn(
         self, task_id: str, turn_id: str
-    ) -> tuple[str, int, str, str | None, str, str | None] | None:
-        """按真实 turn_id 读分叉点：(id, turn_index, branch, bundle_ref, state, intent)。"""
+    ) -> tuple[str, int, str, str | None, str, str | None, str | None] | None:
+        """按真实 turn_id 读分叉点：(id, turn_index, branch, bundle_ref, state, intent, fact_ref)。
+
+        复审修复：第 7 项 fact_summary_ref 为分叉点事实快照，供新一轮回灌；旧分支不受影响。
+        """
         ...
 
     def branches(self, task_id: str) -> list[Branch]:
@@ -145,6 +149,7 @@ class BranchService:
         description: str,
         user_id: str,
         allowed: bool = True,
+        session_id: str | None = None,
     ) -> ForkResult:
         """从历史 turn（真实 UUID 锚点）分叉新分支，恢复快照后追加编辑轮。"""
         if self._store.owner(task_id) != user_id:
@@ -159,7 +164,10 @@ class BranchService:
             self._audit.record("TURN_EDIT_REJECT", user_id, task_id, "turn_not_found")
             raise ValueError(f"turn not found: {task_id}:{turn_id}")
 
-        found_id, turn_index, _branch_at, bundle_ref, state_at_turn, _intent = turn
+        (
+            found_id, turn_index, _branch_at, bundle_ref, state_at_turn,
+            _intent, fact_ref,
+        ) = turn
         idem = sha256(f"{task_id}:{turn_id}:{description}".encode()).hexdigest()
         if idem in self._idem:
             return self._idem[idem]
@@ -173,27 +181,40 @@ class BranchService:
         new_index = self._store.append_turn(
             task_id, new_branch.branch_id, description,
             parent_turn_id=found_id, bundle_ref=bundle_ref,
+            fact_summary_ref=fact_ref,
         )
         # B5/R2：新轮已追加→分支 head 态为 RUNNING，重新激活把会话指针同步到 RUNNING；
         # 否则会话停在分叉点的 COMPLETED，worker complete() 会因非 RUNNING 抛 ConflictError。
         self._store.activate(task_id, new_branch.branch_id)
         self._audit.record("TURN_EDIT_FORK", user_id, task_id, f"turn={found_id}")
-        run_id = ""
+        # 复审修复（BLOCKER）：run_id 必须是真实 uuid4 业务 id。
+        # 原实现拿 enqueuer 返回的 Redis Stream message id 当 run_id 且 payload 无 run_id 字段，
+        # 导致 dispatcher 读到空串，checkpoint/cost 落入同一空命名空间污染分支隔离。
+        run_id = str(uuid4())
+        # 复审 Round1 B2：session_id 必须是真实会话 id（多任务场景 task_id != session_id）。
+        # 原写死 task_id 使分支事件的 Redis stream key 落到 task id，前端订阅真实
+        # session stream 永远收不到本轮修复的 branchId 归因。
+        payload: dict[str, str | list[str] | None] = {
+            "session_id": session_id or task_id,
+            "user_id": user_id,
+            "run_id": run_id,
+            "description": description,
+            "task_id": task_id,
+            "target_task_id": task_id,
+            "branch_id": new_branch.branch_id,
+            "parent_turn_id": found_id,
+            # 复审修复（BLOCKER）：回灌分叉点真实 fact 快照；原写死空串使回退语义失真。
+            "fact_summary_ref": fact_ref or "",
+            # 复审修复（BLOCKER）：fork 已预置轮 index；dispatcher 分支场景复用，
+            # 不再对 root task 另分配（否则两套 turn_index + id 产生两行、污染 root head）。
+            "turn_index": str(new_index),
+        }
         if self._enqueuer is not None:
             # ADR-012 §6 步骤3：新一轮复用编排流程（分支归因随 Task 透传）
-            run_id = self._enqueuer({
-                "session_id": task_id,
-                "user_id": user_id,
-                "description": description,
-                "task_id": task_id,
-                "target_task_id": task_id,
-                "branch_id": new_branch.branch_id,
-                "parent_turn_id": found_id,
-                "fact_summary_ref": "",
-            })
+            self._enqueuer(payload)
         result = ForkResult(
             branch_id=new_branch.branch_id, new_turn_index=new_index,
-            run_id=run_id or f"run-{new_branch.branch_id}-{new_index}",
+            run_id=run_id,
             state="RUNNING", forked_from_turn_id=found_id,
         )
         self._idem[idem] = result

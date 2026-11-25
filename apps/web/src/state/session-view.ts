@@ -152,8 +152,16 @@ export function attachSseListeners(
     } catch {
       return; // 坏帧忽略（前端按未知 kind 忽略纪律）
     }
+    // ADR-012 复审修复：从 payload 顶层提取分支归因保留键，还原纯 payload。
+    let branchId: string | undefined;
+    if (isRecord(payload) && typeof payload["__branchId"] === "string") {
+      branchId = payload["__branchId"] as string;
+      const { __branchId: _drop, ...rest } = payload;
+      void _drop;
+      payload = rest;
+    }
     const seq = Number(ev.lastEventId) || lastSeqOf() + 1;
-    onEvent({ seq, kind, payload });
+    onEvent({ seq, kind, payload, branchId });
   };
   for (const kind of KNOWN_KINDS) {
     source.addEventListener(kind, handler(kind));

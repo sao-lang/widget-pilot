@@ -26,6 +26,7 @@ class _Turn:
     branch_id: str = "main"
     bundle_ref: str | None = None
     state: str = "PENDING"
+    fact_summary_ref: str | None = None
 
 
 class FakeBranchPort:
@@ -58,10 +59,11 @@ class FakeBranchPort:
     def owner(self, task_id: str) -> str:
         return self.owner_id
 
-    def get_turn(self, task_id: str, turn_id: str) -> tuple[str, int, str, str | None, str, str | None] | None:
+    def get_turn(self, task_id: str, turn_id: str) -> tuple[str, int, str, str | None, str, str | None, str | None] | None:
         for t in self._turns:
             if t.id == turn_id:
-                return (t.id, t.index, t.branch_id, t.bundle_ref, t.state, t.intent)
+                return (t.id, t.index, t.branch_id, t.bundle_ref, t.state, t.intent,
+                        t.fact_summary_ref)
         return None
 
     def branches(self, task_id: str) -> list[Branch]:
@@ -93,7 +95,8 @@ class FakeBranchPort:
         turns = self._branch_turns.setdefault(branch_id, [])
         index = len(turns) + 1
         turns.append(_Turn(index=index, intent=intent, id=f"{branch_id}-turn-{index}",
-                           branch_id=branch_id, bundle_ref=bundle_ref))
+                           branch_id=branch_id, bundle_ref=bundle_ref,
+                           fact_summary_ref=fact_summary_ref))
         br = self._branches[branch_id]
         self._branches[branch_id] = Branch(
             branch_id=br.branch_id, task_id=br.task_id, head_turn=index, state="RUNNING",

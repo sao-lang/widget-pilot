@@ -54,12 +54,19 @@ def test_e03_activate_restores_state():
     store.set_turn_head(1, bundle_ref="bundle-at-1", state="COMPLETED")
     svc = _svc(store)
     svc.fork("t1", turn_id="turn-2", description="edit", user_id="u1")
+    # 复审修复：原 `assert result.model_calls == 0` 是恒真断言（默认 0 且无人改），
+    # 不构成「不调模型」证据。改为快照 activate 前的分支/轮次，之后断言完全未变。
+    branches_before = sorted(b.branch_id for b in store.branches("t1"))
+    main_turns_before = list(store.turns_of("t1", "main"))
     # 现在 active = 新分支；切回 main
     result = svc.activate("t1", "main", user_id="u1")
     assert result.active_branch_id == "main"
     assert result.state == "COMPLETED"
     assert result.current_bundle_ref == "bundle-at-1"
-    assert result.model_calls == 0  # 不调模型
+    assert sorted(b.branch_id for b in store.branches("t1")) == branches_before, \
+        "activate 是纯指针切换，不得新建/删除分支"
+    assert store.turns_of("t1", "main") == main_turns_before, \
+        "activate 不得产生新轮次或改动轮次序列"
 
 
 def test_e06_cross_user_403():

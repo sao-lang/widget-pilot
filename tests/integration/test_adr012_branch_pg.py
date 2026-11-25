@@ -108,3 +108,85 @@ def test_cross_task_activate_rejected():
     br = store.create_branch(t2, forked_from=1, bundle_ref=None, state="COMPLETED")
     with pytest.raises(ValueError, match="does not belong"):
         store.activate(t1, br.branch_id)
+
+
+def test_fork_keeps_main_branch_turns_isolated():
+    """复审修复：fork 新增分支后，main 分支的轮次与 root head 不得被污染。"""
+    from sqlalchemy import select
+
+    from services.control_plane.models_tasks import TaskTurn
+
+    dsn = DSN.replace("+asyncpg", "+pg8000")
+    user_id, _session_id, task_id = _seed_task(dsn)
+    store = PgBranchStore(dsn)
+    turn = store.get_turn(task_id, f"turn-{task_id[2:]}")
+    assert turn is not None
+
+    with session_scope(make_session_factory(dsn)) as s:
+        main_ids_before = set(
+            s.scalars(
+                select(TaskTurn.id).where(
+                    TaskTurn.task_id == task_id, TaskTurn.branch_id == "main"
+                )
+            ).all()
+        )
+        root = s.get(GenerationTask, task_id)
+        assert root is not None
+        head_before = root.last_turn_index
+
+    service = BranchService(store, FakeBranchAudit())
+    result = service.fork(task_id, turn_id=turn[0], description="分支编辑", user_id=user_id)
+
+    with session_scope(make_session_factory(dsn)) as s:
+        main_ids_after = set(
+            s.scalars(
+                select(TaskTurn.id).where(
+                    TaskTurn.task_id == task_id, TaskTurn.branch_id == "main"
+                )
+            ).all()
+        )
+        root = s.get(GenerationTask, task_id)
+        assert root is not None
+    # main 分支轮次不变；新分支轮独立落库
+    assert main_ids_after == main_ids_before, "fork 不得改动 main 分支轮次"
+    assert root.last_turn_index == head_before, "fork 不得推进 root task 的 last_turn_index"
+    branch_turns = store.turns_of(task_id, result.branch_id)
+    assert branch_turns == [1], f"新分支应只有一轮，实际 {branch_turns}"
+
+
+def test_downgrade_merge_removes_cross_branch_duplicates():
+    """复审修复：downgrade 的归并 SQL 清除多分支重复 turn_index，使旧唯一约束可重建。"""
+    from sqlalchemy import text
+
+    dsn = DSN.replace("+asyncpg", "+pg8000")
+    _user_id, _session_id, task_id = _seed_task(dsn)
+    store = PgBranchStore(dsn)
+    br = store.create_branch(task_id, forked_from=1, bundle_ref=None, state="COMPLETED")
+    # 造同 (task_id, turn_index=1) 跨分支重复行——原 downgrade 会在建旧约束时违反
+    store.append_turn(task_id, br.branch_id, "分支轮")
+    with session_scope(make_session_factory(dsn)) as s:
+        before = s.execute(
+            text("SELECT count(*) FROM task_turn WHERE task_id=:t AND turn_index=1"),
+            {"t": task_id},
+        ).scalar_one()
+    assert before == 2, f"应存在跨分支重复 turn_index，实际 {before}"
+
+    # 执行与迁移 downgrade 相同的归并语义
+    with session_scope(make_session_factory(dsn)) as s:
+        s.execute(text("DELETE FROM task_turn WHERE branch_id IS DISTINCT FROM 'main'"))
+        s.execute(text(
+            "DELETE FROM generation_task "
+            "WHERE root_task_id IS NOT NULL AND root_task_id <> id"
+        ))
+        after = s.execute(
+            text("SELECT count(*) FROM task_turn WHERE task_id=:t AND turn_index=1"),
+            {"t": task_id},
+        ).scalar_one()
+    assert after == 1, f"归并后同 turn_index 应无重复，实际 {after}"
+    # 验证旧唯一约束可在此数据上重建（真 PG 执行 DDL）
+    with session_scope(make_session_factory(dsn)) as s:
+        s.execute(text(
+            "ALTER TABLE task_turn ADD CONSTRAINT uq_test_downgrade "
+            "UNIQUE (task_id, turn_index)"
+        ))
+        s.execute(text("ALTER TABLE task_turn DROP CONSTRAINT uq_test_downgrade"))

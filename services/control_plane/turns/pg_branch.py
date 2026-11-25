@@ -62,10 +62,11 @@ class PgBranchStore:
 
     def get_turn(
         self, task_id: str, turn_id: str
-    ) -> tuple[str, int, str, str | None, str, str | None] | None:
-        """按真实 turn_id（UUID）定位：(id, turn_index, branch_id, bundle_ref, state, intent)。
+    ) -> tuple[str, int, str, str | None, str, str | None, str | None] | None:
+        """按真实 turn_id 定位：(id, turn_index, branch, bundle_ref, state, intent, fact_ref)。
 
         ADR-012 B2：单一锚点=task_turn.id，GET turns 原样返回该 id，edit 端原样传入。
+        复审修复：第 7 项 fact_summary_ref 为分叉点事实快照，供新一轮回灌。
         """
         with session_scope(self._factory) as session:
             # main 轮次的 task_id 即根任务；分支轮次的 task_id 也是根任务（append_turn 传 root）
@@ -81,6 +82,7 @@ class PgBranchStore:
             str(row.id), int(row.turn_index), str(row.branch_id),
             str(row.result_bundle_ref) if isinstance(row.result_bundle_ref, str) else None,
             str(row.state), str(row.user_intent),
+            str(row.fact_summary_ref) if isinstance(row.fact_summary_ref, str) else None,
         )
 
     def branches(self, task_id: str) -> list[Branch]:
@@ -169,7 +171,11 @@ class PgBranchStore:
             if row is None:
                 raise ValueError(f"branch not found: {branch_id}")
             index = int(row) + 1
-            turn_id = str(uuid5(NAMESPACE_URL, f"wp:turn:{branch_id}:{index}"))
+            # 复审修复（BLOCKER）：id 派生规则须与 services.orchestrator.tasks.pg_stores.turn_id
+            # 一致（wp:turn:{task_id}:{branch_id}:{index}），否则 fork 预置轮与 dispatcher
+            # 执行轮派生出两个 id、写两行。此处按同规则内联，避免 control_plane → orchestrator
+            # 反向依赖；两处 key 格式须同步变更。
+            turn_id = str(uuid5(NAMESPACE_URL, f"wp:turn:{task_id}:{branch_id}:{index}"))
             session.execute(
                 pg_insert(TaskTurn).values(
                     id=turn_id, task_id=task_id, turn_index=index,

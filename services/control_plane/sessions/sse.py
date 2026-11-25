@@ -21,6 +21,8 @@ class SSEEvent(TypedDict):
     """事件类型（AgentEventKind 值，此处以字符串承载便于 JSON 序列化）。"""
     payload: JsonValue
     """事件载荷（按 kind 收窄，JSON 兼容）。"""
+    branchId: str | None
+    """ADR-012 复审修复：分支归因（camelCase 下发），前端按分支归约视图。"""
 
 
 @runtime_checkable
@@ -67,7 +69,7 @@ class RedisEventSource:
             session_id: 会话标识，定位 Redis Stream key（缺失则返回空）。
 
         Returns:
-            按 seq 升序的 SSEEvent 列表（只含 seq/kind/payload 三字段）。
+            按 seq 升序的 SSEEvent 列表（含 seq/kind/payload/branchId）。
         """
         if not session_id:
             return []  # 无 session 无法定位 Redis Stream key
@@ -80,6 +82,7 @@ class RedisEventSource:
                         "seq": seq,
                         "kind": str(getattr(event, "kind", "")),
                         "payload": getattr(event, "payload", {}),
+                        "branchId": getattr(event, "branch_id", None),
                     }
                 )
         return result
@@ -176,6 +179,9 @@ def _decode_tail_frame(raw: str) -> SSEEvent | None:
         seq = int(obj["seq"])
         kind = str(obj["kind"])
         payload = obj.get("payload", {})
+        # 复审修复：AgentEvent.to_dict() 顶层 branchId 下发，供前端分支归约。
+        raw_branch = obj.get("branchId")
+        branch = raw_branch if isinstance(raw_branch, str) and raw_branch else None
     except (ValueError, KeyError, TypeError, json.JSONDecodeError):
         return None
-    return {"seq": seq, "kind": kind, "payload": payload}
+    return {"seq": seq, "kind": kind, "payload": payload, "branchId": branch}
