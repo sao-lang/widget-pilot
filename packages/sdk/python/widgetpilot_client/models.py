@@ -21,6 +21,7 @@ class AgentEvent(BaseModel):
     taskId: str | None = None
     taskIndex: int | None = None
     turn: int | None = None
+    branchId: str | None = None
 
 
 class WidgetSpec(BaseModel):

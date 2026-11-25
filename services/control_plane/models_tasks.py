@@ -67,6 +67,16 @@ class GenerationTask(Base):
         Integer, nullable=False, server_default="0"
     )
     """已完成的最新轮序号。"""
+    active_branch_id: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default="main"
+    )
+    """ADR-012：当前活动分支（默认 main）。"""
+    branch_head_turn: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default="0"
+    )
+    """ADR-012：活动分支的 head turn_index。"""
+    root_task_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    """ADR-012：分支行指向根任务；main 行=id，供分支列表/归属校验。"""
     created_at: Mapped[datetime] = mapped_column(
         _TzDateTime, nullable=False, server_default=func.now()
     )
@@ -83,7 +93,9 @@ class TaskTurn(Base):
     __tablename__ = "task_turn"
     __table_args__ = (
         Index("ix_task_turn_parent_run_id", "parent_run_id"),
-        UniqueConstraint("task_id", "turn_index", name="uq_task_turn_task_turn"),
+        UniqueConstraint(
+            "task_id", "branch_id", "turn_index", name="uq_task_turn_task_branch_turn"
+        ),
     )
 
     id: Mapped[str] = mapped_column(Text, primary_key=True)
@@ -104,6 +116,10 @@ class TaskTurn(Base):
     """该轮产物 bundle 引用。"""
     cost_ref: Mapped[str | None] = mapped_column(Text, nullable=True)
     """该轮成本账引用。"""
+    branch_id: Mapped[str] = mapped_column(Text, nullable=False, server_default="main")
+    """ADR-012：轮次所属分支（默认 main，历史不重写）。"""
+    parent_turn_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    """ADR-012：分叉来源轮 id（首轮为 None）。"""
     state: Mapped[str] = mapped_column(
         Text, nullable=False, server_default="PENDING"
     )

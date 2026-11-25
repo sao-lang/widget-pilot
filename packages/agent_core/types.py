@@ -680,12 +680,21 @@ class ModelOutput:
 
 @dataclass
 class Delta:
-    """stream.parse 输出的单个增量。"""
+    """stream.parse 输出的单个增量（ADR-008 §5.1：content / reasoning 两通道）。
+
+    默认值保持旧调用语义（channel=content, reasoning_final=False），
+    既有单测无需改即可通过。channel=reasoning 只承载 provider 明确标记的摘要，
+    L0 原始推理在 adapter 边界丢弃，绝不经此通道下传。
+    """
 
     text: str = ""
     """增量文本。"""
     done: bool = False
     """是否为 [DONE] 结束标记。"""
+    channel: Literal["content", "reasoning"] = "content"
+    """增量通道：content（正文）/ reasoning（受控摘要）。"""
+    reasoning_final: bool = False
+    """reasoning 段是否结束（仅 channel=reasoning 有意义）。"""
 
 
 @dataclass
@@ -887,9 +896,11 @@ class AgentEvent:
     """任务序号（1-based）。"""
     turn: int | None = None
     """任务内轮次 / 迭代序号（ADR-009，任务层语义）。"""
+    branch_id: str | None = None
+    """ADR-012：编辑历史分叉的分支归因；N=1 保持 None 不出现在 JSON。"""
 
     def to_dict(self) -> JsonObject:
-        """契约字段名为 camelCase（sessionId/runId/traceId）；可选字段仅非空时序列化（N=1 零回归）。"""
+        """契约字段名为 camelCase（sessionId/runId/traceId/branchId）；可选字段仅非空时序列化（N=1 零回归）。"""
         result: JsonObject = {
             "seq": self.seq,
             "sessionId": self.session_id,
@@ -906,6 +917,8 @@ class AgentEvent:
             result["taskIndex"] = self.task_index
         if self.turn is not None:
             result["turn"] = self.turn
+        if self.branch_id is not None:
+            result["branchId"] = self.branch_id
         return result
 
 

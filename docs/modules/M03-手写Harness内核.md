@@ -660,11 +660,13 @@ def invoke(d: Decision) -> ToolResult:
 本内核是 `seq` 的**生成方与 emit 方**（`events.emit(state.seq, state.phase, decision)`），事件 schema 与 `packages/contracts` 一致。完整事件协议（§4.5，逐字抄入相关定义）：
 
 ```ts
+// 权威 18 种（2026-11-25）：含 reasoning / ask_user，无 skill
 type AgentEventKind =
-  | "run" | "plan" | "spec" | "attachment" | "skill" | "routing"
+  | "run" | "plan" | "spec" | "attachment" | "routing"
   | "code" | "guard" | "validation" | "sandbox" | "artifact"
   | "cost" | "checkpoint" | "interrupted" | "notice" | "error" | "done"
-  | "ask_user";   // v1.3 新增（ADR-001 D-7，共 18 种）；由 ASK_USER 分支推给前端澄清问题卡
+  | "ask_user"   // v1.3 新增（ADR-001 D-7）；由 ASK_USER 分支推给前端澄清问题卡
+  | "reasoning"; // ADR-008 新增（2026-11-25 已实现）
 
 type AgentEvent = {
   seq: number;                 // 每会话单调递增
@@ -1260,7 +1262,7 @@ type WidgetSpec = {
 | T11 | Given 合法/非法 `WidgetSpec`（`grid` 越界、`import_allowlist` 被改、`capabilities` 含未知项）；When `structured.validate`；Then 非法一律拒绝 | WidgetSpec schema | Pydantic 抛 `ValidationError`；合法通过 |
 | T12 | Given `manifest.capabilities` 与 `spec.capabilities` 不一致；When 比对；Then `CONTRACT_MISMATCH` | manifest schema 一致性 | 差异字段被列出，不进沙箱 |
 | T13 | Given `Capability` 六项白名单外的调用；When `capability()`；Then `False` | 能力白名单 | 返回 `False`；写 `guard_hit` |
-| T14 | Given 18 种 `AgentEventKind` 的事件（v1.3 含 `ask_user`）；When 校验事件 schema；Then 全部通过且 `seq`/`runId`/`phase`/`traceId` 齐备 | 事件 schema | schema 校验通过；字段非空 |
+| T14 | Given **权威 18 种** `AgentEventKind` 的事件（含 `reasoning` / `ask_user`，无 `skill`；`test_m03_contract.py` 断言 18）；When 校验事件 schema；Then 全部通过且 `seq`/`runId`/`phase`/`traceId` 齐备 | 事件 schema | schema 校验通过；字段非空 |
 | T15 | Given 17 个 `ReasonCode`（v1.3 +3）与 `BUSINESS_FAILURE`/`INFRA_FAILURE` 分类；When 校验；Then 每个码恰好归入一类且不重不漏 | 错误码 | 集合并集 = 全集，交集 = 空 |
 
 **第三层 · 幂等与恢复**（§11.9：副作用表条数 = 1、checkpoint `rev` 单调、`seq` 连续、抢租约并发安全、重放结果一致）

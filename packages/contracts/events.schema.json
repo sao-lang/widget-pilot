@@ -27,7 +27,7 @@
         { "type": "object", "description": "plan：ADR-006 约束式规划的 TaskPlanDraft（规划器产出，零模型 PlanValidator 校验后发）", "properties": { "kind": { "const": "plan" }, "tasks": { "type": "array", "items": { "type": "object", "properties": { "index": { "type": "integer", "minimum": 1 }, "description": { "type": "string", "minLength": 1 }, "grid": { "$ref": "#/$defs/gridSpec" }, "attachment_ids": { "type": "array", "items": { "type": "string" } }, "rationale": { "type": "string" } }, "required": ["index", "description"] } }, "ambiguous_reason": { "type": "string" }, "plan_trace_ref": { "type": "string" } }, "required": ["tasks"] },
         { "type": "object", "description": "guard：M08 出护栏判据结论", "properties": { "kind": { "const": "guard" }, "hit": { "type": "boolean" }, "judge": { "type": "string", "enum": ["schema", "capability_allowlist", "forbidden_content", "pii", "intent_match", "spec_consistency"] }, "reason_code": { "$ref": "#/$defs/reasonCode" }, "source_ref": { "type": "string" } }, "required": ["hit", "judge"] },
         { "type": "object", "description": "sandbox：M08 一次性沙箱逐条断言结论", "properties": { "kind": { "const": "sandbox" }, "case_name": { "type": "string" }, "passed": { "type": "boolean" }, "detail_ref": { "type": "string" }, "reason_code": { "$ref": "#/$defs/reasonCode" } }, "required": ["case_name", "passed"] },
-        { "type": "object", "description": "reasoning：ADR-008 受控推理摘要（严禁原始 CoT）", "properties": { "kind": { "const": "reasoning" }, "summary": { "type": "string" }, "source": { "type": "string", "enum": ["provider", "harness"] } }, "required": ["summary"] },
+        { "$ref": "#/$defs/reasoningPayload" },
         { "type": "object", "description": "spec：逐步逼近完整的 WidgetSpec JSON（partial；不携带 reason code）", "properties": { "kind": { "const": "spec" } }, "not": { "required": ["code"] } },
         { "type": "object", "description": "attachment：附件 role 判定", "properties": { "kind": { "const": "attachment" }, "role": { "enum": ["visual_reference", "content_extraction", "data_source", "style_reference"] }, "insight_ref": { "type": "string" } }, "required": ["role"] },
         { "type": "object", "description": "routing：代码补丁路由", "properties": { "kind": { "const": "routing" }, "patches": { "type": "array", "items": { "type": "object", "properties": { "from_line": { "type": "integer", "minimum": 0 }, "to_line": { "type": "integer", "minimum": 0 }, "text": { "type": "string" } }, "required": ["from_line", "to_line", "text"] } } }, "required": ["patches"] },
@@ -43,7 +43,8 @@
     "traceId": { "type": "string", "minLength": 1 },
     "taskId": { "type": "string", "minLength": 1, "description": "ADR-006/009：任务级归因；done/error 带此字段=子任务级，不带=会话级（仅会话汇总可发）" },
     "taskIndex": { "type": "integer", "minimum": 1, "description": "任务序号（1-based）" },
-    "turn": { "type": "integer", "minimum": 1, "description": "任务内轮次 / 迭代序号（ADR-009 任务层语义）" }
+    "turn": { "type": "integer", "minimum": 1, "description": "任务内轮次 / 迭代序号（ADR-009 任务层语义）" },
+    "branchId": { "type": "string", "minLength": 1, "description": "ADR-012：分支归因（编辑历史分叉），旧客户端忽略未知字段" }
   },
   "allOf": [
     {
@@ -61,6 +62,15 @@
       "then": {
         "properties": {
           "payload": { "$ref": "#/$defs/noticePayload" }
+        }
+      }
+    },
+    {
+      "description": "discriminator：kind=reasoning 时 payload 必须是 ADR-008 受控摘要（fail-closed，禁原始 CoT）",
+      "if": { "properties": { "kind": { "const": "reasoning" } }, "required": ["kind"] },
+      "then": {
+        "properties": {
+          "payload": { "$ref": "#/$defs/reasoningPayload" }
         }
       }
     }
@@ -111,6 +121,22 @@
         "spec_conflict": { "$ref": "#/$defs/specConflict" }
       },
       "required": ["code", "message"]
+    },
+    "reasoningPayload": {
+      "type": "object",
+      "description": "reasoning：ADR-008 受控推理摘要增量，不是原始思维链",
+      "properties": {
+        "kind": { "const": "reasoning" },
+        "segment_id": { "type": "string", "minLength": 1 },
+        "stage": { "enum": ["INTENT", "CONTEXT", "SPEC", "CODE", "GUARD", "SANDBOX", "REPAIR"] },
+        "source": { "enum": ["PROVIDER_SUMMARY", "HARNESS_DETERMINISTIC"] },
+        "text": { "type": "string", "maxLength": 280 },
+        "final": { "type": "boolean", "default": false },
+        "redacted": { "type": "boolean", "default": false },
+        "truncated": { "type": "boolean", "default": false }
+      },
+      "required": ["kind", "segment_id", "stage", "source", "text", "final"],
+      "additionalProperties": false
     }
   }
 }

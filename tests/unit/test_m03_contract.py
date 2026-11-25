@@ -35,6 +35,12 @@ def test_T14_all_event_kinds_validate():
             return {"code": "MODEL_ERROR", "evidenceRef": "evidence/x#sha256:abc"}
         if kind is AgentEventKind.NOTICE:
             return {"code": "SPEC_MISSING", "message": "请选择规格"}
+        if kind is AgentEventKind.REASONING:
+            # ADR-008 S0：reasoning 已按完整受控形状收窄（fail-closed discriminator）
+            return {
+                "kind": "reasoning", "segment_id": "seg-1", "stage": "INTENT",
+                "source": "HARNESS_DETERMINISTIC", "text": "结论式解释", "final": True,
+            }
         return "plan text"
 
     for kind in AgentEventKind:

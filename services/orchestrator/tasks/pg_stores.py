@@ -72,6 +72,8 @@ class TaskTurnData:
     state: str = "PENDING"
     id: str = ""
     created_at: datetime | None = None
+    branch_id: str = "main"
+    parent_turn_id: str | None = None
 
 
 # ---- 纯函数（派生 / 收窄） -------------------------------------------------
@@ -82,9 +84,15 @@ def _text(value: object) -> str:
     return str(getattr(value, "value", value))
 
 
-def _turn_id(task_id: str, turn_index: int) -> str:
-    """轮次 id = uuid5(task_id, turn_index) 稳定派生（冲突重入不重复落行）。"""
-    return str(uuid5(NAMESPACE_URL, f"wp:turn:{task_id}:{turn_index}"))
+def _turn_id(task_id: str, turn_index: int, branch_id: str = "main") -> str:
+    """轮次 id 稳定派生（ADR-012）：main 沿用旧式 uuid5(task_id,turn_index) 兼容存量；
+    分支轮次用 uuid5(task_id,branch_id,turn_index) 避免跨分支撞 id。"""
+    key = (
+        f"wp:turn:{task_id}:{turn_index}"
+        if branch_id == "main"
+        else f"wp:turn:{task_id}:{branch_id}:{turn_index}"
+    )
+    return str(uuid5(NAMESPACE_URL, key))
 
 
 # ---- ORM 行 → 存储数据类 ---------------------------------------------------
@@ -138,6 +146,10 @@ def _turn_data(row: TaskTurnRow) -> TaskTurnData:
         cost_ref=str(row.cost_ref) if isinstance(row.cost_ref, str) else None,
         state=str(row.state),
         created_at=row.created_at,
+        branch_id=str(getattr(row, "branch_id", "main") or "main"),
+        parent_turn_id=str(row.parent_turn_id)
+        if isinstance(getattr(row, "parent_turn_id", None), str)
+        else None,
     )
 
 
@@ -329,9 +341,9 @@ class PgTaskTurnStore:
         self._factory = make_session_factory(dsn)
 
     def append(self, turn: TaskTurnData) -> None:
-        """追加一轮（同 (task_id, turn_index) 重复写幂等跳过）。"""
+        """追加一轮（同 (task_id, branch_id, turn_index) 重复写幂等跳过）。"""
         values: dict[str, object] = {
-            "id": turn.id or _turn_id(turn.task_id, turn.turn_index),
+            "id": turn.id or _turn_id(turn.task_id, turn.turn_index, turn.branch_id),
             "task_id": turn.task_id,
             "turn_index": turn.turn_index,
             "parent_run_id": turn.parent_run_id,
@@ -341,6 +353,8 @@ class PgTaskTurnStore:
             "result_bundle_ref": turn.result_bundle_ref,
             "cost_ref": turn.cost_ref,
             "state": turn.state,
+            "branch_id": turn.branch_id,
+            "parent_turn_id": turn.parent_turn_id,
         }
         if turn.created_at is not None:
             values["created_at"] = turn.created_at

@@ -34,6 +34,8 @@ from services.orchestrator.memory.fact_summary import (
     render_fact_summary,
 )
 from services.orchestrator.memory.ports import FactSummaryStorePort
+from services.orchestrator.reasoning import ReasoningStage
+from services.orchestrator.reasoning_events import ReasoningSink
 from services.orchestrator.tasks.ports import (
     PlanLLM,
     TaskStorePort,
@@ -84,6 +86,12 @@ _FIELD_PARENT_RUN: Final[str] = "parent_run_id"
 _FIELD_TASK_INDEX: Final[str] = "task_index"
 _FIELD_TASK_TOTAL: Final[str] = "task_total"
 _FIELD_TARGET_TASK: Final[str] = "target_task_id"
+_FIELD_BRANCH: Final[str] = "branch_id"
+"""ADR-012：编辑历史分叉的分支归因（透传到 task_turn.branch_id）。"""
+_FIELD_PARENT_TURN: Final[str] = "parent_turn_id"
+"""ADR-012：分叉来源轮 id（透传到 task_turn.parent_turn_id）。"""
+_FIELD_FACT_REF: Final[str] = "fact_summary_ref"
+"""ADR-012：分叉点事实摘要引用（透传到 task_turn.fact_summary_ref）。"""
 _FIELD_RETRIES: Final[str] = "retries"
 """重试计数（无下划线前缀 = 随 Stream 持久化，跨 XAUTOCLAIM 往返保持；review 复审 B2）。"""
 _FIELD_MSG_ID: Final[str] = "_msg_id"
@@ -353,6 +361,7 @@ class Dispatcher:
         task_store: TaskStorePort | None = None,
         plan_llm: PlanLLM | None = None,
         task_turn_store: TaskTurnStorePort | None = None,
+        reasoning_sink_factory: Callable[[str, str], ReasoningSink] | None = None,
     ) -> None:
         """注入任务队列、执行依赖、会话服务与校验链（状态回写入口）。
 
@@ -371,6 +380,8 @@ class Dispatcher:
                 多任务落库与 fan-in 查询。None 时多任务路径不可用（fail-fast）。
             plan_llm: ADR-006 约束式规划器真实端口；None 时多任务规划 fail-fast。
             task_turn_store: ADR-009 task_turn 存储（生产 PgTaskTurnStore）。
+            reasoning_sink_factory: ADR-008 L2 确定性解释写入端口工厂，按
+                (session_id, run_id) 绑定 emitter；None 时不产 L2（部署形态，非桩）。
         子任务直接走 run() 单 agent 内核（ADR-011：角色层已移除）。
         """
         self._queue = queue
@@ -383,6 +394,7 @@ class Dispatcher:
         self._task_store = task_store
         self._plan_llm = plan_llm
         self._task_turn_store = task_turn_store
+        self._reasoning_sink_factory = reasoning_sink_factory
         # Coordinator fan-in 事件的原子 seq 分配器（由 Redis URL 构造，惰性连接）。
         from services.orchestrator.tasks.events import RedisSeqAllocator
 
@@ -667,15 +679,30 @@ class Dispatcher:
         )
         from services.orchestrator.tasks.pg_stores import TaskTurnData
 
+        # ADR-012 B13：branch_id 从任务载荷透传（缺省 main，兼容无分支流程）
+        branch_id = _task_str(task.get(_FIELD_BRANCH)) or "main"
+        parent_turn_id = _task_str(task.get(_FIELD_PARENT_TURN)) or None
+        turn_id_key = (
+            f"wp:turn:{task_id}:{turn_index}"
+            if branch_id == "main"
+            else f"wp:turn:{task_id}:{branch_id}:{turn_index}"
+        )
+        # ADR-012 B9/B13：事实摘要引用从任务载荷透传（分叉点快照），成本按 run_id 归因
+        fact_ref = _task_str(task.get(_FIELD_FACT_REF)) or None
+        cost_ref = run_id  # cost_ledger.run_id 唯一，按 run_id 归因到本轮（不虚构 evidence_ref 列）
         turn = TaskTurnData(
             task_id=task_id,
             turn_index=turn_index,
             parent_run_id=run_id,
             run_id=run_id,
             user_intent=_task_str(task.get(_FIELD_DESC)),
+            fact_summary_ref=fact_ref,
             result_bundle_ref=result_ref or "",
+            cost_ref=cost_ref,
             state=TaskState.DONE.value if result_ref else TaskState.FAILED.value,
-            id=str(uuid5(uuid.NAMESPACE_URL, f"wp:turn:{task_id}:{turn_index}")),
+            id=str(uuid5(uuid.NAMESPACE_URL, turn_id_key)),
+            branch_id=branch_id,
+            parent_turn_id=parent_turn_id,
         )
         turn_store.append(turn)
         store.update_state(
@@ -749,6 +776,16 @@ class Dispatcher:
             )
         return True
 
+    def _harness_reason(
+        self, session_id: str, run_id: str, text: str, stage: ReasoningStage,
+        *, task_id: str | None = None, branch_id: str | None = None,
+    ) -> None:
+        """ADR-008 L2：状态迁移的确定性解释（零 LLM）；无 sink 端口时省略。"""
+        if self._reasoning_sink_factory is None:
+            return
+        sink = self._reasoning_sink_factory(session_id, run_id)
+        sink.emit_harness(text, stage, task_id=task_id, branch_id=branch_id)
+
     def process_one(self) -> int:
         """消费并处理一条任务；无任务返回 0。
 
@@ -765,8 +802,19 @@ class Dispatcher:
         try:
             # A1：校验链先过（ADR-006 V1 安全门禁：规划任务也先过，命中不进模型）。
             validation = self._check_guardrail(session_id, run_id, user_id, task)
+            task_id_now = _task_str(task.get(_FIELD_TASK_ID)) or None
+            branch_now = _task_str(task.get(_FIELD_BRANCH)) or None
             if validation is not None and not validation.ok:
+                # ADR-008 L2：护栏拒绝/规格挂起的确定性解释（零 LLM）
+                self._harness_reason(
+                    session_id, run_id, "意图校验未通过，已按门禁处置",
+                    ReasoningStage.INTENT, task_id=task_id_now, branch_id=branch_now,
+                )
                 return 1  # 硬拒绝/挂起已回写，不进规划也不进模型
+            self._harness_reason(
+                session_id, run_id, "意图校验通过，开始执行",
+                ReasoningStage.INTENT, task_id=task_id_now, branch_id=branch_now,
+            )
             if task.get(_FIELD_PLANNING) == "1" and self._plan_and_fanout(
                 session_id, run_id, user_id, task
             ):
@@ -817,6 +865,15 @@ class Dispatcher:
                 state = run(
                     session_id, run_id, run_input, self._deps,
                     cost_sink=self._cost_sink,
+                )
+                # ADR-008 L2：终态确定性解释（成功/失败结论，不含推理正文）
+                terminal = state.terminal
+                done_now = terminal is not None and terminal.kind is TerminalKind.DONE
+                self._harness_reason(
+                    session_id, run_id,
+                    "本轮生成完成" if done_now else "本轮未通过校验，进入修正",
+                    ReasoningStage.CODE if done_now else ReasoningStage.REPAIR,
+                    task_id=task_id_now, branch_id=branch_now,
                 )
                 # ADR-009：迭代任务写 task_turn（每轮独立 run_id，旧版本不删）。
                 target_task_id = _task_str(task.get(_FIELD_TARGET_TASK))
