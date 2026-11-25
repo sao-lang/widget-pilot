@@ -26,7 +26,8 @@ _SNAPSHOT_VERSIONS: dict[str, str] = {
     "bm25": "v2-bigram-tf",  # I5：算法变更（中文 bigram 兜底）必须升版本，否则快照串相同而排序不同
     "rerank": "slot-score-v1",
 }
-"""快照版本元数据（§6.4；真实 embedding 端点接入时由端口注入替换，见模型缺口文档）。"""
+"""快照版本元数据（§6.4；真实端点消费点接线（M20 缺口 O8）时随接线升版，
+禁止在消费点落地前预改——快照不得声称端点版本而实际产出 bigram（I10）。"""
 
 
 def hard_filter(

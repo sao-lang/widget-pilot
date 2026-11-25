@@ -731,3 +731,40 @@ class KillSwitchState(Base):
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     reason: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
     updated_at: Mapped[datetime] = mapped_column(_TzDateTime, nullable=False, server_default=func.now())
+
+
+class ProviderSwitchRecord(Base):
+    """M20 切换留痕（迁移 0025；设计 §6.1 ProviderSwitchRecord【推导·需评审】）。
+
+    每次 switch_id 一行，状态经 update 推进（§3.3 状态机）；prev_hash 记录
+    上一状态的链 hash（状态变更防篡改，全量转移审计走 M11 AuditEvent）。
+    """
+
+    __tablename__ = "provider_switch"
+
+    switch_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    switch_kind: Mapped[str] = mapped_column(Text, nullable=False)
+    from_config_version: Mapped[str] = mapped_column(Text, nullable=False)
+    to_config_version: Mapped[str] = mapped_column(Text, nullable=False)
+    state: Mapped[str] = mapped_column(Text, nullable=False)
+    regression_run_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    shadow_report_ref: Mapped[str | None] = mapped_column(Text, nullable=True)
+    canary_percent: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    rollback_to_version: Mapped[str | None] = mapped_column(Text, nullable=True)
+    prev_hash: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    created_at: Mapped[datetime] = mapped_column(_TzDateTime, nullable=False, server_default=func.now())
+    activated_at: Mapped[datetime | None] = mapped_column(_TzDateTime, nullable=True)
+    rolled_back_at: Mapped[datetime | None] = mapped_column(_TzDateTime, nullable=True)
+
+
+class ProviderHealthRecord(Base):
+    """M20 健康探测历史（迁移 0025；只追加，供 M11 归因）。"""
+
+    __tablename__ = "provider_health"
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    provider: Mapped[str] = mapped_column(Text, nullable=False)
+    checked_at: Mapped[datetime] = mapped_column(_TzDateTime, nullable=False, server_default=func.now())
+    status: Mapped[str] = mapped_column(Text, nullable=False)
+    latency_ms: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    error_summary: Mapped[str] = mapped_column(Text, nullable=False, server_default="")

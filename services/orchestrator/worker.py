@@ -17,6 +17,7 @@ import time
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from sqlalchemy import select
 
@@ -41,12 +42,59 @@ from services.orchestrator.dispatcher import (
     Task,
 )
 
+if TYPE_CHECKING:
+    from packages.agent_core.model.providers.config import EmbeddingProvider
+    from services.guardrails.ports import Embedder
+    from services.retriever.ports import EmbeddingPort, RerankPort
+
 HEARTBEAT_INTERVAL_S = 10
 SCAN_INTERVAL_S = 30
 _ENV_REDIS_URL = "REDIS_URL"
 _ENV_DATABASE_URL = "DATABASE_URL"
 _ENV_OWNER = "WORKER_OWNER"
 _DEFAULT_OWNER = "orchestrator-1"
+
+
+def _load_embedding_config() -> EmbeddingProvider | None:
+    """读 model_providers.yaml 的激活 embedding 条目（M20 装配助手）。
+
+    未配置 yaml / 未配 embedding_active → None（保持 BM25 确定性降级）；
+    配置了但密钥缺失 → 告警并返回 None（M06 §2.3 级联纪律：真实端口缺失走
+    默认兜底 + 告警，不静默、不造假、不 fail-fast 打断编排主链）。
+    """
+    path = os.getenv("WIDGETPILOT_MODEL_PROVIDERS", "")
+    if not path:
+        return None
+    from packages.agent_core.model.providers.config import (
+        active_embedding,
+        load_config,
+        resolve_api_key,
+    )
+
+    try:
+        cfg = load_config(path)
+    except Exception:  # noqa: BLE001 - 配置非法在 build_deps 已 fail-fast，这里兜住告警
+        print("[orchestrator] providers config invalid for embedding; skip", flush=True)
+        return None
+    provider = active_embedding(cfg)
+    if provider is None:
+        return None
+    try:
+        resolve_api_key(provider.api_key_ref)
+    except Exception as exc:  # noqa: BLE001 - 缺密钥走默认兜底 + 告警（不造假）
+        print(
+            f"[orchestrator] embedding key missing ({exc}); keep deterministic fallback",
+            flush=True,
+        )
+        return None
+    return provider
+
+
+def _build_route_embedder(provider: EmbeddingProvider) -> Embedder:
+    """构造 M06 L2 语义路由 Embedder（真实端点；签名见 guardrails.ports.Embedder）。"""
+    from services.guardrails.gateway_ports import GatewayEmbedder
+
+    return GatewayEmbedder(provider)
 
 
 def enrich_input_ports(
@@ -150,7 +198,8 @@ async def main() -> None:
     queue = RedisTaskQueue(redis_url, TASK_QUEUE_KEY, consumer=owner)
     sessions = SessionService(PgSessionStore(dsn), audit=PgAuditLedger(dsn))
     # A1（v1.8）：把 M06 校验链接进生产编排入口（run() 前过护栏）。
-    # L2/L3/L4 真实模型端口不注入（M20/M07 提供，属排除项），走默认结构化兜底。
+    # M06/M20（2026-11-26）：L2/L3/L4 真实模型端口接线——L3/L4 经 ModelGateway
+    # 注入（模型已配即注入）；L2 仅在 yaml 配置 embedding 端点时注入。
     attachment_store = PgAttachmentStore(dsn)
     # B1/B6（v1.6）：注入 M07 偏好/程序记忆 Store（真实 PG），
     # 使 D-12「记忆读了就用」与 D-14 采纳软提示在生产生效。
@@ -165,11 +214,34 @@ async def main() -> None:
     attachment_insight_port = StoreInsightPort(
         attachment_store, S3ObjectStore()
     )
-    # M10（FR-17/18）：槽3 检索端口真实注入（设计拷问 C3 / M10 §9.0b #1）。
-    # 复用 M04 审计账本；向量端点未接线时走 degraded 的 BM25+硬过滤，不造向量。
+    # M10（FR-17/18）：槽3 检索端口（设计拷问 C3 / M10 §9.0b #1）。
+    # M20（2026-11-26）：EmbeddingPort/RerankPort 的 HTTP 实现（packages.providers.embedding）
+    # 按 yaml 配置注入 **端口对象**；但 hybrid_search 的向量消费点（vector_search）
+    # 尚未接线（复审 B2 诚实降级）——在消费点落地前保持 `vector_available=False`
+    # （degraded=true，BM25+硬过滤），快照版本不动（避免 I10 绑定污染：快照不得
+    # 声称端点版本而实际产出 bigram）。消费点接线登记 M20 缺口文档 O8。
+    embedding_cfg = _load_embedding_config()
+    retrieval_embedding: EmbeddingPort | None = None
+    retrieval_reranker: RerankPort | None = None
+    if embedding_cfg is not None:
+        from packages.agent_core.model.providers.embedding import (
+            HttpCorpusEmbedder,
+            HttpReranker,
+        )
+
+        retrieval_embedding = HttpCorpusEmbedder(embedding_cfg)
+        retrieval_reranker = HttpReranker(embedding_cfg)
     retrieval_service = RetrievalService(
         PgCorpusStore(dsn), PgAuditLedger(dsn), S3CorpusObjectStore(),
-        vector_available=False,
+        embedding=retrieval_embedding,
+        rerank=retrieval_reranker,
+        vector_available=False,  # O8：消费点未接线，诚实保持 degraded（不谎报向量可用）
+    )
+    retrieval_service = RetrievalService(
+        PgCorpusStore(dsn), PgAuditLedger(dsn), S3CorpusObjectStore(),
+        embedding=retrieval_embedding,
+        rerank=retrieval_reranker,
+        vector_available=embedding_cfg is not None,
     )
     # M11（B10）：治理运行面真装配（不依赖模型的部分：kill switch/成本分账/告警/审计/终态 span）。
     # span 全链路源（M03 Tracer/OTel）仍缺，只写真实终态一段，不伪造 8 段（缺口 G1）。
@@ -248,9 +320,22 @@ async def main() -> None:
 
     # A3（v1.8）：传 dsn 注入 PG 留证（guard_hit + IntentRouteLog；能力审计走 loop 内适配器）；
     # guard_hit PG 不可用时保守拒绝放行。表由迁移 0005/0007 建立（0009 删技能预取表）。
+    # M20（2026-11-26）：L3/L4 经 ModelGateway 注入（模型已配即注入，M06 §2.3 级联纪律）；
+    # L2 embedder 仅在 yaml 配置了 embedding 端点时注入，否则 DefaultEmbedder
+    # 确定性兜底（设计允许的生产兜底，非测试桩）。
+    from services.guardrails.gateway_ports import (
+        GatewayIntentClassifier,
+        GatewayIntentGateway,
+    )
+
     validator = build_validator(
         attachment_store.get, redis_url, dsn=dsn,
         preferred_grids_get=_preferred_grids_get,
+        embedder=(
+            _build_route_embedder(embedding_cfg) if embedding_cfg is not None else None
+        ),
+        classifier=GatewayIntentClassifier(deps.model),
+        gateway=GatewayIntentGateway(deps.model),
     )
     # ADR-006/009/010：多任务/多轮真实 PG 存储端口（生产必注入，无内存桩）。
     # ADR-011：角色层已移除，子任务直接走 run() 单 agent 内核。

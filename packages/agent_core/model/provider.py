@@ -67,21 +67,36 @@ def complete(
     endpoint: str = "",
     api_key: str = "",
     model: str = "",
+    params: JsonObject | None = None,
 ) -> ModelOutput:
     """§11.3 调用形态：httpx 直连 chat-completions 兼容端点。
 
     生产由服务层注入 endpoint/model；本函数保留直连实现，单测用 FakeModel
     替代（§8.1），不发起真实 HTTP。
+
+    M20 增补（2026-11-26）：``params``（temperature/max_tokens/timeout_s）由
+    ProviderRegistry 从 model_providers.yaml 解析后透传，入复现指纹的采样参数
+    得以下发；分帧与 usage 归一内核零改动。
     """
 
     def call() -> JsonObject:
         """发起一次 HTTP 请求并把响应体解析为 JsonObject。"""
         import httpx
+        body: JsonObject = {
+            "model": model,
+            "messages": [m.to_dict() for m in messages],
+            "stream": stream,
+        }
+        extra = params or {}
+        if "temperature" in extra:
+            body["temperature"] = extra["temperature"]
+        if "max_tokens" in extra:
+            body["max_tokens"] = extra["max_tokens"]
         resp = httpx.post(
             endpoint,
             headers={"Authorization": f"Bearer {api_key}"},
-            json={"model": model, "messages": [m.to_dict() for m in messages], "stream": stream},
-            timeout=60.0,
+            json=body,
+            timeout=float(extra.get("timeout_s", 60.0)),
         )
         if resp.status_code in (429, 500, 502, 503, 504):
             raise CoreError.infra(ReasonCode.MODEL_ERROR, f"HTTP {resp.status_code}: {resp.text[:200]}")

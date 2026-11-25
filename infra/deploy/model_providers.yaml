@@ -1,0 +1,88 @@
+# M20 供应商配置单一事实来源（设计 §6.2 schema【契约约定】）。
+#
+# 用法：设置 env `WIDGETPILOT_MODEL_PROVIDERS=<本文件路径>` 后，orchestrator
+# 的 build_deps 优先从本文件构造分档网关（resolve(tier) → fallback 链）；
+# 未设置时回落 MODEL_ENDPOINT/MODEL_API_KEY/MODEL_NAME 单 provider 兼容入口。
+#
+# 密钥永不落本文件（R9）：api_key_ref 只引用 env:* / secret://*。
+# 本文件为【示例占位】——provider/model 名与单价均为中性占位值；接入真实
+# 供应商时：改 providers 键名、base_url、models.*.model_id、capability_matrix
+# 单价，并设置对应 env 密钥后重启。任何变更必须升版 model_config_version
+# （变更即触发 M10 回归门禁，设计 §3.4 A）。
+
+schema_version: "1.0"
+model_config_version: "v1"
+
+providers:
+  provider_a:
+    name: provider_a
+    wire_api: "chat_completions"      # responses 为 v1.4 设计占位（选它即拒绝启动）
+    base_url: "https://api.provider-a.example.com/v1"
+    api_key_ref: "env:PROVIDER_A_API_KEY"
+    max_concurrency: 16
+    models:
+      pa-mini:
+        tier_mapping: ["cheap"]
+        model_version: "2026-06"
+        params: { temperature: 0, max_tokens: 8192, timeout_s: 45 }
+      pa-core:
+        tier_mapping: ["standard"]
+        model_version: "2026-06"
+        params: { temperature: 0, max_tokens: 16384, timeout_s: 60 }
+      pa-max:
+        tier_mapping: ["frontier"]
+        model_version: "2026-06"
+        params: { temperature: 0, max_tokens: 32768, timeout_s: 90 }
+
+capability_matrix:                    # 矩阵缺失即拒绝启动（I2）
+  pa-mini:
+    context_window: 128000
+    max_output_tokens: 8192
+    json_mode: "prompt_only"
+    vision: false
+    prompt_caching: "none"
+    cost_per_1m: { input: 0.10, output: 0.40 }   # USD 占位；M07 计价消费登记缺口
+    latency_class: "fast"
+    sse_quirks: []
+    usage_fields_extra: []
+    data_residency: "global"
+  pa-core:
+    context_window: 128000
+    max_output_tokens: 16384
+    json_mode: "prompt_only"
+    vision: true                      # 视觉工具（tool.vision.*）需 vision=true 的模型
+    prompt_caching: "none"
+    cost_per_1m: { input: 1.00, output: 5.00 }
+    latency_class: "normal"
+    sse_quirks: []
+    usage_fields_extra: []
+    data_residency: "global"
+  pa-max:
+    context_window: 200000
+    max_output_tokens: 32768
+    json_mode: "prompt_only"
+    vision: true
+    prompt_caching: "auto"
+    cost_per_1m: { input: 3.00, output: 15.00 }
+    latency_class: "slow"
+    sse_quirks: ["usage_in_final_frame"]
+    usage_fields_extra: ["reasoning_tokens"]
+    data_residency: "global"
+
+fallback_chain:                       # 档内有序备选；仅基础设施故障生效（§3.4 C）
+  frontier: ["pa-max"]
+  standard: ["pa-core"]
+  cheap: ["pa-mini"]
+
+# embedding / rerank / NER 端点（§6.4 + ADR-019）：端点与密钥就绪后取消注释，
+# 装配层自动注入 M06 L2 Embedder、M10 EmbeddingPort/RerankPort（vector_available=True）
+# 与 NerPort 追加层；未配置时保持设计允许的确定性兜底 / BM25 降级（不造假）。
+# embedding_providers:
+#   emb_a:
+#     name: emb_a
+#     base_url: "https://api.provider-a.example.com/v1"
+#     api_key_ref: "env:PROVIDER_A_API_KEY"
+#     model_id: "emb-a-v3"
+#     dim: 1024
+#     cost_per_1m_tokens: 0.02
+# embedding_active: "emb_a"

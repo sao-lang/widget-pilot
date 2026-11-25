@@ -1079,3 +1079,33 @@ embedding_active: "emb_a"             # 当前激活 embedding；切换必须走
 - **版本绑定**：NER 模型/版本写进 `hybrid_search._SNAPSHOT_VERSIONS`（与 embedding/rerank 并列），模型变更触发 M10 索引/快照升版，保证 I5 同快照结果一致（ADR-019 §4.4）。
 - **审计留证**：NER 掩码命中记入 D-1 入库审计（复用 M04 `PgAuditLedger`）；唤醒测试用「无标签姓名/地址 → 被掩码 → 未落原文」回放（ADR-019 §4.5/§5）。
 - 解除条件与证据见 `ADR-019` §5 与 `docs/modules/M10-模型依赖与测试缺口标注.md`「D-1 脱敏残留限制」。
+
+---
+
+## 11. 实现记录（2026-11-26，Provider 接入层全量落地）
+
+> 状态：**v1.5 代码已落地**（本节为双向同步留痕；逐项缺口登记见 `M20-模型依赖与测试缺口标注.md`）。
+
+### 11.1 已落地与代码落位
+
+| 设计条目 | 实现落位 | 备注 |
+|---|---|---|
+| R1 ProviderAdapter 五方法 Protocol（§4.1） | `packages/agent_core/model/providers/protocol.py` | ProviderRequest/ResolvedChoice/ProviderCapabilities 同文件 |
+| R2 配置 registry + fail-fast（§6.2 硬规则①-⑥） | `providers/config.py`（Pydantic v2 严格校验） | schema 契约物化 `packages/contracts/model_providers.schema.json` + 同步测试；示例 `infra/deploy/model_providers.yaml` |
+| R3 能力矩阵 | `config.py::CapabilityEntry` + registry complete 的 vision 门禁 | 矩阵缺失拒绝启动（I2） |
+| R6 fallback 链 + notice | `providers/registry.py::ProviderRegistryGateway` | I3 纯函数 / I6 不触碰 repair_count / I7 有界 / reload 冻结旧版本 |
+| R7 兼容性 | M03 `provider.complete` 加性支持 `params`（temperature/max_tokens/timeout_s）透传 | 分帧与 usage 归一内核零改动；json_mode 恒 prompt-only 语义（prompt-first + 回边） |
+| R8 embedding/rerank/NER 接入 | `providers/embedding.py`（`HttpCorpusEmbedder`/`HttpReranker`/`HttpNer`）+ `services/retriever/ports.py::NerPort` | M10 接线 `worker.py`（配置齐 → vector_available=True + `override_snapshot_versions`）；NER 装配点登记 Open |
+| R9 密钥安全 | `config.py::resolve_api_key`（env:*；secret:// fail-fast） | 密钥不落配置/日志；base_url 强制 HTTPS |
+| X11 切换留痕 | 迁移 `0025_provider_switch` + `services/control_plane/providers/store.py` | 状态推进保留 prev_hash 链；状态机转移合法性校验登记 Open |
+| 生产装配（M04/M07） | `deps.py::build_deps`：`WIDGETPILOT_MODEL_PROVIDERS` → 分档网关；env 三件套单 provider 兼容入口；两者皆无 fail-fast | **设计决策留痕**：env 三件套保留为「单 provider 等价展开」兼容入口，内部归一为同一 registry 语义，非双 adapter 轨道 |
+| M06 接线（§9.0 义务 #1/#2/#4） | `services/guardrails/gateway_ports.py`（GatewayEmbedder/GatewayIntentClassifier/GatewayIntentGateway）+ `worker.py` 注入 | L3 token≤512 强制；L3/L4 不产生拒绝结论；L4 走 frontier 档 |
+| R10 契约测试 | `tests/unit/test_m20_providers.py` 等 5 文件（33 用例） | CI 零外呼（I11，HTTP 全打桩）；故障注入覆盖 W6/W11/W12 |
+
+### 11.2 与设计的偏差登记（均已留痕）
+
+1. **Responses wire 维持 v1.4 占位**：`wire_api: responses` 在配置校验即拒绝启动（不静默当 chat_completions 用）；实现触发条件见缺口文档 G9/O1。
+2. **ShadowRunner/灰度/状态机转移校验登记 Open**（缺真实供应商 + M18 TraceExport + M10 门禁数据）；provider_switch 表已落，承载留痕与回滚锚点。
+3. **cost_per_1m 本轮只登记不消费**：M07 `accrue` 仍按 token 记账（O4）。
+4. **notice 降级事件未绑生产通道**：网关层无会话上下文（session_id/run_id），notice_sink 回调机制已就位（G12）。
+5. **merge 收敛留痕（2026-11-26）**：三个并行 worktree 合并时迁移双头已线性化（…→0019→0020_agent_event_history→0021_turn_branch→0022_generation_path→0023_m10_m11→0024_m11_event_unify→0025_provider_switch）；`agent_event_mirror` 与 `agent_event_history` 双轨已收敛到后者（0024 物理删表）。

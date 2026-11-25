@@ -41,6 +41,7 @@ from services.orchestrator.adapters import (
 _ENV_MODEL_ENDPOINT: Final[str] = "MODEL_ENDPOINT"
 _ENV_MODEL_KEY: Final[str] = "MODEL_API_KEY"
 _ENV_MODEL_NAME: Final[str] = "MODEL_NAME"
+_ENV_MODEL_PROVIDERS: Final[str] = "WIDGETPILOT_MODEL_PROVIDERS"
 _ENV_REDIS_URL: Final[str] = "REDIS_URL"
 _ENV_SSE_WINDOW: Final[str] = "SSE_WINDOW_N"
 _HASH_PREFIX: Final[str] = "#sha256:"
@@ -195,10 +196,15 @@ class RealClock:
 
 
 class _EnvModelGateway:
-    """生产模型网关：把 M03 provider.complete 包装成 ModelGateway Protocol。
+    """生产模型网关（单 provider 兼容入口）：把 M03 provider.complete 包装成
+    ModelGateway Protocol。
 
-    真实 LLM 调用只在 env 配齐 endpoint/key/model 时发出；本类不做 fake——
-    无配置时由 build_deps fail-fast，绝不静默降级（conductor 铁律 8）。
+    M20（2026-11-26）起 `WIDGETPILOT_MODEL_PROVIDERS` 指向 model_providers.yaml
+    时走分档 ProviderRegistryGateway（resolve(tier) → fallback 链）；本类保留为
+    env 三件套（MODEL_ENDPOINT/MODEL_API_KEY/MODEL_NAME）的**单 provider 等价
+    展开**兼容入口——三档共用同一端点，内部语义与 yaml 单 provider 配置一致，
+    非第二条 adapter 轨道。真实 LLM 调用只在 env 配齐时发出；无配置由
+    build_deps fail-fast，绝不静默降级（conductor 铁律 8）。
     """
 
     def __init__(self, endpoint: str, api_key: str, model: str) -> None:
@@ -265,16 +271,8 @@ def build_deps(
         完整 Deps：真实 checkpoint/lease/幂等/事件/模型/时钟全部就位。
 
     Raises:
-        RuntimeError: 模型网关 env 未配齐（禁止静默降级为 fake）。
+        RuntimeError: 模型网关配置未配齐（禁止静默降级为 fake）。
     """
-    endpoint = os.getenv(_ENV_MODEL_ENDPOINT, "")
-    api_key = os.getenv(_ENV_MODEL_KEY, "")
-    model = os.getenv(_ENV_MODEL_NAME, "")
-    if not (endpoint and api_key and model):
-        raise RuntimeError(
-            f"模型网关未配置：需 {_ENV_MODEL_ENDPOINT}/{_ENV_MODEL_KEY}/{_ENV_MODEL_NAME}；"
-            "拒绝静默降级为 fake（生产必须真实调用 LLM）"
-        )
     window = int(os.getenv(_ENV_SSE_WINDOW, str(_DEFAULT_SSE_WINDOW)))
     # 复审修复（ADR-008 BLOCKER）：worker 的 event bus 原未注入 history，
     # 致 reasoning/业务事件永不落 PG、GET /events/history 永远空。与 control-plane
@@ -285,7 +283,26 @@ def build_deps(
         redis_url, window, make_event_decoder(), history=PgEventHistoryStore(dsn)
     )
     checkpoint_store = build_checkpoint_store(dsn, redis_url)
-    gateway = _EnvModelGateway(endpoint, api_key, model)
+    # M20 分档网关（2026-11-26）：优先 model_providers.yaml（resolve(tier) →
+    # fallback 链）；未配置回落 env 三件套单 provider 兼容入口；两者皆无 fail-fast。
+    # notice_sink 暂不绑定：降级 notice 事件需要会话上下文（session_id/run_id），
+    # 网关层无该上下文，等真实供应商演练时与 M04 通道联调（缺口登记）。
+    providers_path = os.getenv(_ENV_MODEL_PROVIDERS, "")
+    if providers_path:
+        from packages.agent_core.model.providers.registry import build_registry_gateway
+
+        gateway = build_registry_gateway(providers_path)
+    else:
+        endpoint = os.getenv(_ENV_MODEL_ENDPOINT, "")
+        api_key = os.getenv(_ENV_MODEL_KEY, "")
+        model = os.getenv(_ENV_MODEL_NAME, "")
+        if not (endpoint and api_key and model):
+            raise RuntimeError(
+                f"模型网关未配置：需 {_ENV_MODEL_PROVIDERS}（分档 yaml）或 "
+                f"{_ENV_MODEL_ENDPOINT}/{_ENV_MODEL_KEY}/{_ENV_MODEL_NAME}；"
+                "拒绝静默降级为 fake（生产必须真实调用 LLM）"
+            )
+        gateway = _EnvModelGateway(endpoint, api_key, model)
     # ADR-003 / Q2 + ADR-014：composition root 单次注册全部能力（首批 + 14 个
     # 媒体工具）并冻结；视觉理解复用同一 ModelGateway（Q9）。已冻结时跳过。
     from packages.agent_core.tools.registry import is_frozen

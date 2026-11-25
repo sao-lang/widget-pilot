@@ -14,6 +14,7 @@ from __future__ import annotations
 from typing import Protocol, runtime_checkable
 
 from packages.agent_core.types import Candidate
+from packages.contracts.types import JsonObject
 from services.retriever.domain import (
     CorpusDraft,
     IngestionDecision,
@@ -101,6 +102,29 @@ class RetrievalPort(Protocol):
 
     def retrieve(self, query: str, top_k: int) -> list[Candidate]:
         """按查询返回候选；无结果返回空列表（不编造，转 notice）。"""
+        ...
+
+
+@runtime_checkable
+class NerPort(Protocol):
+    """ADR-019 D-1 NER 追加层端口（真实实现由 M20 Provider 注入）。
+
+    追加层语义：在 ``redact_text()`` 7 段规则掩码 + 命中即 REJECT 之后工作，
+    只处理「已过规则」文本；识别结果必须经 M06 ``is_valid_pii`` 真值校验二次
+    确认后才掩码（ADR-019 §4.3）。无端点时不构造（fail-fast 语义由装配层承担），
+    禁 fake；测试 mock 放 tests/support（同 EmbeddingPort/RerankPort 纪律）。
+    当前状态：端口已定义，端点未接入（Open），见 M20 缺口文档。
+    """
+
+    def detect(self, text: str) -> list[JsonObject]:
+        """识别 PERSON/LOCATION/ORG 实体。
+
+        Args:
+            text: 已过规则掩码的候选文本。
+
+        Returns:
+            实体列表（[{label, start, end, text}]，JsonObject 单一不确定结构）。
+        """
         ...
 
 

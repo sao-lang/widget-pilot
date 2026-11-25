@@ -1,0 +1,342 @@
+{
+  "$defs": {
+    "CapabilityEntry": {
+      "additionalProperties": false,
+      "description": "能力矩阵条目（§6.3 ModelCapability）；矩阵缺失即拒绝启动（I2）。",
+      "properties": {
+        "context_window": {
+          "exclusiveMinimum": 0,
+          "title": "Context Window",
+          "type": "integer"
+        },
+        "max_output_tokens": {
+          "exclusiveMinimum": 0,
+          "title": "Max Output Tokens",
+          "type": "integer"
+        },
+        "json_mode": {
+          "default": "prompt_only",
+          "enum": [
+            "native",
+            "prompt_only"
+          ],
+          "title": "Json Mode",
+          "type": "string"
+        },
+        "vision": {
+          "default": false,
+          "title": "Vision",
+          "type": "boolean"
+        },
+        "prompt_caching": {
+          "default": "none",
+          "enum": [
+            "auto",
+            "explicit",
+            "none"
+          ],
+          "title": "Prompt Caching",
+          "type": "string"
+        },
+        "cost_per_1m": {
+          "$ref": "#/$defs/CostPair"
+        },
+        "latency_class": {
+          "default": "normal",
+          "enum": [
+            "fast",
+            "normal",
+            "slow"
+          ],
+          "title": "Latency Class",
+          "type": "string"
+        },
+        "sse_quirks": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Sse Quirks",
+          "type": "array"
+        },
+        "usage_fields_extra": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Usage Fields Extra",
+          "type": "array"
+        },
+        "data_residency": {
+          "default": "",
+          "title": "Data Residency",
+          "type": "string"
+        }
+      },
+      "required": [
+        "context_window",
+        "max_output_tokens",
+        "cost_per_1m"
+      ],
+      "title": "CapabilityEntry",
+      "type": "object"
+    },
+    "CostPair": {
+      "additionalProperties": false,
+      "description": "每 1M token 单价（USD；X4 计价 / M11 分账来源，消费接线登记缺口）。",
+      "properties": {
+        "input": {
+          "minimum": 0,
+          "title": "Input",
+          "type": "number"
+        },
+        "output": {
+          "minimum": 0,
+          "title": "Output",
+          "type": "number"
+        }
+      },
+      "required": [
+        "input",
+        "output"
+      ],
+      "title": "CostPair",
+      "type": "object"
+    },
+    "EmbeddingProvider": {
+      "additionalProperties": false,
+      "description": "embedding 供应商配置（§6.4）；切换必走 §3.4 E 六步（I10 绑定）。\n\nrerank/NER 与 embedding 可共端点也可独立模型：``rerank_model_id`` /\n``ner_model_id`` 缺省回落 ``model_id``（M5 复审修复——真实部署中\nrerank（bge-reranker 等）常与 embedding 不同 id，须显式登记）。",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "base_url": {
+          "title": "Base Url",
+          "type": "string"
+        },
+        "api_key_ref": {
+          "title": "Api Key Ref",
+          "type": "string"
+        },
+        "model_id": {
+          "title": "Model Id",
+          "type": "string"
+        },
+        "dim": {
+          "exclusiveMinimum": 0,
+          "title": "Dim",
+          "type": "integer"
+        },
+        "cost_per_1m_tokens": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Cost Per 1M Tokens",
+          "type": "number"
+        },
+        "rerank_model_id": {
+          "default": "",
+          "title": "Rerank Model Id",
+          "type": "string"
+        },
+        "ner_model_id": {
+          "default": "",
+          "title": "Ner Model Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "base_url",
+        "api_key_ref",
+        "model_id",
+        "dim"
+      ],
+      "title": "EmbeddingProvider",
+      "type": "object"
+    },
+    "ModelEntry": {
+      "additionalProperties": false,
+      "description": "provider 下单个 model 条目。",
+      "properties": {
+        "tier_mapping": {
+          "items": {
+            "enum": [
+              "cheap",
+              "standard",
+              "frontier"
+            ],
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Tier Mapping",
+          "type": "array"
+        },
+        "model_version": {
+          "default": "",
+          "title": "Model Version",
+          "type": "string"
+        },
+        "params": {
+          "$ref": "#/$defs/ModelParams"
+        }
+      },
+      "required": [
+        "tier_mapping"
+      ],
+      "title": "ModelEntry",
+      "type": "object"
+    },
+    "ModelParams": {
+      "additionalProperties": false,
+      "description": "采样参数（temperature=0 复现优先，M07 §6.3 口径）。",
+      "properties": {
+        "temperature": {
+          "default": 0,
+          "maximum": 2,
+          "minimum": 0,
+          "title": "Temperature",
+          "type": "number"
+        },
+        "max_tokens": {
+          "exclusiveMinimum": 0,
+          "title": "Max Tokens",
+          "type": "integer"
+        },
+        "timeout_s": {
+          "default": 60,
+          "exclusiveMinimum": 0,
+          "title": "Timeout S",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "max_tokens"
+      ],
+      "title": "ModelParams",
+      "type": "object"
+    },
+    "ProviderConfig": {
+      "additionalProperties": false,
+      "description": "单个供应商配置（§6.2 providers.*）。",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "wire_api": {
+          "default": "chat_completions",
+          "enum": [
+            "chat_completions",
+            "responses"
+          ],
+          "title": "Wire Api",
+          "type": "string"
+        },
+        "base_url": {
+          "title": "Base Url",
+          "type": "string"
+        },
+        "api_key_ref": {
+          "title": "Api Key Ref",
+          "type": "string"
+        },
+        "max_concurrency": {
+          "default": 8,
+          "exclusiveMinimum": 0,
+          "title": "Max Concurrency",
+          "type": "integer"
+        },
+        "models": {
+          "additionalProperties": {
+            "$ref": "#/$defs/ModelEntry"
+          },
+          "minProperties": 1,
+          "title": "Models",
+          "type": "object"
+        }
+      },
+      "required": [
+        "name",
+        "base_url",
+        "api_key_ref",
+        "models"
+      ],
+      "title": "ProviderConfig",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "`model_providers.yaml` 顶层 schema。",
+  "properties": {
+    "schema_version": {
+      "const": "1.0",
+      "default": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "model_config_version": {
+      "minLength": 1,
+      "title": "Model Config Version",
+      "type": "string"
+    },
+    "providers": {
+      "additionalProperties": {
+        "$ref": "#/$defs/ProviderConfig"
+      },
+      "minProperties": 1,
+      "title": "Providers",
+      "type": "object"
+    },
+    "capability_matrix": {
+      "additionalProperties": {
+        "$ref": "#/$defs/CapabilityEntry"
+      },
+      "minProperties": 1,
+      "title": "Capability Matrix",
+      "type": "object"
+    },
+    "fallback_chain": {
+      "additionalProperties": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "propertyNames": {
+        "enum": [
+          "cheap",
+          "standard",
+          "frontier"
+        ]
+      },
+      "title": "Fallback Chain",
+      "type": "object"
+    },
+    "embedding_providers": {
+      "additionalProperties": {
+        "$ref": "#/$defs/EmbeddingProvider"
+      },
+      "title": "Embedding Providers",
+      "type": "object"
+    },
+    "embedding_active": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Embedding Active"
+    }
+  },
+  "required": [
+    "model_config_version",
+    "providers",
+    "capability_matrix",
+    "fallback_chain"
+  ],
+  "title": "ModelProvidersConfig",
+  "type": "object"
+}
