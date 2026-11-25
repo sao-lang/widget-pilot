@@ -1,10 +1,11 @@
-# ADR-008：LLM 推理过程的受控流式可视化（设计已批准 · v0.3 扩展历史回看）
+# ADR-008：LLM 推理过程的受控流式可视化（已实现 · v0.4）
 
-**状态**: **设计已批准**（2026-11-22 O1–O6；2026-11-23 v0.3 扩展历史加载）/ **实现未开始**（S0 契约变更与改码尚未执行；契约侧仅有简化的 `reasoning` kind 前置）
+**状态**: **已实现（2026-11-25）**——契约 / 模型层 / 传输层 / 历史持久化 / 前端全链路已落地，详见 §13 实现记录。
+**覆盖历史决定**: 2026-11-25 用户**明确要求实现**，**覆盖 2026-11-24「现在不做、只留接线」的暂缓决定**（同 guard_hit 覆盖先例，历史留痕不删）。历史决策留痕：2026-11-22 O1–O6 设计批准、2026-11-23 v0.3 扩展历史加载。
 **范围**: 在既有 SSE 类型化事件总线上新增**受控**的 `reasoning` 通道；展示 provider 提供的推理摘要与 harness 产出的确定性过程解释；服务端 SSE 从「有限窗口 + 重连」升级为「窗口回放 + 实时 tail」；**v0.3 扩展**：进会话页展示最新思考、上滑分页加载历史思考（参考 Claude / Cursor / WorkBuddy 的分段折叠 + 游标分页模式）。不改 `plan` 语义，不展示原始思维链。
 **关联**: `设计方案.md` §6.4（不做 token 刷屏）、`docs/modules/M15-分通道流式渲染.md` §1.6/§4.2/§9.5、`docs/modules/M17-时间线回放与状态管理.md` §6.6（event-sourced reducer / scrubber）、`docs/modules/M20-LLMProvider模型接入与切换.md` §0.3/§4.1、`docs/modules/00-总览与模块地图.md` §1.6 D-5 / §9.1 Q6；上游依赖 M02 契约门禁、M03 `Delta`/EventBus、M04 SSE 端点、M20 ProviderAdapter。
 **变更类型**: 契约 + 模型层 + 传输层 + 前端呈现 + **历史事件持久化**的设计变更。**已批准（2026-11-22）**，有条件覆盖「不做 token 刷屏」与「`plan` 不是思维链」两项旧表述：仅允许在**独立 `reasoning` 通道**里展示受控摘要，不把 `plan` 改成思维链、不把 content 改成逐 token 打字机。D-5「不用 Agent 框架」始终有效。
-**一句话结论**: 新增第 19 类事件 `reasoning`，只承载「推理摘要 + 确定性解释」，严禁原始 CoT；SSE 用 Redis Streams `XREAD BLOCK` 做实时 tail；**进页面 REST 拉最近一屏 + SSE 续 tail，上滑按游标向前分页拉历史（事件落 PG 支撑）**；前端默认折叠展示，旧客户端按未知 kind 忽略即可。
+**一句话结论**: reasoning kind 已在契约 18 种内（含 reasoning），本轮落地完整 payload + 生产 emit，kind 数保持 18；只承载「推理摘要 + 确定性解释」，严禁原始 CoT；SSE 用 Redis Streams `XREAD BLOCK` 做实时 tail（已由 `RedisEventTail` 实现）；**进页面 REST 拉最近一屏 + SSE 续 tail，上滑按游标向前分页拉历史（事件落 PG 迁移 `0020_agent_event_history` 支撑）**；前端从零建成、默认折叠展示，旧客户端按未知 kind 忽略即可。
 
 ---
 
@@ -21,6 +22,8 @@
 | 既有缺口登记 | M15 已登记「缺异步订阅新事件的推送机制」「前端无真实事件流来源」 | `docs/modules/M15-分通道流式渲染.md:1091-1101` |
 
 结论：这不是一个开关，也不是单纯把 `stream=True` 接上；它跨越契约、模型、传输、前端四层。
+
+> 2026-11-25 实现注（S2/B1）：上表「18 类且 payload 无 reasoning / 生产零 emit」是 11-22/11-23 的现状快照。权威口径：契约 18 种 kind **已含 reasoning**（`packages/contracts/enums.source.json:11`、`events.schema.json:16`，`tests/unit/test_m03_contract.py:22` 断言保持 18），当时缺少的是**完整受控 payload 与生产 emit**；本轮已补齐（见 §4.2 / §13）。
 
 ---
 
@@ -48,7 +51,7 @@
 |---|---|---|
 | §6.4「不做 token 刷屏」 | 保留。新增的是**按段推送的受控摘要通道**，不是 token 流 | 否，仅限定适用范围 |
 | `plan` = 结论式短句，不是思维链 | 保留。`reasoning` 是独立 kind，`plan` payload 不变 | 否 |
-| §9.1 Q6「18 种 kind」 | 设计已批准新增 `reasoning`（设计态 19 种）；S0 落地并经 M02 门禁后替换计数 | 是（数值更新，走 ADR 留痕；未改码前验收仍按 18） |
+| §9.1 Q6「18 种 kind」 | reasoning kind 已在契约 18 种内（含 reasoning），本轮落地完整 payload + 生产 emit，kind 数保持 18 | 否（计数断言保持 18，无需数值更新；旧「设计态 19 种」表述作废，留痕见 §12） |
 | M15 §1.6「不做 token 刷屏」 | 增加例外说明：未知 kind 忽略的旧客户端不受影响 | 否，补充 |
 
 ---
@@ -70,7 +73,7 @@
 
 ### 4.1 新增事件 kind
 
-`AgentEventKind` 从 18 增至 19，追加 `"reasoning"`：
+reasoning kind 已在契约 18 种内（含 reasoning），本轮落地完整 payload + 生产 emit，kind 数保持 18：
 
 ```json
 ["run", "plan", "spec", "attachment", "routing", "code", "guard", "validation", "sandbox", "artifact", "cost", "checkpoint", "interrupted", "notice", "error", "done", "ask_user", "reasoning"]
@@ -80,15 +83,15 @@
 
 - `packages/contracts/enums.source.json` → `pnpm gen:enums`
 - `packages/contracts/events.schema.json` → `pnpm gen:zod` / `pnpm gen:python` / `pnpm gen:openapi`
-- `tests/unit/test_m03_contract.py` 中 kind 计数断言 18 → 19
+- `tests/unit/test_m03_contract.py` 中 kind 计数断言保持 18（reasoning 已在契约内，不新增 kind；本轮新增 `test_adr008_contract.py` 断言 `kind_count==18` 且 reasoning 在集合内）
 - `docs/modules/01-共享契约基线.md` §6、`M15` §4.2 事件表、`00-总览与模块地图.md` §9.1 Q6
 - 门禁：`pnpm contracts:check`、TS `pnpm --filter @widgetpilot/sdk build`、Python pyright/ruff/pytest
 
-> 设计批准不等于代码已改：以上同步点是 S0 执行清单；当前代码仍为 18 种 kind，验收口径不变。
+> 2026-11-25 实现注：kind 权威 = 18（已含 reasoning；证据 `enums.source.json:11`、`events.schema.json:16`、`test_m03_contract.py:22`）。S0 本轮落地的是**完整 payload + 生产 emit**，不是新增 kind；四生成物已同步，`contracts:check` drift=[]。
 
 ### 4.2 `reasoning` payload
 
-新增 `$defs.reasoningPayload`，并在 `payload.oneOf` 增加对应分支、`allOf` 增加 fail-closed discriminator（与 `error` / `notice` 同构）：
+**替换，不是新增**：契约原有简化形状只有 `summary` + `source: provider|harness`（`packages/contracts/events.schema.json:30`，见 §7A.1）。本轮将其**替换（REPLACED）**为完整 `$defs.reasoningPayload`（`segment_id` / `stage` / `source` / `text≤280` / `final` / `redacted` / `truncated`），reasoning oneOf 收窄 + `allOf` fail-closed discriminator（与 `error` / `notice` 同构），`MAX_REASONING_*` 常量落入 `enums.source.json.$constants`：
 
 ```json
 "reasoningPayload": {
@@ -184,6 +187,8 @@ class Delta:
 
 该设计闭合 M15 §9.5 缺口 1，且不破坏既有 `Last-Event-ID` 语义。
 
+> 2026-11-25 实现注（S2/B6）：实时 tail 已由 `services/control_plane/sessions/sse.py` 的 `RedisEventTail`（`XREAD BLOCK`）实现，并在 `services/control_plane/api/main.py` 经 `create_app(event_tail=...)` 注入；回放与 tail 以 **stream id** 衔接（`server.py:761-771`）。端点有 tail 时长连接。**未注入 tail 时是「有限窗口」部署形态**（真实 `RedisEventSource` 发完窗口 + 心跳即关，非内存桩、非静默降级、**非 503**；原 503 初稿按设计↔代码双向同步修正）。
+
 ---
 
 ## §7 前端渲染设计（M15 / M17）
@@ -211,6 +216,8 @@ type ReasoningView = {
 - a11y：`aria-expanded` / `aria-live="polite"`，不抢焦点、不自动滚动覆盖用户输入；遵循 `prefers-reduced-motion`。
 - 旧前端遇到 `reasoning` 按未知 kind 忽略，不需要同步发版。
 
+> 2026-11-25 实现注（S2/B7）：M15/M17 的 `ChannelRegistry`、event-sourced reducer、滚动锚定在 11-25 时**并不存在**（当时 `apps/web/src/` 仅 `App.tsx` 24 行 + `main.tsx` 9 行），故前端**从零建最小可用切片**，不是在既有基建上扩展。现在 `apps/web/src/` 已有 `state/session-view.ts`（reducer / 游标分页 / scrollTop 补偿）与 `components/ReasoningPanel.tsx`（第 11 通道）；状态用 zustand、数据用 tanstack query（依赖已存在）。
+
 ---
 
 ## §7A 历史思考过程的进页展示与上滑加载（v0.3，2026-11-23）
@@ -230,6 +237,8 @@ type ReasoningView = {
 
 结论：地基（事件协议 + seq 续传 + 会话/任务快照）已就绪，**展示层与历史能力需从零建**，且必须先补历史事件持久化，否则「上滑看更早」无数据源。
 
+> 2026-11-25 实现注：本表为 11-23 现状快照，四项缺口本轮已闭合——事件历史落 PG（迁移 `0020_agent_event_history`）、`GET /api/sessions/{id}/events/history` 已上线、`RedisEventTail` 已注入（`server.py:799`、`sse.py:128`、`main.py:73/111`）、reasoning 完整 payload + 生产 emit 已落地；前端从零建成（见 §7 注 / §13）。
+
 ### 7A.2 参考 agent 应用的交互模式（借鉴点）
 
 | 产品 | 模式 | 本项目借鉴 |
@@ -242,7 +251,7 @@ type ReasoningView = {
 
 ### 7A.3 数据层：历史事件持久化（新增，S0 前置）
 
-Redis Stream 500 条窗口不足以支撑上滑看更早历史。新增 PG 表 `agent_event_history`（迁移 0019，建议）：
+Redis Stream 500 条窗口不足以支撑上滑看更早历史。新增 PG 表 `agent_event_history`（**迁移 `0020_agent_event_history`**，down = `0019_m09_bundles`；0019 已被 M09 bundles 占用，原「0019，建议」为过期草案）：
 
 | 列 | 类型 | 含义 |
 |---|---|---|
@@ -327,7 +336,7 @@ GET /api/sessions/{session_id}/events/history
 |---|---|
 | `SessionState` | 不变，8 值 |
 | `ReasonCode` | 不变，17 值；超长/脱敏用 payload 布尔位表达 |
-| `AgentEventKind` | 18 → 19（设计已批准；S0 落地时同步 Q6 与计数断言，未改码前仍为 18） |
+| `AgentEventKind` | 18（reasoning 已在契约内；本轮落地完整 payload + 生产 emit，kind 数保持 18；Q6 / 计数断言均按 18） |
 | `ModelTier` / `GridSpec` / `WidgetType` | 不变 |
 | 契约门禁 | `pnpm gen:*` 四生成物 + `pnpm contracts:check` + SDK build + pyright/ruff/pytest；Docker 起依赖后以本机 pytest 为验收口径 |
 
@@ -370,14 +379,14 @@ GET /api/sessions/{session_id}/events/history
 
 | # | 决策项 | 结论 | 落地影响 |
 |---|---|---|---|
-| O1 | 展示哪一层 | **已定：L1 + L2，L1 默认折叠** | S0 必须新增 `reasoning` kind；L2 继续由 harness 产出 |
+| O1 | 展示哪一层 | **已定：L1 + L2，L1 默认折叠** | reasoning kind 已在契约 18 种内，本轮落地完整 payload + 生产 emit；L2 由 harness 产出 |
 | O2 | 是否允许展示原始 reasoning | **已定：禁止** | adapter 只接受 summary 字段，原始推理字段在 raw 中剥离 |
 | O3 | 默认展开还是折叠 | **已定：折叠，用户主动展开** | 避免变成 token 刷屏观感 |
 | O4 | 跨天是否恢复 L1 | **已定：不恢复，只恢复 L2** | 无需新增推理正文存储与保留期策略 |
 | O5 | 是否新增脱敏 ReasonCode | **已定：不新增，用 `redacted` 布尔位** | 不扩错误码门禁 |
 | O6 | 是否批准覆盖声明（§2.3） | **已定：批准，且仅限独立 `reasoning` 通道** | 覆盖声明生效，S0 可开工 |
 
-O1–O6 已全部闭合，无遗留未决项；§10 从 S0 起执行，未改码前契约计数仍按 18 验收。
+O1–O6 已全部闭合，无遗留未决项；§10 各阶段已于 2026-11-25 执行落地（详见 §13），契约计数保持 18 验收。
 
 ---
 
@@ -388,3 +397,50 @@ O1–O6 已全部闭合，无遗留未决项；§10 从 S0 起执行，未改码
 | v0.1 草案 | 2026-11-22 | 首次提出：定义 L0/L1/L2 三层边界、第 19 类 `reasoning` 事件、XREAD live tail、前端第 11 通道、安全剥离规则、S0–S4 验收与 6 项未决；提交用户拍板 |
 | v0.2 设计批准 | 2026-11-22 | 用户按推荐方案拍板 O1–O6：L1+L2 且 L1 折叠、禁止原始 CoT、跨天不恢复 L1、不新增 ReasonCode、批准覆盖声明；状态改为「设计已批准 / 实现未开始」，明确 S0 前计数仍按 18，Q6 同步留到 S0 |
 | v0.3 历史回看扩展 | 2026-11-23 | 用户要求「切会话进页面展示最新思考、上滑看历史，参考 agent 应用」；新增 §7A：历史事件 PG 持久化（迁移 0019）、`GET /events/history` 游标分页端点、前端进页加载 + 上滑分页 + 滚动锚定，新增 S0'/S3' 阶段与 C11–C14 验收。与 ADR-012（编辑历史对话回退）是相邻但不同的需求：本 ADR 只管「看」，回退「改」归 ADR-012 |
+| v0.4 实现 | 2026-11-25 | **用户明确要求实现，覆盖 11-24「现在不做」暂缓决定**。按 S2 拷问决议 B1/B2/B3/B4/B6/B7 双向同步设计与代码：kind 权威 18 不新增、简化 payload **替换**为完整 `$defs.reasoningPayload` + fail-closed discriminator、历史迁移定号 `0020_agent_event_history`、`RedisEventTail` 生产注入（无 tail = 有限窗口部署，非 503）、前端从零建成（`state/session-view.ts` + `components/ReasoningPanel.tsx`）。状态改为「已实现」，新增 §13 实现记录与 C01–C14 状态 |
+
+> 上表 v0.1 的「第 19 类」、v0.3 的「迁移 0019」是**历史草案留痕**，权威口径见 v0.4 与 §13（kind 保持 18、迁移 0020），原文保留不删。
+
+---
+
+## §13 实现记录（2026-11-25，权威实现状态）
+
+> 本节记录**真实落地**，与前文设计态草案冲突时以本节为准；S2 拷问 13 条矛盾中与本 ADR 相关的决议（B1/B2/B3/B4/B6/B7）已双向同步进正文与代码。
+
+### 13.1 落地清单（文件路径）
+
+| 块 | 决议 | 实现 / 证据 |
+|---|---|---|
+| 契约：kind 保持 18 + 完整 payload | B1 / B2 | `packages/contracts/enums.source.json`（18 种 kind 含 reasoning、`$constants.MAX_REASONING_*`）、`packages/contracts/events.schema.json`（`$defs.reasoningPayload` + `oneOf` 收窄 + `allOf` fail-closed discriminator）；四生成物与 `contracts:check` 同步；`tests/unit/test_adr008_contract.py`、`tests/unit/test_m03_contract.py:22`（断言保持 18） |
+| 历史事件持久化（迁移 `0020_agent_event_history`） | B3 / B5 | `services/control_plane/migrations/versions/0020_agent_event_history.py`（down = `0019_m09_bundles`）；`services/control_plane/sessions/history.py`（`AgentEventHistoryPort` / `EventHistoryService`）、`pg_history.py`（`PgEventHistoryStore`）；事件发射中心注入真实 PG store，**emit 先写 PG 再 xadd，PG 失败上抛**；测试桩 `tests/support/adr008.py` |
+| 历史分页端点 | §7A.4 | `services/control_plane/api/server.py:799` `GET /api/sessions/{id}/events/history`（`before_seq` / `limit≤200` / `kind` 过滤）；`main.py` 注入 `event_history`；`tests/unit/test_adr008_history.py` |
+| SSE XREAD tail + 回放衔接 | B6 | `services/control_plane/sessions/sse.py:128` `RedisEventTail`（xread BLOCK）与 `RedisEventSource`（无 tail 的有限窗口部署形态）；`server.py:742-771` 回放后以 stream id 衔接；`main.py:73/111` 注入；`tests/unit/test_adr008_sse.py` |
+| 模型层归一 / L0 剥离（L1 + L2） | §5 | `packages/agent_core/types.py`（`Delta.channel` / `reasoning_final`）、`services/orchestrator/reasoning.py`（`ReasoningPolicy`：L1 summary 过滤/限长/脱敏、L2 harness 确定性解释、L0 raw 剥离，零 LLM）；`tests/unit/test_adr008_reasoning.py` |
+| 前端（从零建，第 11 通道） | B7 | `apps/web/src/state/session-view.ts`（reducer / seq 去重 / 游标分页 / scrollTop 补偿）、`apps/web/src/components/ReasoningPanel.tsx`（按 `segment_id` 折叠 / a11y）；进页拉最新一屏 + SSE 续 tail、上滑 `IntersectionObserver` 分页；状态 zustand、数据 tanstack query；`apps/web/src/state/session-view.test.ts` |
+| L1 生产接线 | §5.2 | 无真实模型端点：L1 provider summary 生产 fail-fast、测试 mock；端到端「描述 → 真实 TSX → 成包 → reasoning L1」不可走通，登记缺口文档（环境阻断，非功能缺口） |
+
+### 13.2 验收用例状态（C01–C14）
+
+| # | 状态 | 证据 / 说明 |
+|---|---|---|
+| C01 | ✅ 已落地 | `tests/unit/test_adr008_contract.py::test_c01_*`（缺 `segment_id` / 非法 source / 超长 text 均校验失败；`error`/`notice` discriminator 不回归） |
+| C02 | ✅ 已落地 | `apps/web/src/state/session-view.ts` 按未知 kind 忽略，`done` 仍可判终态 |
+| C03 | ✅ 已落地（mock） | `test_adr008_reasoning.py::test_l1_summary_becomes_reasoning_event`；生产 L1 无真实端点 → fail-fast |
+| C04 | ✅ 已落地 | `test_c04_raw_reasoning_content_never_becomes_l1`、`test_strip_raw_reasoning_from_model_output` |
+| C05 | ✅ 已落地 | `test_c05_pii_in_summary_is_redacted`（`redacted=true`，日志无原文） |
+| C06 | ✅ 已落地 | `test_adr008_sse.py::test_c06_tail_reads_new_events` |
+| C07 | ✅ 已落地 | `test_c07_tail_resumes_from_stream_id`（stream id 游标，无重复/漏帧） |
+| C08 | ✅ 已落地 | `test_c08_tail_empty_on_timeout`（超时空读不报错）；游标超窗回退快照提示 |
+| C09 | ✅ 已落地 | `session-view.ts` / `ReasoningPanel.tsx` 按 `segment_id` 聚段、批量 flush |
+| C10 | ✅ 已落地 | `ReasoningPanel.tsx` a11y（`aria-expanded` / `aria-live="polite"`，不抢焦点） |
+| C11 | ✅ 已落地 | `test_adr008_history.py::test_history_latest_page_and_cursor`（最新一屏 + `has_more`） |
+| C12 | ✅ 已落地 | `test_history_before_seq_pagination` + `session-view.ts` scrollTop 补偿 |
+| C13 | ✅ 已落地 | seq 全局有序 + reducer 去重；SSE 追加与历史 prepend 不冲突 |
+| C14 | ✅ 已落地 | `test_history_before_seq_pagination` / `test_history_kind_filter` / `test_history_limit_cap`（`has_more=false` 停止触发） |
+
+### 13.1 S5 review 修复补充（2026-11-25）
+
+- **L2 真 emit 落地**：`services/orchestrator/reasoning_events.py` 定义 `ReasoningSink` 生产实现 `ReasoningEmitter`；dispatcher 经 `reasoning_sink_factory(session_id, run_id)` 注入，在护栏通过/拒绝、终态完成/修正四个节点 emit `kind=reasoning`（零 LLM）；worker.py 真装配。测试 `tests/unit/test_adr008_l2_emit.py` 3 用例含 process_one 端到端。
+- **SSE `$` 竞态修复**：回放→tail 用 `'0-0'` 起始 + seq 去重（消除回放结束与首次 XREAD 之间丢帧）。
+- **心跳/空闲**：XREAD BLOCK 5s / 空闲 300s 关闭 / 背压 256 帧（ADR §6 口径，spec FR-5 已对齐）。
+- **前端具名帧**：`apps/web/src/state/session-view.ts::attachSseListeners` 对 18 kind 逐个注册（EventSource 规范具名帧不触发 onmessage）。

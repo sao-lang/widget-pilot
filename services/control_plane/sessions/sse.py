@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Protocol, TypedDict, runtime_checkable
 
 from packages.agent_core.types import AgentEvent, JsonValue
@@ -21,6 +21,8 @@ class SSEEvent(TypedDict):
     """事件类型（AgentEventKind 值，此处以字符串承载便于 JSON 序列化）。"""
     payload: JsonValue
     """事件载荷（按 kind 收窄，JSON 兼容）。"""
+    branchId: str | None
+    """ADR-012 复审修复：分支归因（camelCase 下发），前端按分支归约视图。"""
 
 
 @runtime_checkable
@@ -67,7 +69,7 @@ class RedisEventSource:
             session_id: 会话标识，定位 Redis Stream key（缺失则返回空）。
 
         Returns:
-            按 seq 升序的 SSEEvent 列表（只含 seq/kind/payload 三字段）。
+            按 seq 升序的 SSEEvent 列表（含 seq/kind/payload/branchId）。
         """
         if not session_id:
             return []  # 无 session 无法定位 Redis Stream key
@@ -80,6 +82,7 @@ class RedisEventSource:
                         "seq": seq,
                         "kind": str(getattr(event, "kind", "")),
                         "payload": getattr(event, "payload", {}),
+                        "branchId": getattr(event, "branch_id", None),
                     }
                 )
         return result
@@ -87,13 +90,11 @@ class RedisEventSource:
 
 @runtime_checkable
 class EventTailPort(Protocol):
-    """SSE 实时尾随接线端口（ADR-008 reasoning 流式可视化的 M04 侧契约）。
+    """SSE 实时尾随端口（ADR-008 §6）：XREAD BLOCK 生产实现由 RedisEventTail 提供。
 
-    【本模块只留接线，不实现内部逻辑】浏览器展示模型思考过程属 ADR-008 方案，
-    当前阶段不实现（前端折叠组件 + XREAD BLOCK tail + frames 实时推送均未做）。
-    本端口仅为后续实现预留可插拔锚点：届时注入 Redis XREAD BLOCK 实现，SSE 端点
-    据此把有限窗口一次性下发改为长连接实时推送。未注入时端点保持既有有限窗口
-    行为（§4.5 客户端凭 Last-Event-ID 续传），不降级为任何内存桩。
+    回放用 XREVRANGE（EventWindow），实时 tail 用本端口，二者以 stream id 衔接
+    （不用 seq 做 Redis 游标）。未注入时 SSE 端点用真实 RedisEventSource 的有限
+    窗口形态（发完窗口 + 心跳即关，非内存桩/非静默降级）；生产 main.py 始终注入。
     """
 
     def tail(
@@ -111,3 +112,76 @@ class EventTailPort(Protocol):
         """
         ...
 
+
+
+# Redis xread 返回：[(key, [(id, {field: value}), ...]), ...]；
+# 用 Mapping/Sequence 收窄（协变），生产 redis.Redis 与替身都满足（不用 Any）。
+type _XreadResult = Sequence[tuple[str, Sequence[tuple[str, Mapping[str, str]]]]]
+
+
+@runtime_checkable
+class StreamReader(Protocol):
+    """XREAD 读取器端口（redis.Redis 与 tests/support 替身都实现；不用 Any）。"""
+
+    def xread(
+        self, streams: dict[str, str], count: int, block: int
+    ) -> _XreadResult | None: ...
+
+
+class RedisEventTail:
+    """EventTailPort 生产实现：Redis Streams XREAD BLOCK 实时尾随（ADR-008 §6）。
+
+    注入 StreamReader（生产 redis.Redis 满足该结构），不重实现事件解码，
+    复用 RedisEventBus 的 Stream key 约定 ``checkpoint:events:{session_id}`` 与
+    ``data`` 字段（emit 写入的 JSON）。坏帧/未知 kind 跳过，不中断流。
+    """
+
+    _KEY_PREFIX: str = "checkpoint:events:"
+
+    def __init__(self, client: StreamReader) -> None:
+        """注入 XREAD 读取器（生产 redis.Redis；测试替身在 tests/support/）。"""
+        self._client = client
+
+    def tail(
+        self, last_id: str, session_id: str, timeout_ms: int
+    ) -> list[tuple[str, SSEEvent]]:
+        """XREAD BLOCK 等一批新事件，返回 [(stream_id, event), ...]。"""
+        key = f"{self._KEY_PREFIX}{session_id}"
+        streams = {key: last_id}
+        raw = self._client.xread(streams, count=100, block=timeout_ms)
+        if not raw:
+            return []
+        out: list[tuple[str, SSEEvent]] = []
+        for _stream_key, entries in raw:
+            for stream_id, fields in entries:
+                event = _decode_tail_frame(_stream_data(fields or {}))
+                if event is not None:
+                    out.append((stream_id, event))
+        return out
+
+
+def _stream_data(fields: Mapping[str, str] | Mapping[bytes | str, bytes | str]) -> str:
+    """从 Stream fields 取 data 字符串（兼容 bytes/str 键）。"""
+    for key, value in fields.items():
+        if (key.decode() if isinstance(key, bytes) else key) == "data":
+            return value.decode() if isinstance(value, bytes) else str(value)
+    return ""
+
+
+def _decode_tail_frame(raw: str) -> SSEEvent | None:
+    """解码一条 tail 帧；坏 JSON / 缺字段返回 None（跳过，不中断流）。"""
+    import json
+
+    if not raw:
+        return None
+    try:
+        obj = json.loads(raw)
+        seq = int(obj["seq"])
+        kind = str(obj["kind"])
+        payload = obj.get("payload", {})
+        # 复审修复：AgentEvent.to_dict() 顶层 branchId 下发，供前端分支归约。
+        raw_branch = obj.get("branchId")
+        branch = raw_branch if isinstance(raw_branch, str) and raw_branch else None
+    except (ValueError, KeyError, TypeError, json.JSONDecodeError):
+        return None
+    return {"seq": seq, "kind": kind, "payload": payload, "branchId": branch}

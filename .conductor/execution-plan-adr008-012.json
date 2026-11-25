@@ -1,0 +1,399 @@
+{
+  "version": "1.1",
+  "goal": "实现 ADR-008 v0.3（reasoning 受控通道 + SSE tail + 历史事件 + 前端上滑）+ ADR-012 v1.0（编辑历史 + 分支回退），13 条设计矛盾已决议，TDD 真环境实现",
+  "source": "user_request",
+  "mode": "conductor",
+  "template": "conductor.6-design-refactor",
+  "confidence": 0.9,
+  "assumptions": [
+    "S0-S2 已完成：worktree 建立、overview 15f10a20、覆盖矩阵 PASS(19 行)、契约 confirmed(8 Acceptance)",
+    "S2 拷问 13 矛盾全决议：kind=18 不新增 / 迁移 0020 事件历史 + 0021 branch / payload 完整形状 / 11-24 暂缓被覆盖",
+    "podman crun 起 PG(5432)+Redis(6379) 真环境，基线 704 passed/10 skipped",
+    "verify.py 模板命令与本仓不符，降级为项目实测命令",
+    "subagent 派发按 route 卡省掉；独立 review 仍派全新上下文子代理"
+  ],
+  "clarifications": [],
+  "tasks": [
+    {
+      "id": "T1",
+      "goal": "ADR-008 契约先行 + 模型层 RED：reasoning payload fail-closed / Delta / ReasoningPolicy / L0 剥离失败测试"
+    },
+    {
+      "id": "T2",
+      "goal": "GREEN：契约四同步 + 模型层实现 + harness L2 emit"
+    },
+    {
+      "id": "T3",
+      "goal": "RED：SSE tail + 事件历史双写 + GET history 端点测试"
+    },
+    {
+      "id": "T4",
+      "goal": "GREEN：迁移 0020 + PgEventHistoryStore + RedisEventTail + history 端点 + main 注入"
+    },
+    {
+      "id": "T5",
+      "goal": "RED：ADR-012 迁移 + 分支存储 + 三端点 + 编排接线测试"
+    },
+    {
+      "id": "T6",
+      "goal": "GREEN：迁移 0021 + 分支 store/service/API + dispatcher 接线 + validator 注入"
+    },
+    {
+      "id": "T7",
+      "goal": "前端切片：ReasoningPanel + reducer + 进页/上滑 + 编辑/分支切换（node:test）"
+    },
+    {
+      "id": "T8",
+      "goal": "设计文档双向同步 + 缺口文档 + S4 全量门禁"
+    },
+    {
+      "id": "T9",
+      "goal": "S5 独立 review + memory 沉淀"
+    }
+  ],
+  "nodes": [
+    {
+      "kind": "skill",
+      "action": "派全新上下文子代理做独立 review：七维 + 接线四问 + 功能遗漏/断点，红队视角找反例",
+      "command": "派新子代理，brief 自包含 diff + 规格 + 完成标准",
+      "command_type": "judgment",
+      "exit_criteria": "收到新子代理报告（非复用旧报告），含 Blocker 分级",
+      "exit_check": {
+        "kind": "file_content",
+        "expect": "报告含 Blocker/Should/Nit 与 文件:行号",
+        "evidence": "overview 独立 review 章节"
+      },
+      "on_fail": "retry",
+      "on_fail_next": "review/DISPATCH",
+      "when": "standard 或 full 档",
+      "atomic": true,
+      "id": "n_review-DISPATCH-DISPATCH",
+      "label": "S5 独立 review · DISPATCH · DISPATCH",
+      "serves_task": "T9",
+      "ref": "",
+      "route_ref": "review/DISPATCH",
+      "expanded_from": "n_review-DISPATCH"
+    },
+    {
+      "id": "n_impact-SCAN",
+      "kind": "tool",
+      "label": "S1 影响面核实 · SCAN",
+      "action": "核实 AgentEvent/Delta/EventTailPort/TaskTurnData 等外部引用清单",
+      "command": "python ../../scripts/impact_analysis.py --symbols AgentEvent,Delta,RedisEventBus,EventTailPort,TaskTurnData,GenerationTaskData,SessionService,AuditActions --path services",
+      "command_type": "command",
+      "atomic": true,
+      "exit_check": {
+        "kind": "file_content",
+        "expect": "引用清单非空",
+        "evidence": "impact_analysis 输出 94 处"
+      },
+      "serves_task": "T1",
+      "route_ref": "impact/SCAN",
+      "next": "n_red_contract",
+      "exit_criteria": "引用清单非空（94 处）"
+    },
+    {
+      "id": "n_red_contract",
+      "kind": "tool",
+      "label": "TDD RED：契约 + 模型层失败测试",
+      "action": "先写失败断言：reasoning 完整 payload fail-closed、缺 segment_id 失败、error/notice 不回归、branchId 可选、Delta.channel、ReasoningPolicy PII/限长/raw 剥离、L2 emit；跑出红",
+      "command": ".venv/Scripts/python.exe -m pytest -q tests/unit/test_adr008_contract.py tests/unit/test_adr008_reasoning.py",
+      "command_type": "command",
+      "atomic": true,
+      "exit_criteria": "测试失败且原因=ModuleNotFound/缺行为",
+      "exit_check": {
+        "kind": "exit_code",
+        "expect": "非0且原因匹配缺实现",
+        "evidence": "pytest 失败输出片段"
+      },
+      "serves_task": "T1",
+      "next": "n_green_contract",
+      "on_fail": "retry",
+      "on_fail_next": "n_red_contract",
+      "budget": {
+        "max_rounds": 3
+      }
+    },
+    {
+      "id": "n_green_contract",
+      "kind": "tool",
+      "label": "GREEN：契约四同步 + 模型层 + L2 emit",
+      "action": "改 events.schema.json 完整 reasoning payload + allOf discriminator + $defs + enums.source.json 常量 + branchId；pnpm gen:all；实现 ReasoningPolicy/Delta/L0 剥离/provider summary 接线 + harness L2 emit；pyright/ruff",
+      "command": "pnpm gen:all && pnpm contracts:check && .venv/Scripts/python.exe -m pytest -q tests/unit/test_adr008_contract.py tests/unit/test_adr008_reasoning.py",
+      "command_type": "command",
+      "atomic": true,
+      "exit_criteria": "契约测试全绿 + contracts drift=[]",
+      "exit_check": {
+        "kind": "exit_code",
+        "expect": "0",
+        "evidence": "pytest rc=0 + contracts:check drift=[]"
+      },
+      "serves_task": "T2",
+      "next": "n_red_transport",
+      "on_fail": "retry",
+      "on_fail_next": "n_green_contract",
+      "budget": {
+        "max_rounds": 6
+      }
+    },
+    {
+      "id": "n_red_transport",
+      "kind": "tool",
+      "label": "TDD RED：传输层 + 历史持久化失败测试",
+      "action": "先写失败断言：XREAD tail 回放衔接 / emit 双写 PG fail-closed / GET history 游标分页 / 越权 / L0 不落库；跑出红",
+      "command": ".venv/Scripts/python.exe -m pytest -q tests/unit/test_adr008_sse.py tests/unit/test_adr008_history.py",
+      "command_type": "command",
+      "atomic": true,
+      "exit_criteria": "测试失败且原因=缺实现",
+      "exit_check": {
+        "kind": "exit_code",
+        "expect": "非0且原因匹配缺实现",
+        "evidence": "pytest 失败输出片段"
+      },
+      "serves_task": "T3",
+      "next": "n_green_transport",
+      "on_fail": "retry",
+      "on_fail_next": "n_red_transport",
+      "budget": {
+        "max_rounds": 3
+      }
+    },
+    {
+      "id": "n_green_transport",
+      "kind": "tool",
+      "label": "GREEN：0020 迁移 + tail + 双写 + history 端点",
+      "action": "实现迁移 0020、PgEventHistoryStore、AgentEventHistoryPort 注入 emit、RedisEventTail、SSE 端点长连接、GET history 端点、main 注入；契约四同步",
+      "command": ".venv/Scripts/python.exe -m pytest -q tests/unit/test_adr008_sse.py tests/unit/test_adr008_history.py && pnpm contracts:check",
+      "command_type": "command",
+      "atomic": true,
+      "exit_criteria": "传输/历史测试全绿 + contracts drift=[]",
+      "exit_check": {
+        "kind": "exit_code",
+        "expect": "0",
+        "evidence": "pytest rc=0 + drift=[]"
+      },
+      "serves_task": "T4",
+      "next": "n_red_branch",
+      "on_fail": "retry",
+      "on_fail_next": "n_red_transport",
+      "budget": {
+        "max_rounds": 8
+      }
+    },
+    {
+      "id": "n_red_branch",
+      "kind": "tool",
+      "label": "TDD RED：ADR-012 分支失败测试",
+      "action": "先写失败断言：迁移 0021 列/约束/回填、分叉快照恢复、幂等、护栏拒绝审计、切分支、越权、事件 branchId、dispatcher 透传、turn id 锚点；跑出红",
+      "command": ".venv/Scripts/python.exe -m pytest -q tests/unit/test_adr012_branch.py tests/unit/test_adr012_wiring.py",
+      "command_type": "command",
+      "atomic": true,
+      "exit_criteria": "测试失败且原因=缺实现",
+      "exit_check": {
+        "kind": "exit_code",
+        "expect": "非0且原因匹配缺实现",
+        "evidence": "pytest 失败输出片段"
+      },
+      "serves_task": "T5",
+      "next": "n_green_branch",
+      "on_fail": "retry",
+      "on_fail_next": "n_red_branch",
+      "budget": {
+        "max_rounds": 3
+      }
+    },
+    {
+      "id": "n_green_branch",
+      "kind": "tool",
+      "label": "GREEN：0021 迁移 + 分支三端点 + 编排接线",
+      "action": "实现迁移 0021、branch store/service/API、GET turns 补 id、dispatcher branch_id 透传 + cost_ref/fact 补写、validator 注入、审计 action、事件 branchId",
+      "command": ".venv/Scripts/python.exe -m pytest -q tests/unit/test_adr012_branch.py tests/unit/test_adr012_wiring.py && pnpm contracts:check",
+      "command_type": "command",
+      "atomic": true,
+      "exit_criteria": "分支测试全绿 + contracts drift=[]",
+      "exit_check": {
+        "kind": "exit_code",
+        "expect": "0",
+        "evidence": "pytest rc=0 + drift=[]"
+      },
+      "serves_task": "T6",
+      "next": "n_frontend",
+      "on_fail": "retry",
+      "on_fail_next": "n_red_branch",
+      "budget": {
+        "max_rounds": 8
+      }
+    },
+    {
+      "id": "n_frontend",
+      "kind": "tool",
+      "label": "前端切片 TDD：ReasoningPanel + 编辑/分支 UI",
+      "action": "node:test 先写失败断言再实现 apps/web state/reducer + 组件：11 通道、segments 聚合、进页/上滑、编辑框、分支切换；零新依赖",
+      "command": "pnpm test:device-sim && npx tsc --noEmit -p apps/web/tsconfig.json",
+      "command_type": "command",
+      "atomic": true,
+      "exit_criteria": "TS 测试全绿 + tsc 0 error",
+      "exit_check": {
+        "kind": "exit_code",
+        "expect": "0",
+        "evidence": "node test 汇总 + tsc rc=0"
+      },
+      "serves_task": "T7",
+      "next": "n_docs",
+      "on_fail": "retry",
+      "on_fail_next": "n_frontend",
+      "budget": {
+        "max_rounds": 6
+      }
+    },
+    {
+      "id": "n_docs",
+      "kind": "tool",
+      "label": "文档双向同步 + 缺口文档 + S4 门禁",
+      "action": "同步 ADR-008/012/009/010/011、00/01/M02/M03/M04/M09/M14/M15/M17/M20、设计方案 13 决议 + kind 勘误；新增缺口文档；全量 pytest/ruff/pyright/contracts/alembic 往返/source_purity/ledger",
+      "command": ".venv/Scripts/python.exe -m pytest -q && .venv/Scripts/python.exe -m ruff check . && npx pyright --pythonpath .venv/Scripts/python.exe && pnpm contracts:check",
+      "command_type": "command",
+      "atomic": true,
+      "exit_criteria": "全绿：pytest passed、ruff/pyright/contracts 全过",
+      "exit_check": {
+        "kind": "exit_code",
+        "expect": "0",
+        "evidence": "各命令 rc=0 + pytest 汇总行"
+      },
+      "serves_task": "T8",
+      "next": "n_review-DISPATCH-DISPATCH",
+      "on_fail": "abort"
+    },
+    {
+      "id": "n_memory-RECORD",
+      "kind": "action",
+      "label": "S5 memory 沉淀 · RECORD",
+      "action": "按 .conductor/README.md 写 overview + 工作记忆，L0 ≤8 行",
+      "command": "写 overview 15f10a20 + .workbuddy/memory/2026-11-25.md",
+      "command_type": "file_write",
+      "atomic": true,
+      "exit_criteria": "overview 含本轮决策/证据/未完成项",
+      "exit_check": {
+        "kind": "file_content",
+        "expect": "overview 含 ADR008/012 完成记录",
+        "evidence": "overview 文件"
+      },
+      "serves_task": "T9",
+      "route_ref": "memory/RECORD",
+      "on_fail": "abort",
+      "next": "n_done"
+    },
+    {
+      "id": "n_done",
+      "kind": "gate",
+      "label": "收尾门禁",
+      "action": "确认覆盖矩阵全勾销、review Blocker=0、文档同步完成、commitment_ledger 零未勾销",
+      "command": "commitment_ledger.py check --strict + 文档同步核对",
+      "command_type": "gate_check",
+      "atomic": true,
+      "exit_criteria": "Blocker=0 且文档同步完成",
+      "exit_check": {
+        "kind": "judgment",
+        "expect": "Blocker=0，AC 全勾销",
+        "evidence": "review 报告 + 覆盖矩阵"
+      },
+      "serves_task": "T9",
+      "next": null,
+      "on_fail": "abort"
+    }
+  ],
+  "edges": [
+    {
+      "from": "n_impact-SCAN",
+      "to": "n_red_contract",
+      "type": "seq"
+    },
+    {
+      "from": "n_red_contract",
+      "to": "n_green_contract",
+      "type": "seq"
+    },
+    {
+      "from": "n_green_contract",
+      "to": "n_red_transport",
+      "type": "seq"
+    },
+    {
+      "from": "n_red_transport",
+      "to": "n_green_transport",
+      "type": "seq"
+    },
+    {
+      "from": "n_green_transport",
+      "to": "n_red_branch",
+      "type": "seq"
+    },
+    {
+      "from": "n_red_branch",
+      "to": "n_green_branch",
+      "type": "seq"
+    },
+    {
+      "from": "n_green_branch",
+      "to": "n_frontend",
+      "type": "seq"
+    },
+    {
+      "from": "n_frontend",
+      "to": "n_docs",
+      "type": "seq"
+    },
+    {
+      "from": "n_docs",
+      "to": "n_review-DISPATCH-DISPATCH",
+      "type": "seq"
+    },
+    {
+      "from": "n_review-DISPATCH-DISPATCH",
+      "to": "n_memory-RECORD",
+      "type": "seq"
+    },
+    {
+      "from": "n_memory-RECORD",
+      "to": "n_done",
+      "type": "seq"
+    }
+  ],
+  "paths": [
+    {
+      "id": "P1",
+      "label": "S1 影响面核实 · SCAN / TDD RED：契约 + 模型层失败测试 / GREEN：契约四同步 + 模型层 + L2 e / TDD RED：传输层 + 历史持久化失败测试",
+      "guard": "默认路线（无分支条件）",
+      "steps": [
+        "n_impact-SCAN",
+        "n_red_contract",
+        "n_green_contract",
+        "n_red_transport",
+        "n_green_transport",
+        "n_red_branch",
+        "n_green_branch",
+        "n_frontend",
+        "n_docs",
+        "n_review-DISPATCH-DISPATCH",
+        "n_memory-RECORD",
+        "n_done"
+      ],
+      "terminal": "n_done",
+      "is_happy": true
+    }
+  ],
+  "budget": {
+    "max_steps": 40,
+    "max_retries": 3,
+    "noop_limit": 2
+  },
+  "meta": {
+    "created": "2026-11-25",
+    "context_refs": [
+      "15f10a20",
+      "15f10a20-adr008-adr012.contract.md"
+    ],
+    "tier": "full",
+    "expanded": true
+  }
+}

@@ -72,6 +72,8 @@ class TaskTurnData:
     state: str = "PENDING"
     id: str = ""
     created_at: datetime | None = None
+    branch_id: str = "main"
+    parent_turn_id: str | None = None
 
 
 # ---- 纯函数（派生 / 收窄） -------------------------------------------------
@@ -82,9 +84,24 @@ def _text(value: object) -> str:
     return str(getattr(value, "value", value))
 
 
-def _turn_id(task_id: str, turn_index: int) -> str:
-    """轮次 id = uuid5(task_id, turn_index) 稳定派生（冲突重入不重复落行）。"""
-    return str(uuid5(NAMESPACE_URL, f"wp:turn:{task_id}:{turn_index}"))
+def turn_id(task_id: str, turn_index: int, branch_id: str = "main") -> str:
+    """轮次 id 稳定派生（ADR-012，复审修复统一为单一事实源）：
+    main 沿用旧式 uuid5(task_id,turn_index) 兼容存量；分支轮次用
+    uuid5(task_id,branch_id,turn_index) 避免跨分支撞 id。
+
+    fork 预置轮（pg_branch.append_turn）与 dispatcher 执行轮（_write_task_turn）
+    必须共用本函数，否则同一逻辑轮派生出两个 id + 两个 turn_index。
+    """
+    key = (
+        f"wp:turn:{task_id}:{turn_index}"
+        if branch_id == "main"
+        else f"wp:turn:{task_id}:{branch_id}:{turn_index}"
+    )
+    return str(uuid5(NAMESPACE_URL, key))
+
+
+# 兼容既有内部调用点（本模块历史私有名）。
+_turn_id = turn_id
 
 
 # ---- ORM 行 → 存储数据类 ---------------------------------------------------
@@ -138,6 +155,10 @@ def _turn_data(row: TaskTurnRow) -> TaskTurnData:
         cost_ref=str(row.cost_ref) if isinstance(row.cost_ref, str) else None,
         state=str(row.state),
         created_at=row.created_at,
+        branch_id=str(getattr(row, "branch_id", "main") or "main"),
+        parent_turn_id=str(row.parent_turn_id)
+        if isinstance(getattr(row, "parent_turn_id", None), str)
+        else None,
     )
 
 
@@ -329,9 +350,13 @@ class PgTaskTurnStore:
         self._factory = make_session_factory(dsn)
 
     def append(self, turn: TaskTurnData) -> None:
-        """追加一轮（同 (task_id, turn_index) 重复写幂等跳过）。"""
+        """追加一轮；同键已存在（fork 预置轮）时回填执行结果。
+
+        复审修复：原 on_conflict_do_nothing 使 dispatcher 的执行结果被静默吞掉，
+        分支轮永久停在 fork 预置的 RUNNING/PENDING。改为冲突时更新执行字段。
+        """
         values: dict[str, object] = {
-            "id": turn.id or _turn_id(turn.task_id, turn.turn_index),
+            "id": turn.id or _turn_id(turn.task_id, turn.turn_index, turn.branch_id),
             "task_id": turn.task_id,
             "turn_index": turn.turn_index,
             "parent_run_id": turn.parent_run_id,
@@ -341,13 +366,26 @@ class PgTaskTurnStore:
             "result_bundle_ref": turn.result_bundle_ref,
             "cost_ref": turn.cost_ref,
             "state": turn.state,
+            "branch_id": turn.branch_id,
+            "parent_turn_id": turn.parent_turn_id,
         }
         if turn.created_at is not None:
             values["created_at"] = turn.created_at
+        # 冲突时只回填执行结果字段，不覆盖 fork 预置的 parent_turn_id/fact 快照锚点。
+        update_cols = [
+            "run_id", "result_bundle_ref", "cost_ref", "state", "fact_summary_ref",
+        ]
+        # purity-exempt: SQLAlchemy Core on_conflict_do_update 的 set_ 参数签名要求
+        # dict[str, object]，与同文件存量 values 字典同类（非领域对象动态类型）。
+        upsert: dict[str, object] = {
+            col: values[col] for col in update_cols if col in values
+        }
         with session_scope(self._factory) as session:
-            session.execute(
-                pg_insert(TaskTurnRow).values(values).on_conflict_do_nothing()
+            stmt = pg_insert(TaskTurnRow).values(values).on_conflict_do_update(
+                index_elements=["task_id", "branch_id", "turn_index"],
+                set_=upsert,
             )
+            session.execute(stmt)
 
     def latest(self, task_id: str) -> TaskTurnData | None:
         """读最新一轮；该任务尚无轮次返回 None。"""

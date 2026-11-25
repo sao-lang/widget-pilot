@@ -568,3 +568,30 @@ class BundleVersion(Base):
     compiled_hash: Mapped[str] = mapped_column(Text, nullable=False)
     manifest_hash: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class AgentEventHistoryRow(Base):
+    """ADR-008 §7A.3 历史事件（迁移 0020）：PK(session_id, seq)，JSONB payload。
+
+    只落 L1/L2 受控摘要；原始 CoT 在 adapter 边界已剥离，不入库。
+    """
+
+    __tablename__ = "agent_event_history"
+    __table_args__ = (
+        Index("ix_agent_event_history_session_seq", "session_id", "seq"),
+        Index("ix_agent_event_history_session_kind_seq", "session_id", "kind", "seq"),
+    )
+
+    seq: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    session_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    run_id: Mapped[str] = mapped_column(Text, nullable=False)
+    kind: Mapped[str] = mapped_column(Text, nullable=False)
+    phase: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    payload: Mapped[JsonValue] = mapped_column(JSONB, nullable=False, server_default="{}")
+    trace_id: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    task_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    turn: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    branch_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        _TzDateTime, nullable=False, server_default=func.now()
+    )

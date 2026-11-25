@@ -1,0 +1,314 @@
+{
+  "version": "1.1",
+  "goal": "复审 5118e0c 的 ADR-008/012 两功能，修复经核实的真 Blocker：ADR-012 run_id/fact 快照/turn_id 双规则/prompt 回灌/SSE branchId/迁移 downgrade/测试造假，ADR-008 PG history 未注入/segment_id 串段，澄清重入 bug",
+  "source": "user_request",
+  "mode": "conductor",
+  "template": "conductor.8-debug",
+  "confidence": 0.9,
+  "meta": {
+    "scene": 8,
+    "tier": "full",
+    "route_card": "场景 8 解 bug｜code｜full｜plan→debug→brainstorm→tdd→git→review→memory",
+    "expanded": true
+  },
+  "assumptions": [
+    "三路只读调查已完成（Explore），主代理逐条源码核实 Blocker 真实性",
+    "change-contract 15f10a20-修复复审.contract.md 已 PASS（Acceptance 8）",
+    "上轮误判「无 messages 表」已撤销，属 ADR-009 设计选择",
+    "Open 段已登记不改项：interrupt 租约/压缩器/幂等 TTL/模型端点",
+    "真 PG/Redis 容器复用于本 worktree（podman，D:/apps/podman）"
+  ],
+  "clarifications": [],
+  "tasks": [
+    {
+      "id": "T1",
+      "goal": "RED：为全部 Blocker 写失败测试"
+    },
+    {
+      "id": "T2",
+      "goal": "GREEN：修 ADR-012 五项 + ADR-008 两项 + 澄清重入"
+    },
+    {
+      "id": "T3",
+      "goal": "真 PG 迁移 downgrade 闭环 + 分支隔离测试"
+    },
+    {
+      "id": "T4",
+      "goal": "门禁全绿 + 独立 review Blocker=0"
+    }
+  ],
+  "nodes": [
+    {
+      "kind": "research",
+      "action": "定位现象：现象描述 + 收集证据（日志/复现/报错），不急着猜原因",
+      "command": "收集报错栈、日志、最小输入",
+      "command_type": "file_read",
+      "exit_criteria": "现象与证据已写入根因台账",
+      "exit_check": {
+        "kind": "file_content",
+        "expect": "现象/证据两栏非空",
+        "evidence": "根因台账"
+      },
+      "on_fail": "ask",
+      "serves_task": "T1",
+      "atomic": true,
+      "id": "n_debug-LOCATE",
+      "label": "debug：Blocker 定位与设计对照 · LOCATE",
+      "ref": "debug",
+      "route_ref": "debug/LOCATE",
+      "expanded_from": "n_debug"
+    },
+    {
+      "kind": "skill",
+      "action": "派全新上下文子代理做独立 review：七维 + 接线四问 + 功能遗漏/断点，红队视角找反例",
+      "command": "派新子代理，brief 自包含 diff + 规格 + 完成标准",
+      "command_type": "judgment",
+      "exit_criteria": "收到新子代理报告（非复用旧报告），含 Blocker 分级",
+      "exit_check": {
+        "kind": "file_content",
+        "expect": "报告含 Blocker/Should/Nit 与 文件:行号",
+        "evidence": "overview 独立 review 章节"
+      },
+      "on_fail": "retry",
+      "on_fail_next": "review/DISPATCH",
+      "when": "standard 或 full 档",
+      "atomic": true,
+      "id": "n_review_dispatch-DISPATCH",
+      "label": "独立 review 派发 · DISPATCH",
+      "serves_task": "T4",
+      "ref": "review",
+      "route_ref": "review/DISPATCH",
+      "expanded_from": "n_review_dispatch"
+    },
+    {
+      "kind": "action",
+      "action": "只记有后续影响的内容；L0 ≤8 行，详情进 .details.md，review 报告内嵌主文件",
+      "command": "按 .conductor/README.md 分类写入 overview 主文件/详情文件",
+      "command_type": "file_write",
+      "exit_criteria": "overview 含本轮决策/证据/未完成项，目录无违规",
+      "exit_check": {
+        "kind": "file_content",
+        "expect": "主文件 L0 ≤8 行 + overview_path --audit violations=null",
+        "evidence": "overview 文件 + audit 输出"
+      },
+      "on_fail": "abort",
+      "atomic": true,
+      "id": "n_memory-RECORD",
+      "label": "memory 沉淀 · RECORD",
+      "serves_task": "T4",
+      "ref": "memory",
+      "route_ref": "memory/RECORD",
+      "expanded_from": "n_memory"
+    },
+    {
+      "id": "n_contract",
+      "kind": "tool",
+      "ref": "contract_check.py",
+      "action": "固化 change-contract 并跑门禁",
+      "command": "python C:/Users/30895/.workbuddy/skills/conductor.bak.20261124/organs/conductor-brainstorm/scripts/contract_check.py --contract .conductor/contracts/2026-11-25/15f10a20-修复复审.contract.md",
+      "command_type": "command",
+      "exit_criteria": "PASS 六段齐全 Acceptance=8",
+      "exit_check": {
+        "kind": "exit_code",
+        "expect": "0",
+        "evidence": "contract_check PASS"
+      },
+      "on_fail": "ask",
+      "atomic": true,
+      "label": "规格固化：change-contract 门禁",
+      "serves_task": "T1"
+    },
+    {
+      "id": "n_red",
+      "kind": "loop",
+      "ref": "tdd:RED",
+      "route_ref": "tdd/RED",
+      "action": "为 10 项 Blocker 写失败测试：分叉 run_id 非空入 payload、fact ref 透传、SSE branchId、segment_id 含 run_id、worker bus→PG、澄清重入 answer 注入、turn_id 统一、downgrade 闭环、分支隔离、消除恒真断言",
+      "command": ".venv/Scripts/python.exe -m pytest tests/unit/test_adr012_fix.py tests/unit/test_adr008_fix.py tests/integration/test_adr012_branch_pg.py -q",
+      "command_type": "command",
+      "exit_criteria": "RED：断言失败，原因是修复未实现",
+      "exit_check": {
+        "kind": "exit_code",
+        "expect": "nonzero",
+        "evidence": "pytest RED 输出"
+      },
+      "on_fail": "ask",
+      "budget": {
+        "max_rounds": 3
+      },
+      "label": "TDD RED：Blocker 失败测试",
+      "serves_task": "T1"
+    },
+    {
+      "id": "n_green",
+      "kind": "loop",
+      "ref": "tdd:GREEN",
+      "route_ref": "tdd/GREEN",
+      "action": "修 ADR-012（branch.py/pg_branch.py/dispatcher.py/pg_stores.py/sse.py/前端/迁移 0021）+ ADR-008（deps.py/reasoning_events.py/reasoning.py）+ 澄清重入判定，真实现零桩",
+      "command": ".venv/Scripts/python.exe -m pytest tests/unit/test_adr012_fix.py tests/unit/test_adr008_fix.py tests/integration/test_adr012_branch_pg.py -q && .venv/Scripts/python.exe -m ruff check services apps packages tests",
+      "command_type": "command",
+      "exit_criteria": "GREEN：全部通过 + ruff 绿",
+      "exit_check": {
+        "kind": "exit_code",
+        "expect": "0",
+        "evidence": "pytest + ruff 全绿"
+      },
+      "on_fail": "retry",
+      "on_fail_next": "n_red",
+      "budget": {
+        "max_rounds": 4
+      },
+      "label": "TDD GREEN：修复 Blocker",
+      "serves_task": "T2"
+    },
+    {
+      "id": "n_verify",
+      "kind": "tool",
+      "ref": "verify.py",
+      "action": "全量门禁：pytest / ruff / pyright / contracts / source_purity",
+      "command": ".venv/Scripts/python.exe -m pytest -q && .venv/Scripts/python.exe -m ruff check . && npx pyright --pythonpath .venv/Scripts/python.exe && pnpm contracts:check",
+      "command_type": "command",
+      "exit_criteria": "全绿，drift=[]",
+      "exit_check": {
+        "kind": "exit_code",
+        "expect": "0",
+        "evidence": "四项门禁输出"
+      },
+      "on_fail": "retry",
+      "on_fail_next": "n_green",
+      "atomic": true,
+      "label": "全量门禁：verify",
+      "serves_task": "T4"
+    },
+    {
+      "id": "n_purity",
+      "kind": "tool",
+      "ref": "source_purity.py",
+      "action": "源码纯净检查",
+      "command": "python C:/Users/30895/.workbuddy/skills/conductor.bak.20261124/organs/conductor-review/scripts/source_purity.py check --strict",
+      "command_type": "command",
+      "exit_criteria": "rc=0 无新增污染",
+      "exit_check": {
+        "kind": "exit_code",
+        "expect": "0",
+        "evidence": "source_purity rc=0"
+      },
+      "on_fail": "retry",
+      "on_fail_next": "n_green",
+      "atomic": true,
+      "label": "源码纯净门禁",
+      "serves_task": "T4"
+    },
+    {
+      "id": "n_review_gate",
+      "kind": "tool",
+      "ref": "review_gate.py",
+      "action": "review 门禁：Blocker=0",
+      "command": "python C:/Users/30895/.workbuddy/skills/conductor.bak.20261124/scripts/review_gate.py --overview .conductor/overviews/2026-11-25/15f10a20-ADR008-ADR012-实现.md --contract .conductor/contracts/2026-11-25/15f10a20-修复复审.contract.md",
+      "command_type": "command",
+      "exit_criteria": "rc=0 Blocker=0",
+      "exit_check": {
+        "kind": "exit_code",
+        "expect": "0",
+        "evidence": "review_gate rc=0"
+      },
+      "on_fail": "retry",
+      "on_fail_next": "n_green",
+      "atomic": true,
+      "label": "review 门禁",
+      "serves_task": "T4"
+    },
+    {
+      "id": "n_gate",
+      "kind": "gate",
+      "ref": "review_gate 退出 0",
+      "action": "收尾门禁：全部 Acceptance 勾销，恒真/字符串断言清零",
+      "command": "grep 核对 + Acceptance 8 条逐条证据",
+      "command_type": "judgment",
+      "exit_criteria": "Acceptance 全勾销",
+      "exit_check": {
+        "kind": "file_content",
+        "expect": "overview S5 含 8 条证据",
+        "evidence": "overview S5"
+      },
+      "on_fail": "ask",
+      "atomic": true,
+      "label": "收尾门禁",
+      "serves_task": "T4"
+    }
+  ],
+  "edges": [
+    {
+      "from": "n_debug-LOCATE",
+      "to": "n_contract",
+      "type": "seq"
+    },
+    {
+      "from": "n_contract",
+      "to": "n_red",
+      "type": "seq"
+    },
+    {
+      "from": "n_red",
+      "to": "n_green",
+      "type": "seq"
+    },
+    {
+      "from": "n_green",
+      "to": "n_verify",
+      "type": "seq"
+    },
+    {
+      "from": "n_verify",
+      "to": "n_purity",
+      "type": "seq"
+    },
+    {
+      "from": "n_purity",
+      "to": "n_review_dispatch-DISPATCH",
+      "type": "seq"
+    },
+    {
+      "from": "n_review_dispatch-DISPATCH",
+      "to": "n_review_gate",
+      "type": "seq"
+    },
+    {
+      "from": "n_review_gate",
+      "to": "n_memory-RECORD",
+      "type": "seq"
+    },
+    {
+      "from": "n_memory-RECORD",
+      "to": "n_gate",
+      "type": "seq"
+    }
+  ],
+  "entry": "n_debug",
+  "paths": [
+    {
+      "id": "P1",
+      "label": "debug：Blocker 定位与设计对照 ·  / 规格固化：change-contract 门禁 / TDD RED：Blocker 失败测试 / TDD GREEN：修复 Blocker",
+      "guard": "默认路线（无分支条件）",
+      "steps": [
+        "n_debug-LOCATE",
+        "n_contract",
+        "n_red",
+        "n_green",
+        "n_verify",
+        "n_purity",
+        "n_review_dispatch-DISPATCH",
+        "n_review_gate",
+        "n_memory-RECORD",
+        "n_gate"
+      ],
+      "terminal": "n_gate",
+      "is_happy": true
+    }
+  ],
+  "budget": {
+    "max_steps": 40,
+    "noop_limit": 6,
+    "max_rounds": 8
+  }
+}

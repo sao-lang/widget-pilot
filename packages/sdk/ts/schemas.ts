@@ -13,6 +13,7 @@ const AgentEvent = z.object({
   "taskId": z.string().min(1).optional(),
   "taskIndex": z.number().int().min(1).optional(),
   "turn": z.number().int().min(1).optional(),
+  "branchId": z.string().min(1).optional(),
 });
 
 const WidgetSpec = z.object({

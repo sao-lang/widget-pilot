@@ -1,6 +1,6 @@
 # ADR-011：回退多 Agent 角色层为多任务下单 Agent
 
-**状态**: **v1.0 已落地（2026-11-23）**——角色层（ADR-007）已物理删除，每个子任务直接走单 agent `run()` 内核；多任务 fan-out/fan-in（ADR-006）完整保留。全量 **661 passed**（真 PG/Redis/Docker 集成真跑）、ruff 全绿、pyright 0 errors、contracts drift=[]、alembic head=0018（upgrade/downgrade 双向验证）。
+**状态**: **v1.0 已落地（2026-11-23）**——角色层（ADR-007）已物理删除，每个子任务直接走单 agent `run()` 内核；多任务 fan-out/fan-in（ADR-006）完整保留。全量 **661 passed**（真 PG/Redis/Docker 集成真跑）、ruff 全绿、pyright 0 errors、contracts drift=[]、alembic head=0018（upgrade/downgrade 双向验证；**历史状态；当前 head 0021_turn_branch，见 ADR-008/012**）。
 **范围**: 一次请求多 widget 的执行层。任务拆分与会话汇总不变，只去掉每个子任务内的多角色协作。
 **关联**: 取代 **ADR-007（已废弃，见其头部声明）**；沿用 ADR-006（任务扇出）、ADR-009（多轮迭代）；与 ADR-010（设备 API，编号无关）不冲突。
 **变更类型**: 架构回退；用户 2026-11-23 明确"不接受死代码、补丁、兼容层"，故物理删净而非加开关。

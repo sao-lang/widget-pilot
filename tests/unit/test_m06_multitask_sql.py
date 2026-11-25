@@ -221,7 +221,11 @@ class TestTaskTurnSQL:
     def test_append_idempotent_and_derived_id(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """轮次 id 由 (task_id, turn_index) 稳定派生，插入幂等。"""
+        """轮次 id 由 (task_id, turn_index, branch_id) 稳定派生，冲突回填执行结果。
+
+        复审修复：原 ON CONFLICT DO NOTHING 会静默吞掉 fork 预置轮的执行结果回填，
+        改为 DO UPDATE 更新执行字段（run_id/result/cost/state/fact）。
+        """
         capture = _Capture(monkeypatch)
         store = PgTaskTurnStore("postgresql://x")
         store.append(
@@ -230,7 +234,8 @@ class TestTaskTurnSQL:
         stmt = capture.last.statements[0]
         sql = _sql(stmt)
         assert "INSERT INTO task_turn" in sql
-        assert "ON CONFLICT DO NOTHING" in sql
+        assert "ON CONFLICT" in sql and "DO UPDATE" in sql, \
+            f"冲突须回填执行结果，不得静默吞掉：{sql}"
         assert _turn_id("task-0", 1) in _params(stmt).values()
         assert _turn_id("task-0", 1) == _turn_id("task-0", 1)
         assert _turn_id("task-0", 1) != _turn_id("task-0", 2)

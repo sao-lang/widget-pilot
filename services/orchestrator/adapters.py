@@ -16,9 +16,9 @@ Session 承载；事件总线用 redis-py 同步客户端，避免把 async 泄�
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import datetime
-from typing import Final
+from typing import Final, Protocol, cast
 
 import redis
 from sqlalchemy import func, literal, or_, select, text, update
@@ -34,9 +34,23 @@ from services.control_plane.db import (
     session_scope,
 )
 from services.control_plane.models import Checkpoint
+from services.control_plane.sessions.history import (
+    AgentEventHistory,
+    AgentEventHistoryPort,
+)
 
 # 事件解码由调用方注入（Stream data → AgentEvent），避免适配器重实现 schema 还原（规则 8）
 type EventDecoder = Callable[[str], AgentEvent | None]
+
+
+class StreamWriter(Protocol):
+    """Redis Streams 端口（redis.Redis 满足；tests/support 替身按需实现；不用 Any）。"""
+
+    def xadd(self, key: str, fields: dict[str, str]) -> str: ...
+    def xtrim(self, key: str, maxlen: int, approximate: bool) -> int: ...
+    def xrevrange(self, key: str, count: int) -> Sequence[tuple[str, dict[str, str]]]: ...
+    def xrange(self, key: str) -> Sequence[tuple[str, dict[str, str]]]: ...
+    def scan_iter(self, match: str) -> Iterable[str]: ...
 
 # checkpoint 表的列名前缀（结构性字面量，集中一处 —— 编码规则 2）
 _KEY_CHECKPOINT: Final[str] = "checkpoint"
@@ -57,7 +71,7 @@ def _to_str(value: bytes | str | None) -> str:
     return str(value) if value is not None else ""
 
 
-def _stream_data(fields: Mapping[bytes | str, bytes | str]) -> str:
+def _stream_data(fields: Mapping[str, str] | Mapping[bytes | str, bytes | str]) -> str:
     """从 Redis Stream 的 fields 映射取 'data' 字段并解码（键可能是 bytes）。
 
     XRANGE/XREVRANGE 返回 {b'data': b'...'}（键与值皆 bytes）；用 str 键直取
@@ -439,24 +453,33 @@ class RedisEventBus:
     """
 
     def __init__(
-        self, redis_url: str, window_n: int, event_decode: EventDecoder
+        self,
+        redis_url: str,
+        window_n: int,
+        event_decode: EventDecoder,
+        history: AgentEventHistoryPort | None = None,
+        client: StreamWriter | None = None,
     ) -> None:
-        """注入 Redis URL、保留窗口 N 与事件解码器。
+        """注入 Redis URL、保留窗口 N、事件解码器与可选历史双写端口。
 
         Args:
             redis_url: Redis 连接串。
             window_n: 保留窗口大小（SSE_WINDOW_N，M02 Q4 定稿）。
             event_decode: Stream data JSON → AgentEvent 的回调；返回 None 表示未知 kind 跳过。
+            history: ADR-008 历史事件写入端口；注入时 emit 先写 PG 再 xadd（PG 失败上抛，
+                fail-closed）；None 为未启用历史形态（非内存桩、不伪造历史）。
+            client: 可选 XADD/XTRIM 写入端口（测试注入替身；生产 None 时惰性从 redis_url 建）。
         """
         self._redis_url = redis_url
         self._window_n = window_n
         self._event_decode = event_decode
-        self._client: redis.Redis | None = None
+        self._history = history
+        self._client: StreamWriter | None = client
 
-    def _conn(self) -> redis.Redis:
-        """惰性创建同步 Redis 客户端。"""
+    def _conn(self) -> StreamWriter:
+        """惰性创建同步 Redis 客户端（生产）；注入端口时直接复用。"""
         if self._client is None:
-            self._client = redis.from_url(self._redis_url)
+            self._client = cast(StreamWriter, redis.from_url(self._redis_url))
         return self._client
 
     def _stream_key(self, session_id: str) -> str:
@@ -464,7 +487,27 @@ class RedisEventBus:
         return f"{_KEY_CHECKPOINT}:events:{session_id}"
 
     def emit(self, event: AgentEvent) -> None:
-        """XADD 写一条事件；XTRIM 保留最近 N 条（超窗由快照补，§4.5）。"""
+        """双写历史事件（PG，fail-closed）+ XADD 实时流 + XTRIM 窗口（ADR-008 §7A.3）。
+
+        PG 写失败上抛且不写 Redis（fail-closed，不静默丢历史）。未注入 history 端口
+        为「历史未启用」部署形态（非内存桩）。
+        """
+        if self._history is not None:
+            self._history.append(
+                AgentEventHistory(
+                    seq=event.seq,
+                    session_id=event.session_id,
+                    run_id=event.run_id,
+                    kind=event.kind,
+                    phase=event.phase,
+                    payload=event.payload,
+                    trace_id=event.trace_id,
+                    created_at=event.ts,
+                    task_id=event.task_id,
+                    turn=event.turn,
+                    branch_id=event.branch_id,
+                )
+            )
         client = self._conn()
         key = self._stream_key(event.session_id)
         payload = json.dumps(

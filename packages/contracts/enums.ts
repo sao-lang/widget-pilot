@@ -49,3 +49,6 @@ export const Q4_SSE_WINDOW_N = 500 as const;
 export const Q4_LEASE_TTL_S = 30 as const;
 export const Q4_HEARTBEAT_S = 10 as const;
 export const Q4_STATUS = "影子校准中" as const;
+export const MAX_REASONING_DELTA_CHARS = 280 as const;
+export const MAX_REASONING_SEGMENT_CHARS = 2000 as const;
+export const MAX_REASONING_SEGMENTS_PER_RUN = 20 as const;

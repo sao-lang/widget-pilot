@@ -73,9 +73,10 @@ class TypedEventEmitter:
         task_id: str | None = None,
         task_index: int | None = None,
         turn: int | None = None,
+        branch_id: str | None = None,
         phase: str = "RUNNING",
     ) -> None:
-        """发出一条带可选 task/turn 归因的事件（N=1 调用方不传这些字段）。"""
+        """发出一条带可选 task/turn/branch 归因的事件（N=1 调用方不传这些字段）。"""
         seq = self._allocator.next(self._session_id)
         event = AgentEvent(
             seq=seq,
@@ -89,6 +90,7 @@ class TypedEventEmitter:
             task_id=task_id,
             task_index=task_index,
             turn=turn,
+            branch_id=branch_id,
         )
         self._bus.emit(event)
 

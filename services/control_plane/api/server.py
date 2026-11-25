@@ -46,6 +46,31 @@ from services.control_plane.attachments.ports import AttachmentServicePort
 from services.control_plane.audit.ledger import AuditLedgerPort
 from services.control_plane.bundles.api import register_bundle_routes
 from services.control_plane.bundles.service import BundleService
+from services.control_plane.sessions.history import (
+    AgentEventHistoryPort,
+    EventHistoryService,
+)
+from services.control_plane.turns.branch import BranchService, ForkResult
+
+# ADR-012 B11：编辑历史护栏同步校验端口（生产由 main.py 绑定真实 ValidatorFn 闭包；
+# 测试注入 mock）。签名收敛为「描述 → 是否放行」，复杂端口由装配层绑定。
+type EditValidator = Callable[[str, str, str], bool]
+"""ADR-012 edit 护栏端口：(description, session_id, user_id) → 是否放行。
+
+生产 main.py 把真实 session/user 填入 TaskFields 后调 ValidatorFn；
+测试注入 mock。不用空串身份（review S13）。
+"""
+
+
+def _fork_result_payload(forked: ForkResult) -> JsonObject:
+    """ForkResult → API 响应 data（ADR-012 §5）。"""
+    return {
+        "branchId": forked.branch_id,
+        "newTurnIndex": forked.new_turn_index,
+        "runId": forked.run_id,
+        "state": forked.state,
+        "forkedFromTurnId": forked.forked_from_turn_id,
+    }
 from services.control_plane.sessions.revision import (
     default_revision_phrases,
     detect_revocation_intent,
@@ -58,7 +83,7 @@ from services.control_plane.sessions.service import (
     SessionError,
     SessionService,
 )
-from services.control_plane.sessions.sse import EventTailPort, EventWindow
+from services.control_plane.sessions.sse import EventTailPort, EventWindow, SSEEvent
 from services.control_plane.sessions.stores import SessionRow, SessionStore
 from services.guardrails.grid_resolver import resolve_grid
 from services.orchestrator.memory.ports import PreferenceStorePort
@@ -225,6 +250,9 @@ def create_app(
     task_turn_store: TaskTurnStorePort | None = None,
     bundle_service: BundleService | None = None,
     event_tail: EventTailPort | None = None,
+    event_history: AgentEventHistoryPort | None = None,
+    branch_service: BranchService | None = None,
+    edit_validator: EditValidator | None = None,
 ) -> FastAPI:
     """构造 M04 API app（所有真实依赖必须显式注入，源码不保留测试桩）。
 
@@ -241,13 +269,18 @@ def create_app(
             None 时 tasks[] 摘要省略（单任务模式，非兼容桩）。
         task_turn_store: ADR-009 task_turn 存储（生产 PgTaskTurnStore）。
         bundle_service: M09 产物服务；None 时不挂载 bundles 路由（部署形态，非兼容桩）。
-        event_tail: SSE 实时尾随接线端口（ADR-008 reasoning，本模块只留锚点不实现）；
-            None 时端点保持既有有限窗口下发。后续按 ADR-008 注入 XREAD BLOCK 实现即可。
+        event_tail: SSE 实时尾随端口（ADR-008 §6，生产 RedisEventTail）；
+            None 时为有限窗口部署形态（真实 RedisEventSource，非内存桩）。
+        event_history: ADR-008 历史事件存储端口；None 时不挂载 history 端点
+            （历史未启用的部署形态，非兼容桩）。
+        branch_service: ADR-012 分支服务；None 时不挂载 edit/branches 端点
+            （未启用编辑历史的部署形态，非兼容桩）。
     """
     app = FastAPI(title="WidgetPilot control-plane M04", docs_url=None, redoc_url=None)
     auth = AuthService(user_store, jwt_secret)
     sessions = SessionService(session_store, audit=audit)
     events = event_source
+    history_service = EventHistoryService(event_history) if event_history is not None else None
 
     def current_user(authorization: str | None = Header(default=None)) -> UserRow:
         """Bearer JWT 鉴权依赖：解析 token → 还原用户，失败 401。"""
@@ -378,6 +411,7 @@ def create_app(
                 "task_id": task_id,
                 "turns": [
                     {
+                        "id": getattr(t, "id", ""),  # ADR-012 B8：edit 端点锚点
                         "turn_index": getattr(t, "turn_index", 0),
                         "run_id": getattr(t, "run_id", None),
                         "user_intent": getattr(t, "user_intent", ""),
@@ -389,6 +423,84 @@ def create_app(
                 ],
             }
         )
+
+    if branch_service is not None:
+
+        class _TurnEditReq(BaseModel):
+            model_config = ConfigDict(extra="forbid")
+            description: str
+            target_task_id: str | None = None
+
+        class _BranchActivateReq(BaseModel):
+            model_config = ConfigDict(extra="forbid")
+            user_id: str = ""  # 生产由 JWT 注入；API 层以 current_user 覆盖
+
+        @app.get("/api/tasks/{task_id}/branches")
+        def list_branches(task_id: str, user: UserRow = CurrentUser) -> Any:
+            """ADR-012 §5：列出任务分支（旧分支完整保留，归属校验）。"""
+            try:
+                branches = branch_service.list_branches(task_id, user_id=user.id)
+            except PermissionError as exc:
+                raise HTTPException(status.HTTP_403_FORBIDDEN, _CODE_FORBIDDEN) from exc
+            return _ok(cast(JsonValue, {
+                "branches": [
+                    {
+                        "branchId": b.branch_id,
+                        "headTurnIndex": b.head_turn,
+                        "state": b.state,
+                        "currentBundleRef": b.current_bundle_ref,
+                        "forkedFromTurn": b.forked_from,
+                        "active": b.active,
+                    }
+                    for b in branches
+                ]
+            }))
+
+        @app.post("/api/tasks/{task_id}/branches/{branch_id}/activate")
+        def activate_branch(
+            task_id: str, branch_id: str, user: UserRow = CurrentUser
+        ) -> Any:
+            """ADR-012 §5：切活动分支（指针/state 恢复，不调模型）。"""
+            try:
+                result = branch_service.activate(task_id, branch_id, user_id=user.id)
+            except PermissionError as exc:
+                raise HTTPException(status.HTTP_403_FORBIDDEN, _CODE_FORBIDDEN) from exc
+            except ValueError as exc:
+                raise HTTPException(status.HTTP_400_BAD_REQUEST, _CODE_INPUT_INVALID) from exc
+            return _ok(cast(JsonValue, {
+                "activeBranchId": result.active_branch_id,
+                "state": result.state,
+                "currentBundleRef": result.current_bundle_ref,
+            }))
+
+        @app.post(
+            "/api/sessions/{session_id}/turns/{turn_id}/edit",
+            status_code=status.HTTP_202_ACCEPTED,
+        )
+        def edit_turn(
+            session_id: str, turn_id: str, req: _TurnEditReq, user: UserRow = CurrentUser
+        ) -> Any:
+            """ADR-012 §5：编辑历史 turn → 分叉新分支 + 以编辑描述发新一轮。
+
+            护栏同步校验由注入的 validator 完成（B11）；拒绝写 TURN_EDIT_REJECT 审计。
+            turn_id = GET /tasks/{id}/turns 返回的真实 task_turn.id（UUID）；
+            三层归属校验（session/task/turn）由 BranchService 完成。
+            """
+            task_id = req.target_task_id or session_id
+            allowed = True
+            if edit_validator is not None:
+                allowed = edit_validator(req.description, session_id, user.id)  # ADR-004/005 同步护栏
+            try:
+                forked = branch_service.fork(
+                    task_id, turn_id=turn_id, description=req.description,
+                    user_id=user.id, allowed=allowed,
+                    session_id=session_id,  # 复审 Round1 B2：多任务时 task_id != session_id
+                )
+            except PermissionError as exc:
+                raise HTTPException(status.HTTP_403_FORBIDDEN, _CODE_FORBIDDEN) from exc
+            except ValueError as exc:
+                raise HTTPException(status.HTTP_400_BAD_REQUEST, _CODE_INPUT_INVALID) from exc
+            return _ok(cast(JsonValue, _fork_result_payload(forked)))
 
     @app.post(
         "/api/sessions/{session_id}/messages", status_code=status.HTTP_202_ACCEPTED
@@ -632,11 +744,12 @@ def create_app(
         run_id: str | None = Query(default=None, alias="runId"),  # purity-exempt: SSE 查询参数契约名，不可改
         last_event_id: int | None = Header(default=None, alias="Last-Event-ID"),
     ) -> StreamingResponse:
-        """SSE 事件流（§4.1 L359）：先租户校验，按 Last-Event-ID 续传存量事件。
+        """SSE 事件流（ADR-008 §6）：租户校验 → 窗口回放 → XREAD BLOCK 实时 tail。
 
-        有限流实现：发完当前窗口事件 + 一条心跳帧后关闭，客户端凭最后 seq
-        重连续传（§4.5 超窗先拉快照）。生产长连接保活（异步订阅新事件）
-        待与 M15 联调时启用；当前构件（SSEWindow/RedisEventBus）已就绪。
+        注入 event_tail 时长连接：先按 Last-Event-ID 回放窗口存量，再用 stream id
+        衔接实时 tail；回放与 tail 边界用 stream id 而非 seq（避免重漏帧）。未注入
+        tail 端口时为「有限窗口」部署形态：用真实 RedisEventSource 发完窗口 + 心跳
+        即关闭（§4.5 续传语义，非内存桩、非静默降级）。生产 main.py 始终注入 tail。
         """
         try:
             sessions.snapshot(session_id, user.id)  # 越权 403（每条流先校验归属）
@@ -645,12 +758,51 @@ def create_app(
         except SessionError as exc:
             raise HTTPException(status.HTTP_404_NOT_FOUND, _CODE_INPUT_INVALID) from exc
 
+        def _frame(event: SSEEvent) -> str:
+            """把一条 SSEEvent 编码为帧；有 branchId 时挂保留键供前端归约（复审修复）。"""
+            payload = event["payload"]
+            branch = event.get("branchId")
+            # 仅分支事件注入保留键；N=1 无分支事件 data 形状零回归。
+            if isinstance(branch, str) and branch and isinstance(payload, dict):
+                data_obj = {**payload, "__branchId": branch}
+            else:
+                data_obj = payload
+            return (
+                f"id: {event['seq']}\nevent: {event['kind']}\n"
+                f"data: {json.dumps(data_obj, default=str)}\n\n"
+            )
+
         def frames() -> Iterator[str]:
-            """生成 SSE 帧：id/event/data 三行 + 空行，末尾心跳注释帧。"""
-            for event in events.since(last_event_id or 0, session_id):
-                payload = json.dumps(event["payload"], default=str)
-                yield f"id: {event['seq']}\nevent: {event['kind']}\ndata: {payload}\n\n"
-            yield ": keepalive\n\n"
+            """生成 SSE 帧：回放存量 → （有 tail 时）XREAD tail → 周期心跳。"""
+            emitted_seq = last_event_id or 0
+            for event in events.since(emitted_seq, session_id):
+                yield _frame(event)
+                emitted_seq = max(int(event["seq"]), emitted_seq)
+            if event_tail is None:
+                # 有限窗口部署形态：真实 RedisEventSource 发完 + 心跳即关（§4.5）
+                yield ": keepalive\n\n"
+                return
+            # 回放与 tail 衔接：用 '0-0' 起始全量 tail + seq 去重，避免 '$'
+            # 在回放结束与首次 XREAD 之间漏掉新事件（review S8 竞态）。
+            last_id = "0-0"
+            frame_count = 0
+            idle_ticks = 0
+            while True:
+                batch = event_tail.tail(last_id, session_id, timeout_ms=5000)
+                if batch:
+                    idle_ticks = 0
+                    for stream_id, event in batch:
+                        last_id = stream_id
+                        if int(event["seq"]) <= emitted_seq:
+                            continue  # 回放已发，去重
+                        yield _frame(event)
+                        emitted_seq = int(event["seq"])
+                        frame_count += 1
+                else:
+                    idle_ticks += 1
+                    yield ": keepalive\n\n"
+                if frame_count >= 256 or idle_ticks >= 60:
+                    break  # 背压/空闲上限（§6 背压与空闲关闭）
 
         return StreamingResponse(
             frames(),
@@ -660,6 +812,39 @@ def create_app(
                 "X-Accel-Buffering": "no",
             },
         )
+
+    if history_service is not None:
+
+        @app.get("/api/sessions/{session_id}/events/history")
+        def get_event_history(
+            session_id: str,
+            user: UserRow = CurrentUser,
+            before_seq: int | None = Query(default=None, alias="beforeSeq"),
+            limit: int = Query(default=50, ge=1, le=200),
+            kind: str | None = Query(default=None),
+        ) -> Any:
+            """ADR-008 §7A.4：历史事件游标分页（进页最新一屏 / 上滑向前翻页）。
+
+            越权校验沿用 sessions.snapshot；limit ≤ 200 超界由 FastQuery 400。
+            与 SSE 衔接：进页先取最新一屏渲染 + 记 last_seq，再连 SSE 续 tail。
+            """
+            try:
+                sessions.snapshot(session_id, user.id)
+            except ForbiddenError as exc:
+                raise HTTPException(status.HTTP_403_FORBIDDEN, _CODE_FORBIDDEN) from exc
+            except SessionError as exc:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, _CODE_INPUT_INVALID) from exc
+            try:
+                page = history_service.history(
+                    session_id, before_seq=before_seq, limit=limit, kind=kind
+                )
+            except ValueError as exc:
+                raise HTTPException(status.HTTP_400_BAD_REQUEST, _CODE_INPUT_INVALID) from exc
+            return _ok(cast(JsonValue, {
+                "items": page.items,
+                "next_before_seq": page.next_before_seq,
+                "has_more": page.has_more,
+            }))
 
     # M05 附件路由（v1.7：description 随上传提交，角色判定在上传时完成）
     # 【已登记的框架边界豁免】返回标注用 Any：成功分支是契约 dict，错误分支直接返回

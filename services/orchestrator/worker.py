@@ -228,6 +228,15 @@ async def main() -> None:
 
     _occurrence_store = PgGenerationOccurrenceStore(dsn)
 
+    # ADR-008 L2 确定性解释生产接线（零 LLM）：按 (session_id, run_id) 绑定 emitter
+    from services.orchestrator.reasoning_events import ReasoningEmitter
+    from services.orchestrator.tasks.events import RedisSeqAllocator, TypedEventEmitter
+
+    def _reasoning_sink_factory(session_id: str, run_id: str) -> ReasoningEmitter:
+        return ReasoningEmitter(
+            TypedEventEmitter(deps.event_bus, RedisSeqAllocator(redis_url), session_id, run_id)
+        )
+
     dispatcher = Dispatcher(
         queue=queue, deps=deps, sessions=sessions, validator=validator,
         input_enricher=_enrich_input, cost_sink=_cost_sink,
@@ -239,6 +248,7 @@ async def main() -> None:
         terminal_event_emitter=make_terminal_event_emitter(deps),
         artifact_verifier=_verify_bundle,
         occurrence_sink=_occurrence_store.append,
+        reasoning_sink_factory=_reasoning_sink_factory,
     )
 
     print(

@@ -276,7 +276,14 @@ def build_deps(
             "拒绝静默降级为 fake（生产必须真实调用 LLM）"
         )
     window = int(os.getenv(_ENV_SSE_WINDOW, str(_DEFAULT_SSE_WINDOW)))
-    bus = RedisEventBus(redis_url, window, make_event_decoder())
+    # 复审修复（ADR-008 BLOCKER）：worker 的 event bus 原未注入 history，
+    # 致 reasoning/业务事件永不落 PG、GET /events/history 永远空。与 control-plane
+    # main.py:70-73 同一装配形态：注入真 PG store，emit 先写 PG 再 xadd（fail-closed）。
+    from services.control_plane.sessions.pg_history import PgEventHistoryStore
+
+    bus = RedisEventBus(
+        redis_url, window, make_event_decoder(), history=PgEventHistoryStore(dsn)
+    )
     checkpoint_store = build_checkpoint_store(dsn, redis_url)
     gateway = _EnvModelGateway(endpoint, api_key, model)
     # ADR-003 / Q2 + ADR-014：composition root 单次注册全部能力（首批 + 14 个

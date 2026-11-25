@@ -606,6 +606,14 @@ export interface components {
             phase: components["schemas"]["SessionState"];
             payload: unknown;
             traceId: string;
+            /** @description ADR-006/009 任务级归因 */
+            taskId?: string;
+            /** @description 任务序号（1-based） */
+            taskIndex?: number;
+            /** @description 任务内轮次 */
+            turn?: number;
+            /** @description ADR-012 分支归因（编辑历史分叉） */
+            branchId?: string;
         };
         /** @description 完整结构见 packages/contracts/widget_bundle.schema.json */
         WidgetBundleSummary: {
