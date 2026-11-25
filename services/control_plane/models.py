@@ -681,3 +681,15 @@ class RetrievalSnapshot(Base):
     candidate_set_hash: Mapped[str] = mapped_column(Text, nullable=False)
     ref: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(_TzDateTime, nullable=False, server_default=func.now())
+
+
+class KillSwitchState(Base):
+    """M11 粒度化 kill switch 当前态（迁移 0020 kill_switch_state）。"""
+
+    __tablename__ = "kill_switch_state"
+
+    scope: Mapped[str] = mapped_column(Text, primary_key=True)
+    target: Mapped[str] = mapped_column(Text, primary_key=True, server_default="")
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    reason: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    updated_at: Mapped[datetime] = mapped_column(_TzDateTime, nullable=False, server_default=func.now())

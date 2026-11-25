@@ -73,6 +73,11 @@ def create_prod_app() -> FastAPI:
     pref_store = PgPreferenceStore(dsn)  # M07 B6：偏好 REST 生产真实 PG
     # M09 产物域生产装配：PG 索引 + Redis 事件扇出 + PG 审计 + M07 精确撤销。
     # M10 语料撤回执行体已落地：删除事件真撤回 PG 语料（D-1 删除即失效，C3 接线）。
+    from services.control_plane.governance.api import GovernanceStores
+    from services.control_plane.governance.pg_stores import (
+        PgAlertStore,
+        PgKillSwitchStore,
+    )
     from services.retriever.object_store import S3CorpusObjectStore
     from services.retriever.pg_store import PgCorpusStore
     from services.retriever.service import RetrievalService
@@ -80,6 +85,7 @@ def create_prod_app() -> FastAPI:
     retrieval_service = RetrievalService(
         PgCorpusStore(dsn), audit, S3CorpusObjectStore(), vector_available=False
     )
+    governance = GovernanceStores(PgKillSwitchStore(dsn), PgAlertStore(dsn), audit)
     bundle_service = BundleService(
         store=PgBundleStore(dsn),
         audit=audit,
@@ -102,6 +108,7 @@ def create_prod_app() -> FastAPI:
         task_store=PgGenerationTaskStore(dsn),
         task_turn_store=PgTaskTurnStore(dsn),
         bundle_service=bundle_service,  # M09 bundles REST 挂载
+        governance_stores=governance,  # M11 治理 REST 挂载
     )
     health = create_health_app("control-plane", 8000)
 

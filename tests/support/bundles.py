@@ -105,7 +105,7 @@ class RecordingCorpusLink:
         """初始化空调用记录。"""
         self.deleted: list[str] = []
 
-    def on_bundle_deleted(self, bundle_id: str) -> None:
+    def on_bundle_deleted(self, bundle_id: str, actor: str = "system") -> None:
         """记录一次语料失效联动。"""
         self.deleted.append(bundle_id)
 

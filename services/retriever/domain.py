@@ -62,6 +62,7 @@ class CorpusDraft:
     spec_ref: str
     source_ref: str
     summary_ref: str
+    redacted_summary: str  # B9：入库对象写入的唯一文本（脱敏产物，原文禁止落盘）
     pii_count: int
     attachment_original_present: bool
     retrieval_snapshot: str

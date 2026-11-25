@@ -329,7 +329,7 @@ class BundleService:
         )
         # M07 撤销采纳证据（按 bundle_id 精确）+ M10 语料联动（M09→M10 方向）。
         self._prefs.revoke_evidence_by_bundle(user_id, bundle_id, trace_id)
-        self._corpus.on_bundle_deleted(bundle_id)
+        self._corpus.on_bundle_deleted(bundle_id, user_id)
         bundle["state"] = new_state.value
         return bundle
 

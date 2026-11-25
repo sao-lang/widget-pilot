@@ -39,8 +39,34 @@ _ALLOWED_IMPORT_PREFIXES = ("react", "@widget/", "@widgetpilot/")
 _FORBIDDEN_CALLS = ("eval(", "new Function(", "fetch(", "XMLHttpRequest")
 """越权调用（静态证据，与 M08 静态扫描同口径；本模块只做入库拒绝，不重跑沙箱）。"""
 
-_PII_RE = re.compile(r"1[3-9]\d{9}|[\w.+-]+@[\w-]+\.[\w.]+")
-"""最小 PII 形状检测（手机号 / 邮箱；真值校验由 M06 validators 在上游完成，此处只做残留扫描）。"""
+# B9：M06 真值校验器只覆盖手机号/邮箱/身份证，银行卡/护照/姓名/地址等形状无校验器。
+# D-1「原文永不入库」要求保守掩码：宁可多掩（可用信息略降），不可漏掩（PII 落盘）。
+_PII_PATTERNS = (
+    re.compile(r"(?<!\d)1[3-9]\d{9}(?!\d)"),           # 大陆手机号
+    re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b"),       # 邮箱
+    re.compile(r"(?<![\dXx])\d{17}[\dXx](?![\dXx])"),  # 大陆身份证
+    re.compile(r"(?<![A-Za-z0-9])[A-Z]\d{7,9}(?![A-Za-z0-9])"),  # 护照 E/G/P/S/D + 6~8 位
+    re.compile(r"(?<!\d)\d{15,19}(?!\d)"),             # 银行卡 15~19 位连续数字
+    # 姓名/住址无唯一形状，按「显式标签 + 中文后缀」保守匹配（D-1 宁多掩勿漏）：
+    re.compile(r"(联系人|姓名|收件人|用户)[:：\s]*[\u4e00-\u9fa5]{2,4}"),
+    re.compile(r"[\u4e00-\u9fa5]{2,8}(省|市|区|县)[\u4e00-\u9fa5\d]{0,20}(路|街|大道|巷|号)[\d\w]*"),
+)
+_MASK = "[已过滤PII]"
+"""统一掩码占位符（不 carry 原文任何片段）。"""
+
+
+def redact_text(text: str) -> str:
+    """保守脱敏：形状命中即掩码，不依赖真值校验器覆盖（B9）。
+
+    与 M06 `validators.is_valid_pii` 的关系：M06 用真值校验避免"形状像但不是真号"
+    的误报（护栏判定）；本函数用于**入库脱敏**，红线是"宁多掩勿漏"，故不要求真值
+    校验——形状匹配即掩。姓名/住址按显式标签+中文地址后缀保守匹配；
+    无显式标签的自由文本无法可靠枚举（D-1 残留限制见缺口文档）。
+    """
+    result = text
+    for pattern in _PII_PATTERNS:
+        result = pattern.sub(_MASK, result)
+    return result
 
 
 def redact(value: IngestInput) -> CorpusDraft:
@@ -49,10 +75,10 @@ def redact(value: IngestInput) -> CorpusDraft:
     保留「被过滤」事实（pii_count），不 carry 原文；`source_ref` 含 `/original`
     时保留标记由 `evaluate()` 拒绝（不在脱敏里静默改写以免掩盖红线）。
     """
-    spec_clean = _PII_RE.sub("[已过滤PII]", value.spec_text)
-    code_clean = _PII_RE.sub("[已过滤PII]", value.code_text)
+    spec_clean = redact_text(value.spec_text)
+    code_clean = redact_text(value.code_text)
     # 残留 PII 数取上游校验结论与本地扫描的较大者（上游 M06 validators 真值校验优先）。
-    scanned = len(_PII_RE.findall(value.spec_text)) + len(_PII_RE.findall(value.code_text))
+    scanned = sum(len(p.findall(value.spec_text)) + len(p.findall(value.code_text)) for p in _PII_PATTERNS)
     pii_count = max(value.pii_count, scanned)
     digest = hashlib.sha256((spec_clean + code_clean).encode("utf-8")).hexdigest()[:16]
     return CorpusDraft(
@@ -65,6 +91,7 @@ def redact(value: IngestInput) -> CorpusDraft:
         spec_ref=f"corpus/{value.bundle_id}/spec.json#sha256:{digest}",
         source_ref=f"corpus/{value.bundle_id}/source.tsx#sha256:{digest}",
         summary_ref=f"corpus/{value.bundle_id}/summary.json#sha256:{digest}",
+        redacted_summary=spec_clean,  # B9：只把脱敏文本交给对象存储
         pii_count=pii_count,
         attachment_original_present=(
             value.attachment_original_present or _ORIGINAL_MARKER in value.source_ref

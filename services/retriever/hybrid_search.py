@@ -23,7 +23,7 @@ from services.retriever.snapshot import freeze_snapshot
 _SNAPSHOT_VERSIONS: dict[str, str] = {
     "index": "v1",
     "embedding": "deterministic-bigram-v1",
-    "bm25": "v1",
+    "bm25": "v2-bigram-tf",  # I5：算法变更（中文 bigram 兜底）必须升版本，否则快照串相同而排序不同
     "rerank": "slot-score-v1",
 }
 """快照版本元数据（§6.4；真实 embedding 端点接入时由端口注入替换，见模型缺口文档）。"""
@@ -49,6 +49,33 @@ def hard_filter(
             continue
         kept.append(row.id)
     return kept
+
+
+def bm25_rank(query: str, candidates: Sequence[Candidate]) -> list[Candidate]:
+    """纯代码 BM25 式词频排序（不依赖模型/外部库，M8）。
+
+    评分 = Σ query 词在候选文本中的出现次数 / sqrt(文本长度)；确定性、同分按
+    doc_id 打破平局。这是「混合检索」的第二路——即使无向量端点也真实参与融合，
+    而非恒空占位。真实 BM25（IDF/字段权重）由 M20 检索服务替换时写进快照版本。
+    """
+    tokens = [t for t in query.lower().split() if t]
+    # 中文无空格查询（"日历翻月"）按空白切词会成单 token 导致第二路恒空；
+    # 补字符 bigram（同 M06 DefaultEmbedder 口径），保证中文查询也有真实 BM25 路。
+    if tokens and all(len(t) > 3 for t in tokens):
+        bigrams = {t[i:i + 2] for t in tokens for i in range(len(t) - 1)}
+        tokens = list(bigrams) + tokens
+    if not tokens:
+        return []
+    scored: list[Candidate] = []
+    for cand in candidates:
+        low = cand.text.lower()
+        count = sum(low.count(t) for t in tokens)
+        if count == 0:
+            continue
+        score = count / (len(low) ** 0.5 or 1.0)
+        scored.append(Candidate(cand.doc_id, cand.text, score, "bm25"))
+    scored.sort(key=lambda c: (-c.score, c.doc_id))
+    return scored
 
 
 def rrf_fuse_candidates(
@@ -101,7 +128,11 @@ def search_in_memory(
     Returns:
         RetrievalResult：含 retrieval_snapshot / citations / empty / degraded。
     """
-    fused = rrf_fuse_candidates(list(candidates), [])
+    # M8：两路真实参与融合——第一路用候选自带分（向量/PG 质量分），
+    # 第二路用纯代码 BM25 词频排序；无向量端点时以 BM25 为真实第二路，不再恒空。
+    vector_path = list(candidates)
+    bm25_path = bm25_rank(query.intent, candidates)
+    fused = rrf_fuse_candidates(vector_path, bm25_path)
     unique = dedup(fused)
     trimmed = budget_trim(unique, query.token_budget)
     snapshot = freeze_snapshot([c.doc_id for c in trimmed], _SNAPSHOT_VERSIONS)

@@ -83,10 +83,10 @@ class RetrievalService:
         """
         if "#sha256:" not in candidate_text:
             return candidate_text
-        try:
-            return self._objects.get_summary(candidate_text)
-        except (OSError, ValueError):
-            return ""
+        # M7：hash 篡改（ValueError/CONTRACT_MISMATCH）必须上抛，禁止静默吞成空串
+        # 让对象替换变成「不可观测的内容消失」。网络/IO 失败（OSError）同样上抛；
+        # 调用方（worker 主循环）捕获并留日志/PEL，不在本层假装检索成功或假承诺 notice。
+        return self._objects.get_summary(candidate_text)
 
     def retrieve(self, query: str, top_k: int) -> list[Candidate]:
         """M07 RetrievalPort 鸭子兼容：按查询串返回 top-k 候选。
@@ -111,7 +111,8 @@ class RetrievalService:
         decision = evaluate(value)
         if decision.allowed:
             draft = redact(value)
-            summary_ref = self._objects.put_summary(value.bundle_id, value.spec_text)
+            # B9：只写脱敏产物，原始 spec_text 禁止落盘（D-1 红线）。
+            summary_ref = self._objects.put_summary(value.bundle_id, draft.redacted_summary)
             draft = replace(draft, summary_ref=summary_ref)
             corpus_id = self._store.upsert(draft, decision)
             self._audit.append(
@@ -126,7 +127,17 @@ class RetrievalService:
         return decision
 
     def revoke_by_bundle(self, bundle_id: str, actor: str, reason: str) -> int:
-        """M09 删除事件接线：撤回 + 审计（D-1 删除即失效）。"""
+        """M09 删除事件接线：撤回 + 审计（D-1 删除即失效）。
+
+        M5：生产 PgCorpusStore 提供 `revoke_by_bundle_with_audit`，撤回与审计在
+        同一事务提交；测试桩无此方法时退回两步（桩无崩溃窗口，不影响断言）。
+        """
+        composite = getattr(self._store, "revoke_by_bundle_with_audit", None)
+        if composite is not None:
+            from services.control_plane.audit.pg_ledger import PgAuditLedger
+
+            if isinstance(self._audit, PgAuditLedger):
+                return int(composite(bundle_id, actor, reason, self._audit))
         count = self._store.revoke_by_bundle(bundle_id)
         self._audit.append(
             actor, "", "CORPUS_REVOKE", "ALLOW",

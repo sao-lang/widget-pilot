@@ -32,10 +32,10 @@ class AuditBackedCorpusLink:
         """注入真实审计账本（生产 PgAuditLedger）。"""
         self._audit = audit
 
-    def on_bundle_deleted(self, bundle_id: str) -> None:
-        """记录一次语料失效请求（不带 PII / 代码，只带 bundle_id）。"""
+    def on_bundle_deleted(self, bundle_id: str, actor: str = "system") -> None:
+        """记录一次语料失效请求（不带 PII / 代码，只带 bundle_id + actor）。"""
         self._audit.append(
-            "",
+            actor,
             "",
             _ACTION_CORPUS_INVALIDATE,
             bundle_id,
@@ -52,11 +52,11 @@ class M10CorpusLink:
         self._retrieval = retrieval
         self._audit = audit
 
-    def on_bundle_deleted(self, bundle_id: str) -> None:
+    def on_bundle_deleted(self, bundle_id: str, actor: str = "system") -> None:
         """真撤回 + 审计留证（D-1 删除即失效；失败 fail-closed 上抛）。"""
-        count = self._retrieval.revoke_by_bundle(bundle_id, "system", "bundle_deleted")
+        count = self._retrieval.revoke_by_bundle(bundle_id, actor, "bundle_deleted")
         self._audit.append(
-            "", "", _ACTION_CORPUS_INVALIDATE, "ALLOW",
+            actor, "", _ACTION_CORPUS_INVALIDATE, "ALLOW",
             {"bundle_id": bundle_id, "affected": count}, "",
         )
 

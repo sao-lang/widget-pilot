@@ -16,6 +16,7 @@ from sqlalchemy import CursorResult, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from packages.agent_core.types import Candidate
+from services.control_plane.audit.pg_ledger import PgAuditLedger
 from services.control_plane.db import make_session_factory, session_scope
 from services.control_plane.models import CorpusItem
 from services.retriever.domain import (
@@ -76,9 +77,15 @@ class PgCorpusStore:
             )
             .on_conflict_do_nothing(index_elements=["dedup_key"])
         )
+        dedup = _dedup_key(draft.spec_hash, draft.code_hash, draft.grid, draft.widget_type)
         with session_scope(self._factory) as session:
             session.execute(stmt)
-        return corpus_id
+            # M6：去重键冲突时 INSERT 被跳过，必须回读真实存在的 corpus_id，
+            # 不能返回按本请求 bundle_id 算出的幽灵 id（会写进审计且指向不存在的行）。
+            real_id = session.scalar(
+                select(CorpusItem.corpus_id).where(CorpusItem.dedup_key == dedup)
+            )
+        return str(real_id) if real_id is not None else corpus_id
 
     def revoke(self, corpus_ids: list[str]) -> int:
         """批量撤回（幂等：已 REVOKED 的不重复计数）。"""
@@ -117,6 +124,34 @@ class PgCorpusStore:
                 session.execute(stmt),
             )
             return int(result.rowcount or 0)
+
+    def revoke_by_bundle_with_audit(
+        self,
+        bundle_id: str,
+        actor: str,
+        reason: str,
+        audit: PgAuditLedger,
+    ) -> int:
+        """M5：撤回 + 审计在**同一事务**提交；崩溃不留「已撤回无留证」半截态。
+
+        复用 `PgAuditLedger.append_in_session` 的 hash 链算法（不另造链）。
+        """
+        stmt = (
+            update(CorpusItem)
+            .where(CorpusItem.bundle_id == bundle_id, CorpusItem.revoked_at.is_(None))
+            .values(revoked_at=datetime.now(UTC), state="REVOKED")
+        )
+        with session_scope(self._factory) as session:
+            result = cast(
+                CursorResult[object],  # purity-exempt: Core update 结果泛型形参
+                session.execute(stmt),
+            )
+            count = int(result.rowcount or 0)
+            audit.append_in_session(
+                session, actor, "", "CORPUS_REVOKE", "ALLOW",
+                {"bundle_id": bundle_id, "affected": count, "reason": reason}, "",
+            )
+            return count
 
     def candidates(self, query: RetrievalQuery) -> list[Candidate]:
         """SQL 硬过滤（grid/widget_type/capability⊆/state/未撤回），先于语义召回。

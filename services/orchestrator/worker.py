@@ -125,6 +125,7 @@ async def main() -> None:
     # 延迟导入：避免与 control_plane 健康壳的循环依赖
     from services.control_plane.attachments.pg_stores import PgAttachmentStore
     from services.control_plane.audit.pg_ledger import PgAuditLedger
+    from services.control_plane.governance.runtime import M11Runtime
     from services.control_plane.sessions.pg_stores import PgSessionStore
     from services.control_plane.sessions.service import SessionService
     from services.orchestrator.cost.meter_adapter import accrue
@@ -163,6 +164,9 @@ async def main() -> None:
         PgCorpusStore(dsn), PgAuditLedger(dsn), S3CorpusObjectStore(),
         vector_available=False,
     )
+    # M11（B10）：治理运行面真装配（不依赖模型的部分：kill switch/成本分账/告警/审计/终态 span）。
+    # span 全链路源（M03 Tracer/OTel）仍缺，只写真实终态一段，不伪造 8 段（缺口 G1）。
+    m11 = M11Runtime(dsn)
 
     def _preferred_grids_get(user_id: str) -> list[str]:
         """按 user_id 读高置信 preferred_grids（B1，偏好是建议非门禁）。"""
@@ -171,17 +175,23 @@ async def main() -> None:
     def _enrich_input(run_input: Input) -> Input:
         """把真实记忆 + 检索端口注入 run 入参（v1.6 + M10 槽3 接线 C3）。
 
+        M11 B10：生成前过 kill switch 门禁（PG 真状态，命中则拒生成、不动既存卡片）。
         Raises:
-            RuntimeError: 生产关键端口（偏好/程序记忆/检索）缺失——禁静默降级为空槽。
+            RuntimeError: 关键端口缺失，或 kill switch 暂停该用户/档位/能力的生成。
         """
+        tier = run_input.model_tier.value if run_input.model_tier is not None else ""
+        cap = run_input.widget_type or ""
+        if m11.check_paused(run_input.context_user_id, tier, cap):
+            raise RuntimeError("M11 kill switch 暂停本次生成（只停新生成，既存卡片可用）")
         return enrich_input_ports(
             run_input, preference_port, procedure_port, retrieval_service
         )
 
     # B7：真实 PG 成本账本 + 终态落账回调（repro 指纹含真实 preference_version）。
     # 账本只从 deps.cost_ledger 取（单一事实源，不留闭包旁路端口）。
+    pg_cost_ledger = PgCostLedger(dsn)  # M11 B10：保留具体类型供账目查询
     deps = build_deps(
-        dsn, redis_url, owner=owner, cost_ledger=PgCostLedger(dsn)
+        dsn, redis_url, owner=owner, cost_ledger=pg_cost_ledger
     )  # 缺模型配置 → fail-fast
     if deps.cost_ledger is None:
         raise RuntimeError("cost_ledger 注入失败：build_deps 未挂载成本账本")
@@ -205,6 +215,19 @@ async def main() -> None:
                 ),
             ),
         )
+        # M11 B10：终态治理（成本分账/熔断告警/终态 span/审计），读回 M07 真账目复用。
+        # 观测失败不得打断「已提交的成本账 + 已完成的 run」：异常只打印，任务不误标失败。
+        try:
+            m11.on_terminal(
+                entries=pg_cost_ledger.entries_for_session(state.session_id),
+                incomplete=False,  # 计量流由 M08 沙箱回灌后转 true（当前未串 run()，缺口 G2）
+                trace_id=f"{state.session_id}:{state.run_id}",
+                session_id=state.session_id,
+                run_id=state.run_id,
+                phase=str(getattr(state, "phase", "")),
+            )
+        except Exception as exc:  # noqa: BLE001 - 治理观测失败隔离，不动业务终态
+            print(f"[orchestrator] M11 terminal observability failed: {exc}", flush=True)
 
     # A3（v1.8）：传 dsn 注入 PG 留证（guard_hit + IntentRouteLog；能力审计走 loop 内适配器）；
     # guard_hit PG 不可用时保守拒绝放行。表由迁移 0005/0007 建立（0009 删技能预取表）。

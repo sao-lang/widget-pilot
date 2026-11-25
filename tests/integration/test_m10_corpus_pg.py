@@ -77,7 +77,7 @@ class TestPgCorpusStore:
             bundle_id="b-dup-1", spec_hash="s-dup", code_hash="c-dup",
             grid="4x4", widget_type="calendar", capability=("date",),
             spec_ref="corpus/s", source_ref="corpus/c", summary_ref="corpus/m",
-            pii_count=0, attachment_original_present=False, retrieval_snapshot="snap",
+            redacted_summary="日历控件", pii_count=0, attachment_original_present=False, retrieval_snapshot="snap",
         )
         store.upsert(draft, IngestionDecision("ALLOW", None, None, "ev"))
         # 同样四元组但换 bundle_id —— 必须幂等不产生第二条
@@ -144,3 +144,67 @@ class TestRetrieveFullCorpus:
             )
         assert len(store.candidates(RetrievalQuery("4x4", "", (), "", "", "", 100))) == 1
         assert len(store.candidates(RetrievalQuery("2x2", "", (), "", "", "", 100))) == 0
+
+
+class TestUpsertReturnsRealRowId:
+    """M6 回归：upsert 被去重键拦下时必须返回 DB 中真实存在的 corpus_id。"""
+
+    @pytest.fixture(autouse=True)
+    def clean(self) -> None:
+        with pg_connection(PG_DSN) as conn:
+            pg_execute(conn, "TRUNCATE corpus_item")
+
+    def test_upsert_returns_existing_row_id_on_dedup_conflict(self) -> None:
+        from dataclasses import replace
+
+        from services.retriever.domain import CorpusDraft, IngestionDecision
+
+        store = PgCorpusStore(PG_DSN)
+        draft = CorpusDraft(
+            bundle_id="b-A", spec_hash="s", code_hash="c", grid="4x4",
+            widget_type="calendar", capability=("date",),
+            spec_ref="s", source_ref="c", summary_ref="m", redacted_summary="日历",
+            pii_count=0, attachment_original_present=False, retrieval_snapshot="snap",
+        )
+        first = store.upsert(draft, IngestionDecision("ALLOW", None, None, "ev"))
+        second = store.upsert(replace(draft, bundle_id="b-B"), IngestionDecision("ALLOW", None, None, "ev"))
+        assert second == first  # 不能返回按 b-B 算出的幽灵 id
+        with pg_connection(PG_DSN) as conn:
+            from tests.support.pg import pg_scalar
+            exists = pg_scalar(conn, "SELECT count(*) FROM corpus_item WHERE corpus_id = %s", (second,))
+        assert exists == 1  # 返回的 id 必须真实存在
+
+
+@pytest.mark.skipif(not pg_available(PG_DSN), reason="PG 未就绪")
+class TestAtomicRevokeWithAudit:
+    """M5 回归：撤回 + 审计在同一事务，不留半截态。"""
+
+    @pytest.fixture(autouse=True)
+    def clean(self) -> None:
+        with pg_connection(PG_DSN) as conn:
+            pg_execute(conn, "TRUNCATE corpus_item, audit_event")
+
+    def test_revoke_with_audit_writes_both(self) -> None:
+        from services.control_plane.audit.pg_ledger import PgAuditLedger
+
+        with pg_connection(PG_DSN) as conn:
+            pg_execute(
+                conn,
+                "INSERT INTO corpus_item (corpus_id, bundle_id, owner_user_id, spec_hash, code_hash, "
+                "dedup_key, grid, widget_type, recipe_version, quality_score, state, layer, "
+                "spec_ref, source_ref, summary_ref, retrieval_snapshot, hash) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                ("c-at", "b-at", "u", "s-at", "ch", "d-at", "4x4", "calendar", "v3", 0.9,
+                 "ACTIVE", "sample", "corpus/s", "corpus/c", "corpus/m", "snap", "h" * 64),
+            )
+        store = PgCorpusStore(PG_DSN)
+        audit = PgAuditLedger(PG_DSN)
+        count = store.revoke_by_bundle_with_audit("b-at", "curator-x", "gdpr", audit)
+        assert count == 1
+        from tests.support.pg import pg_scalar
+        with pg_connection(PG_DSN) as conn:
+            revoked = pg_scalar(conn, "SELECT count(*) FROM corpus_item WHERE bundle_id=%s AND revoked_at IS NOT NULL", ("b-at",))
+            audited = pg_scalar(conn, "SELECT count(*) FROM audit_event WHERE action='CORPUS_REVOKE' AND actor=%s", ("curator-x",))
+        assert revoked == 1 and audited == 1
+        # 链完整（新 helper 复用 M04 hash 链算法）
+        assert audit.chain_valid()
