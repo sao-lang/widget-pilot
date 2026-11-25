@@ -46,6 +46,10 @@ from services.control_plane.attachments.ports import AttachmentServicePort
 from services.control_plane.audit.ledger import AuditLedgerPort
 from services.control_plane.bundles.api import register_bundle_routes
 from services.control_plane.bundles.service import BundleService
+from services.control_plane.governance.api import (
+    GovernanceStores,
+    register_governance_routes,
+)
 from services.control_plane.sessions.history import (
     AgentEventHistoryPort,
     EventHistoryService,
@@ -253,6 +257,7 @@ def create_app(
     event_history: AgentEventHistoryPort | None = None,
     branch_service: BranchService | None = None,
     edit_validator: EditValidator | None = None,
+    governance_stores: GovernanceStores | None = None,
 ) -> FastAPI:
     """构造 M04 API app（所有真实依赖必须显式注入，源码不保留测试桩）。
 
@@ -275,6 +280,7 @@ def create_app(
             （历史未启用的部署形态，非兼容桩）。
         branch_service: ADR-012 分支服务；None 时不挂载 edit/branches 端点
             （未启用编辑历史的部署形态，非兼容桩）。
+        governance_stores: M11 治理数据面（kill switch/告警 PG 存储）；None 时不挂载治理路由。
     """
     app = FastAPI(title="WidgetPilot control-plane M04", docs_url=None, redoc_url=None)
     auth = AuthService(user_store, jwt_secret)
@@ -305,6 +311,12 @@ def create_app(
     # M09 bundles 端点（成包产物管理；None 时不部署该能力）。
     if bundle_service is not None:
         register_bundle_routes(app, bundle_service, current_user)
+    # M11 治理端点（kill switch / 告警；None 时不部署该能力）。
+    if governance_stores is not None:
+        register_governance_routes(
+            app, governance_stores.kill, governance_stores.alerts,
+            governance_stores.audit, current_user,
+        )
 
     @app.post("/api/auth/register")
     def register(req: RegisterReq) -> ApiEnvelope:

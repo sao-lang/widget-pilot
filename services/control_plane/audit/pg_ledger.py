@@ -78,6 +78,40 @@ class PgAuditLedger:
         )
         return str(tail) if tail is not None else ""
 
+    def append_in_session(
+        self,
+        session: Session,
+        user_id: str,
+        session_id: str,
+        action: str,
+        decision: str,
+        payload: AuditPayload,
+        trace_id: str,
+    ) -> AuditEventRow:
+        """在**调用方提供的 Session/事务**内追加审计（M5 跨操作原子性）。
+
+        与 `append()` 共用同一 hash 链算法与 advisory lock；不自行开事务/提交，
+        由调用方保证「业务写 + 审计写」在同一事务提交，崩溃不留半截证据。
+
+        Args:
+            session: 调用方事务的 Session（与业务写同一事务）。
+            其余参数同 `append()`。
+        """
+        now = datetime.now(UTC)
+        safe_payload = self._normalize_payload(payload)
+        body = _canonical_body(user_id, session_id, action, decision, safe_payload, trace_id)
+        session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _CHAIN_LOCK_KEY})
+        prev = self._last_chain_hash(session)
+        chain = hashlib.sha256((prev + body).encode("utf-8")).hexdigest()
+        row = AuditEvent(
+            user_id=user_id, session_id=session_id, actor=user_id or _ADMIN_ACTOR,
+            action=action, decision=decision, payload=dict(safe_payload),
+            trace_id=trace_id, prev_hash=prev, chain_hash=chain, created_at=now,
+        )
+        session.add(row)
+        session.flush()
+        return self._to_row(row)
+
     def append(
         self,
         user_id: str,

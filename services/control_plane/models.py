@@ -13,7 +13,17 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from sqlalchemy import JSON, BigInteger, Boolean, Float, Index, Integer, Text, func
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Boolean,
+    Float,
+    Index,
+    Integer,
+    Text,
+    UniqueConstraint,
+    func,
+)
 from sqlalchemy.dialects.postgresql import JSONB, TIMESTAMP
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -595,3 +605,144 @@ class AgentEventHistoryRow(Base):
     created_at: Mapped[datetime] = mapped_column(
         _TzDateTime, nullable=False, server_default=func.now()
     )
+
+
+# --- M10 知识检索与评测 / M11 治理观测（迁移 0023_m10_m11）--------------------
+
+
+class CorpusItem(Base):
+    """M10 公共语料条目（§6.1）：大对象只存引用，撤回即时硬过滤。"""
+
+    __tablename__ = "corpus_item"
+    __table_args__ = (
+        Index("ix_corpus_item_bundle", "bundle_id"),
+        Index("ix_corpus_item_hard_filter", "grid", "widget_type", "state"),
+        UniqueConstraint("dedup_key", name="uq_corpus_item_ingest"),
+    )
+
+    corpus_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    bundle_id: Mapped[str] = mapped_column(Text, nullable=False)
+    owner_user_id: Mapped[str] = mapped_column(Text, nullable=False)
+    spec_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    code_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    dedup_key: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    capability: Mapped[JsonValue] = mapped_column(JSONB, nullable=False, server_default="[]")
+    grid: Mapped[str] = mapped_column(Text, nullable=False)
+    widget_type: Mapped[str] = mapped_column(Text, nullable=False)
+    recipe_version: Mapped[str] = mapped_column(Text, nullable=False)
+    quality_score: Mapped[float] = mapped_column(Float, nullable=False, server_default="0")
+    state: Mapped[str] = mapped_column(Text, nullable=False, server_default="ACTIVE")
+    layer: Mapped[str] = mapped_column(Text, nullable=False, server_default="sample")
+    spec_ref: Mapped[str] = mapped_column(Text, nullable=False)
+    source_ref: Mapped[str] = mapped_column(Text, nullable=False)
+    summary_ref: Mapped[str] = mapped_column(Text, nullable=False)
+    retrieval_snapshot: Mapped[str] = mapped_column(Text, nullable=False)
+    toxicity_check: Mapped[JsonValue] = mapped_column(JSONB, nullable=False, server_default="{}")
+    hash: Mapped[str] = mapped_column(Text, nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(_TzDateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(_TzDateTime, nullable=False, server_default=func.now())
+
+
+class NegativeExample(Base):
+    """M10 负例回流（§10.2，离线回放集 30%）。"""
+
+    __tablename__ = "negative_example"
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    session_id: Mapped[str] = mapped_column(Text, nullable=False)
+    failure_mode: Mapped[str] = mapped_column(Text, nullable=False)
+    reason_code: Mapped[str] = mapped_column(Text, nullable=False)
+    evidence_ref: Mapped[str] = mapped_column(Text, nullable=False)
+    dataset_kind: Mapped[str] = mapped_column(Text, nullable=False, server_default="offline_replay")
+    created_at: Mapped[datetime] = mapped_column(_TzDateTime, nullable=False, server_default=func.now())
+
+
+class EvalRun(Base):
+    """M10 评测运行（§6.1 EvalRun）。"""
+
+    __tablename__ = "eval_run"
+
+    eval_run_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    dataset_kind: Mapped[str] = mapped_column(Text, nullable=False)
+    trigger: Mapped[str] = mapped_column(Text, nullable=False)
+    times: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    state: Mapped[str] = mapped_column(Text, nullable=False, server_default="QUEUED")
+    report_ref: Mapped[str | None] = mapped_column(Text, nullable=True)
+    gate_verdict: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(_TzDateTime, nullable=False, server_default=func.now())
+
+
+class AgentEventMirror(Base):
+    """M11 agent_event PG 镜像（ADR-008 §7A 双写，fail-closed）。"""
+
+    __tablename__ = "agent_event_mirror"
+    __table_args__ = (Index("ix_agent_event_mirror_session_seq", "session_id", "seq"),)
+
+    row_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    seq: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    session_id: Mapped[str] = mapped_column(Text, nullable=False)
+    run_id: Mapped[str] = mapped_column(Text, nullable=False)
+    kind: Mapped[str] = mapped_column(Text, nullable=False)
+    phase: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    payload: Mapped[JsonValue] = mapped_column(JSONB, nullable=False, server_default="{}")
+    trace_id: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    created_at: Mapped[datetime] = mapped_column(_TzDateTime, nullable=False, server_default=func.now())
+
+
+class TraceSpan(Base):
+    """M11 trace span（§6.1，契约复用 M03 Tracer）。"""
+
+    __tablename__ = "trace_span"
+    __table_args__ = (Index("ix_trace_span_trace", "trace_id"),)
+
+    span_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    parent_span_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    trace_id: Mapped[str] = mapped_column(Text, nullable=False)
+    session_id: Mapped[str] = mapped_column(Text, nullable=False)
+    run_id: Mapped[str] = mapped_column(Text, nullable=False)
+    seq: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    phase: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    segment: Mapped[str] = mapped_column(Text, nullable=False)
+    start_ts: Mapped[datetime] = mapped_column(_TzDateTime, nullable=False)
+    end_ts: Mapped[datetime | None] = mapped_column(_TzDateTime, nullable=True)
+    attributes: Mapped[JsonValue] = mapped_column(JSONB, nullable=False, server_default="{}")
+
+
+class AlertEvent(Base):
+    """M11 告警（§6.2，必带 trace_id + runbook_ref）。"""
+
+    __tablename__ = "alert_event"
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    metric: Mapped[str] = mapped_column(Text, nullable=False)
+    value: Mapped[float] = mapped_column(Float, nullable=False)
+    threshold: Mapped[float] = mapped_column(Float, nullable=False)
+    severity: Mapped[str] = mapped_column(Text, nullable=False)
+    state: Mapped[str] = mapped_column(Text, nullable=False, server_default="FIRING")
+    trace_id: Mapped[str] = mapped_column(Text, nullable=False)
+    runbook_ref: Mapped[str] = mapped_column(Text, nullable=False)
+    firing_ts: Mapped[datetime] = mapped_column(_TzDateTime, nullable=False, server_default=func.now())
+
+
+class RetrievalSnapshot(Base):
+    """M10 只读索引快照（§6.1，内容寻址 id）。"""
+
+    __tablename__ = "retrieval_snapshot"
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    versions: Mapped[JsonValue] = mapped_column(JSONB, nullable=False, server_default="{}")
+    candidate_set_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    ref: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(_TzDateTime, nullable=False, server_default=func.now())
+
+
+class KillSwitchState(Base):
+    """M11 粒度化 kill switch 当前态（迁移 0020 kill_switch_state）。"""
+
+    __tablename__ = "kill_switch_state"
+
+    scope: Mapped[str] = mapped_column(Text, primary_key=True)
+    target: Mapped[str] = mapped_column(Text, primary_key=True, server_default="")
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    reason: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    updated_at: Mapped[datetime] = mapped_column(_TzDateTime, nullable=False, server_default=func.now())

@@ -20,6 +20,15 @@ from pathlib import Path
 
 from sqlalchemy import select
 
+from packages.agent_core.context.ports import (
+    PreferencePort as PreferencePortForInject,
+)
+from packages.agent_core.context.ports import (
+    ProcedurePort as ProcedurePortForInject,
+)
+from packages.agent_core.context.ports import (
+    RetrievalPort as RetrievalPortForInject,
+)
 from packages.agent_core.types import Input, State
 from services.control_plane.db import make_session_factory, session_scope
 from services.control_plane.models import Checkpoint
@@ -38,6 +47,26 @@ _ENV_REDIS_URL = "REDIS_URL"
 _ENV_DATABASE_URL = "DATABASE_URL"
 _ENV_OWNER = "WORKER_OWNER"
 _DEFAULT_OWNER = "orchestrator-1"
+
+
+def enrich_input_ports(
+    run_input: Input,
+    preference_port: PreferencePortForInject,
+    procedure_port: ProcedurePortForInject,
+    retrieval_port: RetrievalPortForInject,
+) -> Input:
+    """把真实记忆 + 检索端口注入 run 入参（M07 v1.6 + M10 C3）。
+
+    纯函数（装配层调用），便于接线测试直接断言；任一关键端口缺失 fail-fast。
+    """
+    if preference_port is None or procedure_port is None or retrieval_port is None:
+        raise RuntimeError("生产装配缺少关键端口（Preference/Procedure/Retrieval）")
+    return replace(
+        run_input,
+        preference_port=preference_port,
+        procedure_port=procedure_port,
+        retrieval_port=retrieval_port,
+    )
 
 
 def scan_expired_tasks(dsn: str) -> list[Task]:
@@ -96,6 +125,7 @@ async def main() -> None:
     # 延迟导入：避免与 control_plane 健康壳的循环依赖
     from services.control_plane.attachments.pg_stores import PgAttachmentStore
     from services.control_plane.audit.pg_ledger import PgAuditLedger
+    from services.control_plane.governance.runtime import M11Runtime
     from services.control_plane.sessions.pg_stores import PgSessionStore
     from services.control_plane.sessions.service import SessionService
     from services.orchestrator.cost.meter_adapter import accrue
@@ -113,6 +143,9 @@ async def main() -> None:
         PgProcedureStore,
     )
     from services.orchestrator.memory.repro import ReproInputs
+    from services.retriever.object_store import S3CorpusObjectStore
+    from services.retriever.pg_store import PgCorpusStore
+    from services.retriever.service import RetrievalService
 
     queue = RedisTaskQueue(redis_url, TASK_QUEUE_KEY, consumer=owner)
     sessions = SessionService(PgSessionStore(dsn), audit=PgAuditLedger(dsn))
@@ -132,37 +165,50 @@ async def main() -> None:
     attachment_insight_port = StoreInsightPort(
         attachment_store, S3ObjectStore()
     )
+    # M10（FR-17/18）：槽3 检索端口真实注入（设计拷问 C3 / M10 §9.0b #1）。
+    # 复用 M04 审计账本；向量端点未接线时走 degraded 的 BM25+硬过滤，不造向量。
+    retrieval_service = RetrievalService(
+        PgCorpusStore(dsn), PgAuditLedger(dsn), S3CorpusObjectStore(),
+        vector_available=False,
+    )
+    # M11（B10）：治理运行面真装配（不依赖模型的部分：kill switch/成本分账/告警/审计/终态 span）。
+    # span 全链路源（M03 Tracer/OTel）仍缺，只写真实终态一段，不伪造 8 段（缺口 G1）。
+    m11 = M11Runtime(dsn)
 
     def _preferred_grids_get(user_id: str) -> list[str]:
         """按 user_id 读高置信 preferred_grids（B1，偏好是建议非门禁）。"""
         return high_confidence_grids(preference_store.get(user_id))
 
     def _enrich_input(run_input: Input) -> Input:
-        """把真实记忆端口注入 run 入参（v1.6；检索/附件端口待 M10/M05 落地）。
+        """把真实记忆 + 检索端口注入 run 入参（v1.6 + M10 槽3 接线 C3）。
 
+        M11 B10：生成前过 kill switch 门禁（PG 真状态，命中则拒生成、不动既存卡片）。
         Raises:
-            RuntimeError: 生产关键端口（偏好/程序记忆）缺失——禁静默降级为空槽。
+            RuntimeError: 关键端口缺失，或 kill switch 暂停该用户/档位/能力的生成。
         """
-        if preference_port is None or procedure_port is None:
-            raise RuntimeError("M07 生产装配缺少关键记忆端口（Preference/Procedure）")
-        return replace(
-            run_input,
-            preference_port=preference_port,
-            procedure_port=procedure_port,
-            attachment_port=attachment_insight_port,
+        tier = run_input.model_tier.value if run_input.model_tier is not None else ""
+        cap = run_input.widget_type or ""
+        if m11.check_paused(run_input.context_user_id, tier, cap):
+            raise RuntimeError("M11 kill switch 暂停本次生成（只停新生成，既存卡片可用）")
+        enriched = enrich_input_ports(
+            run_input, preference_port, procedure_port, retrieval_service
         )
+        # U-8：附件洞察槽（M05 insight JSON）在检索端口之外单独注入。
+        return replace(enriched, attachment_port=attachment_insight_port)
 
     # B7：真实 PG 成本账本 + 终态落账回调（repro 指纹含真实 preference_version）。
     # 账本只从 deps.cost_ledger 取（单一事实源，不留闭包旁路端口）。
+    pg_cost_ledger = PgCostLedger(dsn)  # M11 B10：保留具体类型供账目查询
     deps = build_deps(
-        dsn, redis_url, owner=owner, cost_ledger=PgCostLedger(dsn)
+        dsn, redis_url, owner=owner, cost_ledger=pg_cost_ledger
     )  # 缺模型配置 → fail-fast
     if deps.cost_ledger is None:
         raise RuntimeError("cost_ledger 注入失败：build_deps 未挂载成本账本")
     cost_ledger = deps.cost_ledger  # 闭包内局部收窄（Python 闭包不保留外部 guard 收窄）
 
     def _cost_sink(state: State) -> None:
-        """终态落成本账（B7）：user_id 与 preference_version 从真实会话/偏好读。
+        """终态落成本账（B7 + M10 C3/B4）：user_id 与 preference_version 从真实会话/
+        偏好读，检索快照回灌复现指纹（M10 §9.0b #4）。
 
         ADR-019 D2：generation_path 从请求级 contextvar 读（由 Dispatcher 分流时
         设置），不改 run() 的 cost_sink 签名；默认 llm-only 兼容未埋点路径。
@@ -171,16 +217,34 @@ async def main() -> None:
 
         row = sessions.get(state.session_id)
         pref_version = preference_store.get(row.user_id).version
+        # M10 检索快照回灌复现指纹（§9.0b #4）：有检索时取本次快照，无检索留默认 none。
+        snapshot = retrieval_service.last_snapshot or "none"
         accrue(
             state,
             deps,
             cost_ledger,
             CostEntryMeta(
                 user_id=row.user_id,
-                repro_inputs=ReproInputs(preference_version=pref_version),
+                repro_inputs=ReproInputs(
+                    preference_version=pref_version,
+                    retrieval_snapshot=snapshot,
+                ),
                 generation_path=generation_path_var.get(),
             ),
         )
+        # M11 B10：终态治理（成本分账/熔断告警/终态 span/审计），读回 M07 真账目复用。
+        # 观测失败不得打断「已提交的成本账 + 已完成的 run」：异常只打印，任务不误标失败。
+        try:
+            m11.on_terminal(
+                entries=pg_cost_ledger.entries_for_session(state.session_id),
+                incomplete=False,  # 计量流由 M08 沙箱回灌后转 true（当前未串 run()，缺口 G2）
+                trace_id=f"{state.session_id}:{state.run_id}",
+                session_id=state.session_id,
+                run_id=state.run_id,
+                phase=str(getattr(state, "phase", "")),
+            )
+        except Exception as exc:  # noqa: BLE001 - 治理观测失败隔离，不动业务终态
+            print(f"[orchestrator] M11 terminal observability failed: {exc}", flush=True)
 
     # A3（v1.8）：传 dsn 注入 PG 留证（guard_hit + IntentRouteLog；能力审计走 loop 内适配器）；
     # guard_hit PG 不可用时保守拒绝放行。表由迁移 0005/0007 建立（0009 删技能预取表）。

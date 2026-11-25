@@ -8,6 +8,7 @@ SQL 由 SQLAlchemy ORM/方言表达，不依赖具体 DBAPI。
 
 from __future__ import annotations
 
+from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from services.control_plane.db import make_session_factory, session_scope
@@ -51,3 +52,29 @@ class PgCostLedger:
         )
         with session_scope(self._factory) as session:
             session.execute(stmt)
+
+    def entries_for_session(self, session_id: str) -> tuple[CostEntry, ...]:
+        """读某会话全部账目（M11 成本分账聚合输入；复用 M07 同一张表）。
+
+        Raises:
+            SQLAlchemyError: 连接/查询失败上抛（账本不可丢，不降级空列表）。
+        """
+        from datetime import UTC, datetime
+
+        with session_scope(self._factory) as session:
+            rows = session.scalars(
+                select(CostLedger).where(CostLedger.session_id == session_id)
+            ).all()
+        return tuple(
+            CostEntry(
+                run_id=r.run_id, session_id=r.session_id, user_id=r.user_id,
+                model_tier=r.model_tier, tokens=int(r.tokens),
+                iterations=int(r.iterations), tool_calls=int(r.tool_calls),
+                sandbox_minutes=float(r.sandbox_minutes),
+                repro_fingerprint=r.repro_fingerprint,
+                created_at=r.created_at
+                if isinstance(r.created_at, datetime)
+                else datetime.now(UTC),
+            )
+            for r in rows
+        )

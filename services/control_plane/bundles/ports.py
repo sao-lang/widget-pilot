@@ -78,8 +78,8 @@ class EventSinkPort(Protocol):
 class CorpusLinkPort(Protocol):
     """M10 语料联动（用户删除控件 → 公共语料立即失效，D-1）。"""
 
-    def on_bundle_deleted(self, bundle_id: str) -> None:
-        """通知 M10 该包删除，语料按 bundle_id 失效（M09→M10 方向）。"""
+    def on_bundle_deleted(self, bundle_id: str, actor: str = "system") -> None:
+        """通知 M10 该包删除，语料按 bundle_id 失效（actor=删除者身份）。"""
         ...
 
 

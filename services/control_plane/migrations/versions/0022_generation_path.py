@@ -12,8 +12,8 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0020_generation_path"
-down_revision = "0019_m09_bundles"
+revision = "0022_generation_path"
+down_revision = "0021_turn_branch"
 branch_labels = None
 depends_on = None
 
