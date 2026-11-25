@@ -1060,3 +1060,12 @@ embedding_active: "emb_a"             # 当前激活 embedding；切换必须走
 ---
 
 > **回溯说明**：本文是对 `设计方案.md` §11.7 等既有章节的结构化拆分与验收化重述之上的 **v1.2 增补模块（原文 §12.1 已回写本模块结论，决策编号 D-6）**，不新增架构决策、不改变技术选型（D-5 零框架、httpx 直连、OpenAI-compatible 统一适配层均沿用原文）、不新增 FR / ReasonCode / 事件 kind；原文已定稿内容逐字对齐，推导处已标注【契约约定】/【推导·需评审】。若与原文冲突，以 `设计方案.md` 为准并记录到 `docs/adr/`。
+
+---
+
+## 附：M10 检索模型端点缺口接线约定（2026-11-25，会话 2c6ac201）
+
+> M10 已定义 `services/retriever/ports.py::{EmbeddingPort,RerankPort}` 两个真实接线端口；当前无真实端点/权重/key，生产 `RetrievalService(vector_available=False)` 走 BM25+硬过滤降级（`degraded=true`），不编造向量、不写 fake。本模块接入 Provider 时：
+- 实现 `EmbeddingPort.embed()/similarity()` 与 `RerankPort.rerank()`（真实 embed/rerank 端点），由装配层注入 `RetrievalService`。
+- 注入后置 `vector_available=True`，并把 `hybrid_search._SNAPSHOT_VERSIONS["embedding"/"rerank"]` 替换为真实端点版本（写进 `retrieval_snapshot`）。
+- 切换评测以 M19 回归矩阵为门禁；解除条件与实测证据见 `docs/modules/M10-模型依赖与测试缺口标注.md` §4。

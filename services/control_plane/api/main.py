@@ -23,7 +23,7 @@ from services.control_plane.attachments.service import AttachmentService
 from services.control_plane.attachments.tenant_guard import SessionTenantGuard
 from services.control_plane.audit.pg_ledger import PgAuditLedger
 from services.control_plane.bundles.adoption import M07ArtifactAdoption
-from services.control_plane.bundles.corpus_link import AuditBackedCorpusLink
+from services.control_plane.bundles.corpus_link import make_m10_corpus_link
 from services.control_plane.bundles.m04_events import M04ArtifactSink
 from services.control_plane.bundles.pg_store import PgBundleStore
 from services.control_plane.bundles.service import BundleService
@@ -72,12 +72,19 @@ def create_prod_app() -> FastAPI:
     audit = PgAuditLedger(dsn)  # A18：审计落 PG，跨实例可重放（B2 生产接线）
     pref_store = PgPreferenceStore(dsn)  # M07 B6：偏好 REST 生产真实 PG
     # M09 产物域生产装配：PG 索引 + Redis 事件扇出 + PG 审计 + M07 精确撤销。
-    # M10 语料撤回执行体未落地，用审计留证桥接（缺口见 M09 模型/功能缺口文档）。
+    # M10 语料撤回执行体已落地：删除事件真撤回 PG 语料（D-1 删除即失效，C3 接线）。
+    from services.retriever.object_store import S3CorpusObjectStore
+    from services.retriever.pg_store import PgCorpusStore
+    from services.retriever.service import RetrievalService
+
+    retrieval_service = RetrievalService(
+        PgCorpusStore(dsn), audit, S3CorpusObjectStore(), vector_available=False
+    )
     bundle_service = BundleService(
         store=PgBundleStore(dsn),
         audit=audit,
         events=M04ArtifactSink(bus, RedisSeqAllocator(redis_url)),
-        corpus=AuditBackedCorpusLink(audit),
+        corpus=make_m10_corpus_link(retrieval_service, audit),
         preference_revocation=pref_store,
         adoption=M07ArtifactAdoption(pref_store, PgProcedureStore(dsn)),
         confirm_secret=secret,  # 删除二次确认 HMAC 密钥（与 JWT 同源，缺则 fail-fast）

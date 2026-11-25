@@ -20,6 +20,15 @@ from pathlib import Path
 
 from sqlalchemy import select
 
+from packages.agent_core.context.ports import (
+    PreferencePort as PreferencePortForInject,
+)
+from packages.agent_core.context.ports import (
+    ProcedurePort as ProcedurePortForInject,
+)
+from packages.agent_core.context.ports import (
+    RetrievalPort as RetrievalPortForInject,
+)
 from packages.agent_core.types import Input, State
 from services.control_plane.db import make_session_factory, session_scope
 from services.control_plane.models import Checkpoint
@@ -38,6 +47,26 @@ _ENV_REDIS_URL = "REDIS_URL"
 _ENV_DATABASE_URL = "DATABASE_URL"
 _ENV_OWNER = "WORKER_OWNER"
 _DEFAULT_OWNER = "orchestrator-1"
+
+
+def enrich_input_ports(
+    run_input: Input,
+    preference_port: PreferencePortForInject,
+    procedure_port: ProcedurePortForInject,
+    retrieval_port: RetrievalPortForInject,
+) -> Input:
+    """把真实记忆 + 检索端口注入 run 入参（M07 v1.6 + M10 C3）。
+
+    纯函数（装配层调用），便于接线测试直接断言；任一关键端口缺失 fail-fast。
+    """
+    if preference_port is None or procedure_port is None or retrieval_port is None:
+        raise RuntimeError("生产装配缺少关键端口（Preference/Procedure/Retrieval）")
+    return replace(
+        run_input,
+        preference_port=preference_port,
+        procedure_port=procedure_port,
+        retrieval_port=retrieval_port,
+    )
 
 
 def scan_expired_tasks(dsn: str) -> list[Task]:
@@ -113,6 +142,9 @@ async def main() -> None:
         PgProcedureStore,
     )
     from services.orchestrator.memory.repro import ReproInputs
+    from services.retriever.object_store import S3CorpusObjectStore
+    from services.retriever.pg_store import PgCorpusStore
+    from services.retriever.service import RetrievalService
 
     queue = RedisTaskQueue(redis_url, TASK_QUEUE_KEY, consumer=owner)
     sessions = SessionService(PgSessionStore(dsn), audit=PgAuditLedger(dsn))
@@ -125,23 +157,25 @@ async def main() -> None:
     procedure_store = PgProcedureStore(dsn)
     preference_port = PreferenceInjectionAdapter(preference_store)
     procedure_port = ProcedureHintAdapter(procedure_store)
+    # M10（FR-17/18）：槽3 检索端口真实注入（设计拷问 C3 / M10 §9.0b #1）。
+    # 复用 M04 审计账本；向量端点未接线时走 degraded 的 BM25+硬过滤，不造向量。
+    retrieval_service = RetrievalService(
+        PgCorpusStore(dsn), PgAuditLedger(dsn), S3CorpusObjectStore(),
+        vector_available=False,
+    )
 
     def _preferred_grids_get(user_id: str) -> list[str]:
         """按 user_id 读高置信 preferred_grids（B1，偏好是建议非门禁）。"""
         return high_confidence_grids(preference_store.get(user_id))
 
     def _enrich_input(run_input: Input) -> Input:
-        """把真实记忆端口注入 run 入参（v1.6；检索/附件端口待 M10/M05 落地）。
+        """把真实记忆 + 检索端口注入 run 入参（v1.6 + M10 槽3 接线 C3）。
 
         Raises:
-            RuntimeError: 生产关键端口（偏好/程序记忆）缺失——禁静默降级为空槽。
+            RuntimeError: 生产关键端口（偏好/程序记忆/检索）缺失——禁静默降级为空槽。
         """
-        if preference_port is None or procedure_port is None:
-            raise RuntimeError("M07 生产装配缺少关键记忆端口（Preference/Procedure）")
-        return replace(
-            run_input,
-            preference_port=preference_port,
-            procedure_port=procedure_port,
+        return enrich_input_ports(
+            run_input, preference_port, procedure_port, retrieval_service
         )
 
     # B7：真实 PG 成本账本 + 终态落账回调（repro 指纹含真实 preference_version）。
@@ -154,16 +188,21 @@ async def main() -> None:
     cost_ledger = deps.cost_ledger  # 闭包内局部收窄（Python 闭包不保留外部 guard 收窄）
 
     def _cost_sink(state: State) -> None:
-        """终态落成本账（B7）：user_id 与 preference_version 从真实会话/偏好读。"""
+        """终态落成本账（B7 + M10 C3/B4）：含真实偏好版本与检索快照。"""
         row = sessions.get(state.session_id)
         pref_version = preference_store.get(row.user_id).version
+        # M10 检索快照回灌复现指纹（§9.0b #4）：有检索时取本次快照，无检索留默认 none。
+        snapshot = retrieval_service.last_snapshot or "none"
         accrue(
             state,
             deps,
             cost_ledger,
             CostEntryMeta(
                 user_id=row.user_id,
-                repro_inputs=ReproInputs(preference_version=pref_version),
+                repro_inputs=ReproInputs(
+                    preference_version=pref_version,
+                    retrieval_snapshot=snapshot,
+                ),
             ),
         )
 

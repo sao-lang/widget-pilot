@@ -1,0 +1,266 @@
+{
+  "version": "1.1",
+  "goal": "实现 M10 知识检索与评测域 + M11 治理观测与成本域：设计拷问 8 矛盾消解 + 真 PG/Redis 代码 + 跨模块接线 + 契约四同步 + 模型缺口文档 + 真环境验证",
+  "source": "user_request",
+  "mode": "conductor",
+  "template": "conductor.6-design-refactor",
+  "confidence": 0.9,
+  "assumptions": [
+    "S0-S2 已完成：worktree feature/m10-m11、独立库 widgetpilot_m10m11、coverage_check PASS(20行)、contract_check PASS(9 Acceptance)",
+    "设计拷问 8 处决策已回写 M10/M11 文档 §11 修订留痕",
+    "podman 6.2.0 + wp-m09-pg/wp-m09-redis 在跑；共享库 0021 不触碰，本库从 0019 起新迁移",
+    "无真实模型端点：EmbeddingPort/RerankPort 留真实接线+fail-fast，测试 mock 在 tests/support"
+  ],
+  "clarifications": [],
+  "budget": {
+    "max_steps": 30,
+    "max_retries": 3,
+    "noop_limit": 2
+  },
+  "tasks": [
+    {
+      "id": "T0",
+      "goal": "S2 设计拷问 + 契约 + 覆盖矩阵 + 文档回写（已完成）"
+    },
+    {
+      "id": "T1",
+      "goal": "TDD RED：M10/M11 域纯函数与接线失败测试"
+    },
+    {
+      "id": "T2",
+      "goal": "GREEN：M10 retriever/eval_runner + 迁移 + 三端口接线"
+    },
+    {
+      "id": "T3",
+      "goal": "GREEN：M11 observability/governance/cost + 迁移 + 复用三端口"
+    },
+    {
+      "id": "T4",
+      "goal": "契约四同步 + 模型缺口文档 + 后续模块缺口标注"
+    },
+    {
+      "id": "T5",
+      "goal": "S4 真环境全量门禁（pytest/ruff/pyright/contracts/source_purity/迁移）"
+    },
+    {
+      "id": "T6",
+      "goal": "S5 独立 review + removal_check + memory 沉淀"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "n_s2_done",
+      "kind": "tool",
+      "label": "S2 完成确认",
+      "action": "确认 coverage/contract/文档回写已落盘",
+      "command": "echo S2-OK",
+      "command_type": "command",
+      "atomic": true,
+      "exit_criteria": "S2 门禁全 PASS",
+      "exit_check": {
+        "kind": "exit_code",
+        "expect": "0"
+      },
+      "serves_task": "T0",
+      "next": "n_red"
+    },
+    {
+      "id": "n_red",
+      "kind": "tool",
+      "label": "TDD RED：M10/M11 失败测试",
+      "action": "先写失败断言：入库门禁/RRF/快照/rubric/治理策略/成本聚合/接线；跑出红确认原因=缺实现",
+      "command": ".venv/Scripts/python.exe -m pytest -q tests/unit/test_m10_*.py tests/unit/test_m11_*.py",
+      "command_type": "command",
+      "atomic": true,
+      "exit_criteria": "测试失败且原因=缺实现",
+      "exit_check": {
+        "kind": "exit_code",
+        "expect": "非0且原因=缺实现"
+      },
+      "serves_task": "T1",
+      "on_fail": "retry",
+      "on_fail_next": "n_red",
+      "budget": {
+        "max_rounds": 3
+      },
+      "next": "n_m10"
+    },
+    {
+      "id": "n_m10",
+      "kind": "tool",
+      "label": "GREEN M10：retriever/eval_runner + 迁移",
+      "action": "实现四层语料/入库门禁/混合检索/快照/负例/eval_runner；迁移 0020_m10_m11_*；复用 agent_core/eval",
+      "command": ".venv/Scripts/python.exe -m pytest -q tests/unit/test_m10_*.py",
+      "command_type": "command",
+      "atomic": true,
+      "exit_criteria": "M10 单测全绿",
+      "exit_check": {
+        "kind": "exit_code",
+        "expect": "0"
+      },
+      "serves_task": "T2",
+      "on_fail": "retry",
+      "on_fail_next": "n_m10",
+      "budget": {
+        "max_rounds": 5
+      },
+      "next": "n_m11"
+    },
+    {
+      "id": "n_m11",
+      "kind": "tool",
+      "label": "GREEN M11：observability/governance/cost",
+      "action": "实现 trace/审计复用/治理策略/成本聚合/告警+SLO；复用三张已落表",
+      "command": ".venv/Scripts/python.exe -m pytest -q tests/unit/test_m11_*.py",
+      "command_type": "command",
+      "atomic": true,
+      "exit_criteria": "M11 单测全绿",
+      "exit_check": {
+        "kind": "exit_code",
+        "expect": "0"
+      },
+      "serves_task": "T3",
+      "on_fail": "retry",
+      "on_fail_next": "n_m11",
+      "budget": {
+        "max_rounds": 5
+      },
+      "next": "n_wiring"
+    },
+    {
+      "id": "n_wiring",
+      "kind": "tool",
+      "label": "跨模块接线：RetrievalPort/M09删除/cost_snapshot",
+      "action": "worker 注入 PgRetrievalPort；M09 删除事件接 M10 revoke；retrieval_snapshot 回灌 ReproInputs",
+      "command": ".venv/Scripts/python.exe -m pytest -q tests/unit/test_m10_m11_wiring.py",
+      "command_type": "command",
+      "atomic": true,
+      "exit_criteria": "接线测试全绿",
+      "exit_check": {
+        "kind": "exit_code",
+        "expect": "0"
+      },
+      "serves_task": "T3",
+      "on_fail": "retry",
+      "on_fail_next": "n_wiring",
+      "budget": {
+        "max_rounds": 3
+      },
+      "next": "n_contracts"
+    },
+    {
+      "id": "n_contracts",
+      "kind": "tool",
+      "label": "契约四同步 + 缺口文档",
+      "action": "openapi schema + gen:python/zod/openapi/enums + 模型缺口文档 + 后续模块缺口标注",
+      "command": "pnpm contracts:check",
+      "command_type": "command",
+      "atomic": true,
+      "exit_criteria": "drift=[]",
+      "exit_check": {
+        "kind": "exit_code",
+        "expect": "0 且 drift=[]"
+      },
+      "serves_task": "T4",
+      "on_fail": "retry",
+      "on_fail_next": "n_contracts",
+      "budget": {
+        "max_rounds": 3
+      },
+      "next": "n_verify"
+    },
+    {
+      "id": "n_verify",
+      "kind": "tool",
+      "label": "S4 真环境全量门禁",
+      "action": "pytest 真 PG/Redis + ruff + pyright + contracts + source_purity + 迁移 upgrade",
+      "command": ".venv/Scripts/python.exe -m pytest -q",
+      "command_type": "command",
+      "atomic": true,
+      "exit_criteria": "全量绿 + 静态检查 0",
+      "exit_check": {
+        "kind": "exit_code",
+        "expect": "0"
+      },
+      "serves_task": "T5",
+      "on_fail": "retry",
+      "on_fail_next": "n_verify",
+      "budget": {
+        "max_rounds": 3
+      },
+      "next": "n_review"
+    },
+    {
+      "id": "n_review",
+      "kind": "tool",
+      "label": "S5 独立 review + memory",
+      "action": "review_gate Blocker=0 + removal_check + commitment_ledger + memory 沉淀",
+      "command": "echo REVIEW-OK",
+      "command_type": "command",
+      "atomic": true,
+      "exit_criteria": "Blocker=0",
+      "exit_check": {
+        "kind": "exit_code",
+        "expect": "0"
+      },
+      "serves_task": "T6",
+      "next": null
+    }
+  ],
+  "edges": [
+    {
+      "from": "n_s2_done",
+      "to": "n_red",
+      "type": "seq"
+    },
+    {
+      "from": "n_red",
+      "to": "n_m10",
+      "type": "seq"
+    },
+    {
+      "from": "n_m10",
+      "to": "n_m11",
+      "type": "seq"
+    },
+    {
+      "from": "n_m11",
+      "to": "n_wiring",
+      "type": "seq"
+    },
+    {
+      "from": "n_wiring",
+      "to": "n_contracts",
+      "type": "seq"
+    },
+    {
+      "from": "n_contracts",
+      "to": "n_verify",
+      "type": "seq"
+    },
+    {
+      "from": "n_verify",
+      "to": "n_review",
+      "type": "seq"
+    }
+  ],
+  "paths": [
+    {
+      "id": "P1",
+      "label": "设计拷问→TDD→M10→M11→接线→契约→门禁→review",
+      "guard": "默认路线（无分支条件）",
+      "steps": [
+        "n_s2_done",
+        "n_red",
+        "n_m10",
+        "n_m11",
+        "n_wiring",
+        "n_contracts",
+        "n_verify",
+        "n_review"
+      ],
+      "terminal": "n_review",
+      "is_happy": true
+    }
+  ]
+}
