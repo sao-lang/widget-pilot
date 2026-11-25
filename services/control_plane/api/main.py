@@ -157,6 +157,8 @@ def create_prod_app() -> FastAPI:
         branch_service=branch_service,  # ADR-012 §5：3 个分支端点真接线
         edit_validator=edit_validator,  # ADR-012 §8：edit 同步护栏校验
         governance_stores=governance,  # M11 治理 REST 挂载
+        trace_dsn=dsn,  # M18 trace 只读路由（/api/traces/*，dsn 供聚合查询）
+        eval_dsn=dsn,  # M19 评测体系路由（/api/evals/*：数据集/实验卡）
     )
     health = create_health_app("control-plane", 8000)
 

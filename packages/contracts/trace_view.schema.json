@@ -1,0 +1,617 @@
+{
+  "format_version": "1.0",
+  "trace_view": {
+    "$defs": {
+      "AgentEventSummaryModel": {
+        "description": "事件摘要行（18 种 kind；未知 kind 原样透传渲染灰块，I9）。",
+        "properties": {
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "phase": {
+            "title": "Phase",
+            "type": "string"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Payload",
+            "type": "object"
+          }
+        },
+        "required": [
+          "seq",
+          "kind",
+          "phase"
+        ],
+        "title": "AgentEventSummaryModel",
+        "type": "object"
+      },
+      "AlignEntryModel": {
+        "description": "seq ↔ span_id 对齐条目（§3.4A）。",
+        "properties": {
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "span_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Span Id"
+          }
+        },
+        "required": [
+          "seq"
+        ],
+        "title": "AlignEntryModel",
+        "type": "object"
+      },
+      "CostView": {
+        "description": "成本账视图（按 run 聚合）。",
+        "properties": {
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "model_tier": {
+            "title": "Model Tier",
+            "type": "string"
+          },
+          "tokens": {
+            "title": "Tokens",
+            "type": "integer"
+          },
+          "iterations": {
+            "title": "Iterations",
+            "type": "integer"
+          },
+          "tool_calls": {
+            "title": "Tool Calls",
+            "type": "integer"
+          },
+          "sandbox_minutes": {
+            "title": "Sandbox Minutes",
+            "type": "number"
+          },
+          "generation_path": {
+            "title": "Generation Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "model_tier",
+          "tokens",
+          "iterations",
+          "tool_calls",
+          "sandbox_minutes",
+          "generation_path"
+        ],
+        "title": "CostView",
+        "type": "object"
+      },
+      "GuardHitView": {
+        "description": "护栏命中明细（I8：判据 + 原文引用）。",
+        "properties": {
+          "hit_type": {
+            "title": "Hit Type",
+            "type": "string"
+          },
+          "rule_id": {
+            "title": "Rule Id",
+            "type": "string"
+          },
+          "judgement": {
+            "title": "Judgement",
+            "type": "string"
+          },
+          "excerpt": {
+            "title": "Excerpt",
+            "type": "string"
+          },
+          "stage": {
+            "title": "Stage",
+            "type": "string"
+          },
+          "decision": {
+            "title": "Decision",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "hit_type",
+          "rule_id",
+          "judgement",
+          "excerpt",
+          "stage",
+          "decision",
+          "created_at"
+        ],
+        "title": "GuardHitView",
+        "type": "object"
+      },
+      "PipelineNodeModel": {
+        "description": "管线图节点（§5.1 PipelineNode）。",
+        "properties": {
+          "step_no": {
+            "title": "Step No",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "evidence": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Evidence",
+            "type": "object"
+          }
+        },
+        "required": [
+          "step_no",
+          "name",
+          "status"
+        ],
+        "title": "PipelineNodeModel",
+        "type": "object"
+      },
+      "SpanNodeModel": {
+        "description": "瀑布图节点（§5.1 SpanNode）。",
+        "properties": {
+          "span_id": {
+            "title": "Span Id",
+            "type": "string"
+          },
+          "parent_span_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Parent Span Id"
+          },
+          "segment": {
+            "title": "Segment",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "start_ts": {
+            "title": "Start Ts",
+            "type": "string"
+          },
+          "end_ts": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "End Ts"
+          },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Duration Ms"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "attrs": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Attrs",
+            "type": "object"
+          }
+        },
+        "required": [
+          "span_id",
+          "segment",
+          "name",
+          "seq",
+          "start_ts",
+          "status"
+        ],
+        "title": "SpanNodeModel",
+        "type": "object"
+      }
+    },
+    "description": "一次查询返回的完整视图模型（§5.1 TraceView）。",
+    "properties": {
+      "trace_id": {
+        "title": "Trace Id",
+        "type": "string"
+      },
+      "session_id": {
+        "title": "Session Id",
+        "type": "string"
+      },
+      "run_ids": {
+        "items": {
+          "type": "string"
+        },
+        "title": "Run Ids",
+        "type": "array"
+      },
+      "pipeline": {
+        "items": {
+          "$ref": "#/$defs/PipelineNodeModel"
+        },
+        "title": "Pipeline",
+        "type": "array"
+      },
+      "spans": {
+        "items": {
+          "$ref": "#/$defs/SpanNodeModel"
+        },
+        "title": "Spans",
+        "type": "array"
+      },
+      "alignment": {
+        "items": {
+          "$ref": "#/$defs/AlignEntryModel"
+        },
+        "title": "Alignment",
+        "type": "array"
+      },
+      "events": {
+        "items": {
+          "$ref": "#/$defs/AgentEventSummaryModel"
+        },
+        "title": "Events",
+        "type": "array"
+      },
+      "guard_hits": {
+        "items": {
+          "$ref": "#/$defs/GuardHitView"
+        },
+        "title": "Guard Hits",
+        "type": "array"
+      },
+      "costs": {
+        "items": {
+          "$ref": "#/$defs/CostView"
+        },
+        "title": "Costs",
+        "type": "array"
+      },
+      "outcome": {
+        "title": "Outcome",
+        "type": "string"
+      },
+      "reason_code": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Reason Code"
+      },
+      "hash_chain_ok": {
+        "title": "Hash Chain Ok",
+        "type": "boolean"
+      },
+      "data_upto_seq": {
+        "title": "Data Upto Seq",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "trace_id",
+      "session_id",
+      "run_ids",
+      "pipeline",
+      "spans",
+      "alignment",
+      "events",
+      "guard_hits",
+      "costs",
+      "outcome",
+      "hash_chain_ok",
+      "data_upto_seq"
+    ],
+    "title": "TraceViewModel",
+    "type": "object"
+  },
+  "pipeline_node": {
+    "description": "管线图节点（§5.1 PipelineNode）。",
+    "properties": {
+      "step_no": {
+        "title": "Step No",
+        "type": "string"
+      },
+      "name": {
+        "title": "Name",
+        "type": "string"
+      },
+      "status": {
+        "title": "Status",
+        "type": "string"
+      },
+      "evidence": {
+        "additionalProperties": true,
+        "default": {},
+        "title": "Evidence",
+        "type": "object"
+      }
+    },
+    "required": [
+      "step_no",
+      "name",
+      "status"
+    ],
+    "title": "PipelineNodeModel",
+    "type": "object"
+  },
+  "span_node": {
+    "description": "瀑布图节点（§5.1 SpanNode）。",
+    "properties": {
+      "span_id": {
+        "title": "Span Id",
+        "type": "string"
+      },
+      "parent_span_id": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Parent Span Id"
+      },
+      "segment": {
+        "title": "Segment",
+        "type": "string"
+      },
+      "name": {
+        "title": "Name",
+        "type": "string"
+      },
+      "seq": {
+        "title": "Seq",
+        "type": "integer"
+      },
+      "start_ts": {
+        "title": "Start Ts",
+        "type": "string"
+      },
+      "end_ts": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "End Ts"
+      },
+      "duration_ms": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Duration Ms"
+      },
+      "status": {
+        "title": "Status",
+        "type": "string"
+      },
+      "attrs": {
+        "additionalProperties": true,
+        "default": {},
+        "title": "Attrs",
+        "type": "object"
+      }
+    },
+    "required": [
+      "span_id",
+      "segment",
+      "name",
+      "seq",
+      "start_ts",
+      "status"
+    ],
+    "title": "SpanNodeModel",
+    "type": "object"
+  },
+  "align_entry": {
+    "description": "seq ↔ span_id 对齐条目（§3.4A）。",
+    "properties": {
+      "seq": {
+        "title": "Seq",
+        "type": "integer"
+      },
+      "span_id": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Span Id"
+      }
+    },
+    "required": [
+      "seq"
+    ],
+    "title": "AlignEntryModel",
+    "type": "object"
+  },
+  "agent_event_summary": {
+    "description": "事件摘要行（18 种 kind；未知 kind 原样透传渲染灰块，I9）。",
+    "properties": {
+      "seq": {
+        "title": "Seq",
+        "type": "integer"
+      },
+      "kind": {
+        "title": "Kind",
+        "type": "string"
+      },
+      "phase": {
+        "title": "Phase",
+        "type": "string"
+      },
+      "payload": {
+        "additionalProperties": true,
+        "default": {},
+        "title": "Payload",
+        "type": "object"
+      }
+    },
+    "required": [
+      "seq",
+      "kind",
+      "phase"
+    ],
+    "title": "AgentEventSummaryModel",
+    "type": "object"
+  },
+  "guard_hit_view": {
+    "description": "护栏命中明细（I8：判据 + 原文引用）。",
+    "properties": {
+      "hit_type": {
+        "title": "Hit Type",
+        "type": "string"
+      },
+      "rule_id": {
+        "title": "Rule Id",
+        "type": "string"
+      },
+      "judgement": {
+        "title": "Judgement",
+        "type": "string"
+      },
+      "excerpt": {
+        "title": "Excerpt",
+        "type": "string"
+      },
+      "stage": {
+        "title": "Stage",
+        "type": "string"
+      },
+      "decision": {
+        "title": "Decision",
+        "type": "string"
+      },
+      "created_at": {
+        "title": "Created At",
+        "type": "string"
+      }
+    },
+    "required": [
+      "hit_type",
+      "rule_id",
+      "judgement",
+      "excerpt",
+      "stage",
+      "decision",
+      "created_at"
+    ],
+    "title": "GuardHitView",
+    "type": "object"
+  },
+  "cost_view": {
+    "description": "成本账视图（按 run 聚合）。",
+    "properties": {
+      "run_id": {
+        "title": "Run Id",
+        "type": "string"
+      },
+      "model_tier": {
+        "title": "Model Tier",
+        "type": "string"
+      },
+      "tokens": {
+        "title": "Tokens",
+        "type": "integer"
+      },
+      "iterations": {
+        "title": "Iterations",
+        "type": "integer"
+      },
+      "tool_calls": {
+        "title": "Tool Calls",
+        "type": "integer"
+      },
+      "sandbox_minutes": {
+        "title": "Sandbox Minutes",
+        "type": "number"
+      },
+      "generation_path": {
+        "title": "Generation Path",
+        "type": "string"
+      }
+    },
+    "required": [
+      "run_id",
+      "model_tier",
+      "tokens",
+      "iterations",
+      "tool_calls",
+      "sandbox_minutes",
+      "generation_path"
+    ],
+    "title": "CostView",
+    "type": "object"
+  }
+}

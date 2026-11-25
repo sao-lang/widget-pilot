@@ -768,3 +768,75 @@ class ProviderHealthRecord(Base):
     status: Mapped[str] = mapped_column(Text, nullable=False)
     latency_ms: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     error_summary: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+
+
+class TraceExportRecord(Base):
+    """M18 导出缓存（迁移 0026；content_hash 幂等键，可重算）。"""
+
+    __tablename__ = "trace_export_record"
+    __table_args__ = (Index("ix_trace_export_trace", "trace_id"),)
+
+    export_ref: Mapped[str] = mapped_column(Text, primary_key=True)
+    trace_id: Mapped[str] = mapped_column(Text, nullable=False)
+    user_id: Mapped[str] = mapped_column(Text, nullable=False)
+    content_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(_TzDateTime, nullable=False, server_default=func.now())
+
+
+class EvalDataset(Base):
+    """M19 数据集索引（迁移 0026；JSONL 文件为单一事实来源，PG 只做生命周期）。"""
+
+    __tablename__ = "eval_dataset"
+
+    dataset_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    kind: Mapped[str] = mapped_column(Text, nullable=False)
+    dataset_rev: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    state: Mapped[str] = mapped_column(Text, nullable=False, server_default="DRAFT")
+    case_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    content_hash: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    created_by: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    created_at: Mapped[datetime] = mapped_column(_TzDateTime, nullable=False, server_default=func.now())
+
+
+class EvalCaseIndex(Base):
+    """M19 评测用例索引（迁移 0026；payload 内联 EvalCaseV2 JSON）。"""
+
+    __tablename__ = "eval_case_index"
+    __table_args__ = (
+        UniqueConstraint("dataset_id", "dataset_rev", "dedup_hash", name="uq_eval_case_dedup"),
+        Index("ix_eval_case_dataset", "dataset_id", "dataset_rev"),
+    )
+
+    case_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    dataset_id: Mapped[str] = mapped_column(Text, nullable=False)
+    dataset_rev: Mapped[int] = mapped_column(Integer, nullable=False)
+    case_rev: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    dedup_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    tags: Mapped[JsonValue] = mapped_column(JSONB, nullable=False, server_default="{}")
+    payload: Mapped[JsonValue] = mapped_column(JSONB, nullable=False, server_default="{}")
+    created_at: Mapped[datetime] = mapped_column(_TzDateTime, nullable=False, server_default=func.now())
+
+
+class ExperimentCard(Base):
+    """M19 实验卡（迁移 0026；DRAFT→RUNNING→ANALYZED→DECIDED，单写者）。"""
+
+    __tablename__ = "experiment_card"
+
+    experiment_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    hypothesis: Mapped[str] = mapped_column(Text, nullable=False)
+    change_type: Mapped[str] = mapped_column(Text, nullable=False)
+    change_diff_ref: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    config_snapshot: Mapped[JsonValue] = mapped_column(JSONB, nullable=False, server_default="{}")
+    dataset_id: Mapped[str] = mapped_column(Text, nullable=False)
+    dataset_rev: Mapped[int] = mapped_column(Integer, nullable=False)
+    regression_scope: Mapped[JsonValue] = mapped_column(JSONB, nullable=False, server_default="{}")
+    baseline_run_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    candidate_run_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    verdict: Mapped[str | None] = mapped_column(Text, nullable=True)
+    metrics_diff: Mapped[JsonValue] = mapped_column(JSONB, nullable=False, server_default="[]")
+    state: Mapped[str] = mapped_column(Text, nullable=False, server_default="DRAFT")
+    decision: Mapped[str | None] = mapped_column(Text, nullable=True)
+    adr_ref: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_by: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    created_at: Mapped[datetime] = mapped_column(_TzDateTime, nullable=False, server_default=func.now())
+    decided_at: Mapped[datetime | None] = mapped_column(_TzDateTime, nullable=True)

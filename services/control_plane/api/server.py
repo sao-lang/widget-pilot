@@ -258,6 +258,8 @@ def create_app(
     branch_service: BranchService | None = None,
     edit_validator: EditValidator | None = None,
     governance_stores: GovernanceStores | None = None,
+    trace_dsn: str | None = None,
+    eval_dsn: str | None = None,
 ) -> FastAPI:
     """构造 M04 API app（所有真实依赖必须显式注入，源码不保留测试桩）。
 
@@ -281,6 +283,8 @@ def create_app(
         branch_service: ADR-012 分支服务；None 时不挂载 edit/branches 端点
             （未启用编辑历史的部署形态，非兼容桩）。
         governance_stores: M11 治理数据面（kill switch/告警 PG 存储）；None 时不挂载治理路由。
+        trace_dsn: M18 trace 只读路由数据源（trace_span 等四表归属库）；None 时不挂载 trace 路由。
+        eval_dsn: M19 评测体系路由数据源（eval_dataset/experiment_card）；None 时不挂载 eval 路由。
     """
     app = FastAPI(title="WidgetPilot control-plane M04", docs_url=None, redoc_url=None)
     auth = AuthService(user_store, jwt_secret)
@@ -317,6 +321,16 @@ def create_app(
             app, governance_stores.kill, governance_stores.alerts,
             governance_stores.audit, current_user,
         )
+    # M18 trace 只读端点（§4.1；dsn 缺省不挂载——无 trace 数据源的部署形态）。
+    if trace_dsn:
+        from services.control_plane.traces.router import register_trace_routes
+
+        register_trace_routes(app, trace_dsn, current_user)
+    # M19 评测体系端点（§4.1：数据集发布 + 实验卡生命周期）。
+    if eval_dsn:
+        from services.eval_runner.experiments.api import register_eval_routes
+
+        register_eval_routes(app, eval_dsn, current_user)
 
     @app.post("/api/auth/register")
     def register(req: RegisterReq) -> ApiEnvelope:

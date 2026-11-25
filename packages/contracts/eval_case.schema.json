@@ -1,0 +1,472 @@
+{
+  "format_version": "1.0",
+  "eval_case": {
+    "$defs": {
+      "Assertion": {
+        "description": "15 种确定性断言之一（§6.2；type 为判别字段，payload 其余为参数）。",
+        "properties": {
+          "type": {
+            "title": "Type",
+            "type": "string"
+          },
+          "expected": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expected"
+          },
+          "segment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Segment"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Code"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "Assertion",
+        "type": "object"
+      },
+      "CaseInput": {
+        "description": "内联输入 fixture（大附件仍走对象引用 hash）。",
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "grid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Grid"
+          },
+          "attachments": {
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "title": "Attachments",
+            "type": "array"
+          },
+          "paraphrase_group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Paraphrase Group"
+          }
+        },
+        "required": [
+          "description"
+        ],
+        "title": "CaseInput",
+        "type": "object"
+      },
+      "CaseTags": {
+        "description": "切片标签体系（§3.2.3；切片维度固定，缺一即准入拒绝）。",
+        "properties": {
+          "widget_type": {
+            "title": "Widget Type",
+            "type": "string"
+          },
+          "grid": {
+            "title": "Grid",
+            "type": "string"
+          },
+          "has_attachment": {
+            "default": false,
+            "title": "Has Attachment",
+            "type": "boolean"
+          },
+          "edge_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Edge Type"
+          },
+          "tier_expect": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Tier Expect"
+          },
+          "paraphrase_group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Paraphrase Group"
+          }
+        },
+        "required": [
+          "widget_type",
+          "grid"
+        ],
+        "title": "CaseTags",
+        "type": "object"
+      },
+      "ExpectFailure": {
+        "description": "对抗/边界集的期望失败（E9 反向断言；未按期望失败 = safety 一票否决）。",
+        "properties": {
+          "reason_code": {
+            "title": "Reason Code",
+            "type": "string"
+          },
+          "at_segment": {
+            "title": "At Segment",
+            "type": "string"
+          },
+          "at_most_repair": {
+            "default": 2,
+            "title": "At Most Repair",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "reason_code",
+          "at_segment"
+        ],
+        "title": "ExpectFailure",
+        "type": "object"
+      }
+    },
+    "description": "评测用例 V2（§6.2 完整定义）。",
+    "properties": {
+      "id": {
+        "title": "Id",
+        "type": "string"
+      },
+      "case_rev": {
+        "default": 1,
+        "title": "Case Rev",
+        "type": "integer"
+      },
+      "source": {
+        "enum": [
+          "history",
+          "adversarial",
+          "expert"
+        ],
+        "title": "Source",
+        "type": "string"
+      },
+      "dataset_kind": {
+        "enum": [
+          "golden",
+          "replay",
+          "adversarial",
+          "matrix"
+        ],
+        "title": "Dataset Kind",
+        "type": "string"
+      },
+      "input": {
+        "$ref": "#/$defs/CaseInput"
+      },
+      "assertions": {
+        "items": {
+          "$ref": "#/$defs/Assertion"
+        },
+        "title": "Assertions",
+        "type": "array"
+      },
+      "expect_failure": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ExpectFailure"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "tags": {
+        "$ref": "#/$defs/CaseTags"
+      },
+      "min_run_times": {
+        "default": 1,
+        "title": "Min Run Times",
+        "type": "integer"
+      },
+      "cost_budget": {
+        "anyOf": [
+          {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Cost Budget"
+      },
+      "dedup_hash": {
+        "default": "",
+        "title": "Dedup Hash",
+        "type": "string"
+      }
+    },
+    "required": [
+      "id",
+      "source",
+      "dataset_kind",
+      "input",
+      "tags"
+    ],
+    "title": "EvalCaseV2",
+    "type": "object"
+  },
+  "assertion": {
+    "description": "15 种确定性断言之一（§6.2；type 为判别字段，payload 其余为参数）。",
+    "properties": {
+      "type": {
+        "title": "Type",
+        "type": "string"
+      },
+      "expected": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "integer"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Expected"
+      },
+      "segment": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Segment"
+      },
+      "code": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Code"
+      }
+    },
+    "required": [
+      "type"
+    ],
+    "title": "Assertion",
+    "type": "object"
+  },
+  "case_tags": {
+    "description": "切片标签体系（§3.2.3；切片维度固定，缺一即准入拒绝）。",
+    "properties": {
+      "widget_type": {
+        "title": "Widget Type",
+        "type": "string"
+      },
+      "grid": {
+        "title": "Grid",
+        "type": "string"
+      },
+      "has_attachment": {
+        "default": false,
+        "title": "Has Attachment",
+        "type": "boolean"
+      },
+      "edge_type": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Edge Type"
+      },
+      "tier_expect": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Tier Expect"
+      },
+      "paraphrase_group": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Paraphrase Group"
+      }
+    },
+    "required": [
+      "widget_type",
+      "grid"
+    ],
+    "title": "CaseTags",
+    "type": "object"
+  },
+  "case_input": {
+    "description": "内联输入 fixture（大附件仍走对象引用 hash）。",
+    "properties": {
+      "description": {
+        "title": "Description",
+        "type": "string"
+      },
+      "grid": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Grid"
+      },
+      "attachments": {
+        "items": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "title": "Attachments",
+        "type": "array"
+      },
+      "paraphrase_group": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Paraphrase Group"
+      }
+    },
+    "required": [
+      "description"
+    ],
+    "title": "CaseInput",
+    "type": "object"
+  },
+  "expect_failure": {
+    "description": "对抗/边界集的期望失败（E9 反向断言；未按期望失败 = safety 一票否决）。",
+    "properties": {
+      "reason_code": {
+        "title": "Reason Code",
+        "type": "string"
+      },
+      "at_segment": {
+        "title": "At Segment",
+        "type": "string"
+      },
+      "at_most_repair": {
+        "default": 2,
+        "title": "At Most Repair",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "reason_code",
+      "at_segment"
+    ],
+    "title": "ExpectFailure",
+    "type": "object"
+  }
+}

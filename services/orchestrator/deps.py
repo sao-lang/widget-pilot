@@ -331,10 +331,12 @@ def build_deps(
             derived_writer=attachment_store,
             session_query=session_query,
         )
+    from services.control_plane.traces.span_sink import PgSpanTracer
     from services.orchestrator.capability_audit_adapter import ProductionCapabilityAudit
     from services.orchestrator.capability_guard_adapter import ProductionCapabilityGuard
 
     return Deps(
+        tracer=PgSpanTracer(dsn),  # M18：真实 span 采集（run_trace_context 打归属）
         model=gateway,
         checkpoint_store=checkpoint_store,
         idempotency_store=RedisIdempotencyStore(redis_url),

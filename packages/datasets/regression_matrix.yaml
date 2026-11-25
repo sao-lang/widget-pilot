@@ -1,0 +1,59 @@
+# M19 回归范围矩阵（§3.6A【契约约定】；CI 强制，跳过需 ADR + M11 审计）
+# 值：golden/adversarial/matrix/rag_golden/shadow 为布尔；replay 取 none|sample|full
+change_types:
+  prompt:
+    golden: true
+    replay: full
+    adversarial: true
+    matrix: true
+    rag_golden: false
+    shadow: true
+  recipe:
+    golden: true
+    replay: full
+    adversarial: true
+    matrix: true
+    rag_golden: false
+    shadow: true
+  tier_rubric:
+    golden: true
+    replay: full
+    adversarial: false
+    matrix: true
+    rag_golden: false
+    shadow: true
+  threshold:
+    golden: true
+    replay: full
+    adversarial: false
+    matrix: true
+    rag_golden: false
+    shadow: true
+  model_provider:
+    golden: true
+    replay: full
+    adversarial: true
+    matrix: true
+    rag_golden: true
+    shadow: true
+  guard_rule:
+    golden: true
+    replay: none
+    adversarial: true
+    matrix: false
+    rag_golden: false
+    shadow: true
+  retrieval:
+    golden: true
+    replay: sample
+    adversarial: true
+    matrix: false
+    rag_golden: true
+    shadow: false
+  dataset:
+    golden: true
+    replay: none
+    adversarial: false
+    matrix: false
+    rag_golden: false
+    shadow: false

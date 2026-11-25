@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Callable
+from contextvars import ContextVar
 from typing import cast
 from uuid import uuid4
 
@@ -42,6 +43,15 @@ from packages.contracts.enums import AgentEventKind, ModelTier, ReasonCode, Sess
 
 logger = logging.getLogger(__name__)
 """审计旁路日志：留证失败时告警，不打挂业务（M2 留证隔离纪律）。"""
+
+run_trace_context: ContextVar[tuple[str, str, str] | None] = ContextVar(
+    "run_trace_context", default=None
+)
+"""M18 span 采集上下文：(session_id, run_id, trace_id)。
+
+run() 在生成 trace_id 后设置、finally 复位；services 侧 PgSpanTracer 读取它
+给 span 行打归属（packages 不 import services，方向由 services 侧主动读）。
+"""
 
 # 模型 final JSON 中会被认定为「可信结论」并写入 SpecState 的字段白名单。
 # 键为 JSON 字段名，值为 SpecState 上的目标属性名；白名单之外一律忽略。
@@ -148,8 +158,7 @@ def _store_capability_result(deps: Deps, run_id: str, rev: int, output: str) -> 
     return deps.object_store.put(f"capability-result/{run_id}/{rev}", output.encode("utf-8"))
 
 
-def _record_capability_audit(
-    deps: Deps,
+def _record_capability_audit(    deps: Deps,
     session_id: str,
     run_id: str,
     trace_id: str,
@@ -264,6 +273,8 @@ def run(session_id: str, run_id: str, user_input: Input | str, deps: Deps, cost_
     # 2. 抢租约
     lease = _acquire(deps, run_id)
     trace_id = f"trace-{uuid4().hex[:12]}"
+    # M18：span 采集上下文（events 与 trace_span 共用同一 trace_id，对齐键）
+    trace_token = run_trace_context.set((session_id, run_id, trace_id))
 
     def send(
         seq: int,
@@ -294,16 +305,24 @@ def run(session_id: str, run_id: str, user_input: Input | str, deps: Deps, cost_
 
             # 5. 分支动作：按 Decision.kind 分派，与 decide 的出口一一对应
             if decision.kind == DecisionKind.CALL_MODEL:
-                out = deps.model.complete(decision.messages, tier=decision.tier, stream=True)
-                # 真实契约断言：网关必须返回 ModelOutput；非契约值 fail-fast。
-                # 禁止 str(out) 兜底——那会把上游违约伪装成模型输出吞掉。
-                if not isinstance(out, ModelOutput):
-                    raise TypeError(
-                        "ModelGateway.complete must return ModelOutput, "
-                        f"got {type(out).__name__}"
-                    )
-                state = apply_model_output(state, out)
-                state = meter.add(state, usage=out.usage, tier=out.tier)
+                # M18：模型调用 span（档位/迭代/token 进 trace，瀑布图核心行）
+                with deps.tracer.span(
+                    "CALL_MODEL", seq=seq_no, iteration=state.iteration,
+                    tier=str(decision.tier), stream=True,
+                ) as model_span:
+                    out = deps.model.complete(decision.messages, tier=decision.tier, stream=True)
+                    # 真实契约断言：网关必须返回 ModelOutput；非契约值 fail-fast。
+                    # 禁止 str(out) 兜底——那会把上游违约伪装成模型输出吞掉。
+                    if not isinstance(out, ModelOutput):
+                        raise TypeError(
+                            "ModelGateway.complete must return ModelOutput, "
+                            f"got {type(out).__name__}"
+                        )
+                    state = apply_model_output(state, out)
+                    state = meter.add(state, usage=out.usage, tier=out.tier)
+                model_span.set_attribute(
+                    "tokens", out.usage.input_tokens + out.usage.output_tokens
+                )
             elif decision.kind == DecisionKind.LOAD_CAPABILITY:
                 # ADR-003：① 过闸门（B2）② 执行/加载（FR-4）③ 失败转自纠正（B3）
                 # ④ L1/L2 均计 token（B4）⑤ 结果落对象存储、ref 不内联（B5）
@@ -338,7 +357,12 @@ def run(session_id: str, run_id: str, user_input: Input | str, deps: Deps, cost_
                     )
                     continue
                 try:
-                    result = load_capability(decision)
+                    # M18：能力执行 span（能力 id/级别进 trace）
+                    with deps.tracer.span(
+                        "LOAD_CAPABILITY", seq=seq_no, iteration=state.iteration,
+                        capability=decision.capability_id or "", level=str(decision.level),
+                    ):
+                        result = load_capability(decision)
                 except CoreError as exc:
                     # 业务失败（未注册/参数/授权）转自纠正；infra 上抛交重试策略
                     if exc.retryable is False:
@@ -379,7 +403,12 @@ def run(session_id: str, run_id: str, user_input: Input | str, deps: Deps, cost_
                 from packages.agent_core.structured.repair import (
                     feedback as repair_feedback,
                 )
-                state = repair_feedback(state, decision.errors)
+                # M18：回边 span（自纠正次数/错误数进 trace，归因维度③）
+                with deps.tracer.span(
+                    "REPAIR", seq=seq_no, iteration=state.iteration,
+                    error_count=len(decision.errors),
+                ):
+                    state = repair_feedback(state, decision.errors)
             elif decision.kind == DecisionKind.ASK_USER:
                 # 记录本轮澄清次数后暂停，等待用户输入再经 decide 的 RESUME 分支续跑
                 state = state.bump(clarify_count=state.clarify_count + 1).pause()
@@ -391,13 +420,19 @@ def run(session_id: str, run_id: str, user_input: Input | str, deps: Deps, cost_
                 state = state.pause(reason=decision.reason_code)
             elif decision.kind in (DecisionKind.DONE, DecisionKind.HANDOFF, DecisionKind.FAILED):
                 # 三种终态统一落终止快照；bundle_ref/evidence 取自可信槽位供回溯
-                now = deps.clock.now()
-                state = state.terminate(
-                    decision,
-                    now=now,
-                    bundle_ref=state.spec.bundle_ref,
-                    evidence_ref=state.spec.evidence,
-                )
+                # M18：终态 span（终态类型/reason 进 trace，管线图终点着色依据）
+                with deps.tracer.span(
+                    f"TERMINAL/{decision.kind.value}", seq=seq_no,
+                    iteration=state.iteration,
+                    reason_code=decision.reason_code or "",
+                ):
+                    now = deps.clock.now()
+                    state = state.terminate(
+                        decision,
+                        now=now,
+                        bundle_ref=state.spec.bundle_ref,
+                        evidence_ref=state.spec.evidence,
+                    )
 
             # 6. 每 super-step 同步落盘（rev 单调 + prev_hash 链）
             state = state.bump(seq=seq_no, iteration=state.iteration + 1)
@@ -457,7 +492,8 @@ def run(session_id: str, run_id: str, user_input: Input | str, deps: Deps, cost_
                 cost_sink(state)
         return state
     finally:
-        # 11. 释放租约（异常路径同样释放，防止租约泄漏）
+        # 11. 释放租约（异常路径同样释放，防止租约泄漏）+ 复位 span 采集上下文
+        run_trace_context.reset(trace_token)
         if lease is not None:
             lease.release()
             if deps.lease_provider is not None:
