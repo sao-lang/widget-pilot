@@ -20,7 +20,7 @@ from services.control_plane.sessions.pg_stores import PgSessionStore
 from services.control_plane.sessions.service import SessionService
 from tests.support.pg import pg_available, pg_connection, pg_execute
 
-PG_DSN = "postgresql://widgetpilot:widgetpilot_dev@127.0.0.1:5432/widgetpilot"
+PG_DSN = "postgresql://widgetpilot:widgetpilot_dev@127.0.0.1:5432/widgetpilot_test"
 
 
 def _infra_available() -> bool:

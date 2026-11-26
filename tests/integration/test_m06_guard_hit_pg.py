@@ -15,7 +15,7 @@ from services.guardrails.guard_hit_pg import PgGuardHitStore
 from services.guardrails.types import GuardHitType, InputGuardHit
 from tests.support.pg import pg_available, pg_connection, pg_execute
 
-PG_DSN = "postgresql://widgetpilot:widgetpilot_dev@127.0.0.1:5432/widgetpilot"
+PG_DSN = "postgresql://widgetpilot:widgetpilot_dev@127.0.0.1:5432/widgetpilot_test"
 
 
 def _infra_available() -> bool:

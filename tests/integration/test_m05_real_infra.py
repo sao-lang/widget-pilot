@@ -23,7 +23,7 @@ from services.control_plane.sessions.pg_stores import PgSessionStore
 from services.control_plane.sessions.stores import SessionRow
 from tests.support import InMemoryEventSink
 
-_DSN = "postgresql://widgetpilot:widgetpilot_dev@127.0.0.1:5432/widgetpilot"
+_DSN = "postgresql://widgetpilot:widgetpilot_dev@127.0.0.1:5432/widgetpilot_test"
 
 
 def _infra_ok() -> bool:

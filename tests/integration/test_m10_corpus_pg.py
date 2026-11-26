@@ -11,7 +11,7 @@ from services.retriever.domain import RetrievalQuery
 from services.retriever.pg_store import PgCorpusStore
 from tests.support.pg import pg_available, pg_connection, pg_execute
 
-PG_DSN = "postgresql://widgetpilot:widgetpilot_dev@127.0.0.1:5432/widgetpilot"
+PG_DSN = "postgresql://widgetpilot:widgetpilot_dev@127.0.0.1:5432/widgetpilot_test"
 
 
 @pytest.mark.skipif(not pg_available(PG_DSN), reason="PG 未就绪（需 podman + alembic upgrade head）")

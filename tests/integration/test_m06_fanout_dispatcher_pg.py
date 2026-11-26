@@ -15,7 +15,7 @@ from services.orchestrator.deps import build_checkpoint_store
 from tests.support import pass_through_validator
 from tests.support.pg import pg_available, pg_connection, pg_execute
 
-PG_DSN = "postgresql://widgetpilot:widgetpilot_dev@127.0.0.1:5432/widgetpilot"
+PG_DSN = "postgresql://widgetpilot:widgetpilot_dev@127.0.0.1:5432/widgetpilot_test"
 REDIS_URL = "redis://127.0.0.1:6379/0"
 
 pytestmark = pytest.mark.skipif(

@@ -17,7 +17,7 @@ from services.control_plane.accounts.pg_stores import PgUserStore
 from services.control_plane.accounts.service import AuthError, AuthService
 from tests.support.pg import pg_available, pg_connection, pg_execute, pg_scalar
 
-PG_DSN = "postgresql://widgetpilot:widgetpilot_dev@127.0.0.1:5432/widgetpilot"
+PG_DSN = "postgresql://widgetpilot:widgetpilot_dev@127.0.0.1:5432/widgetpilot_test"
 SEED_SECRET = "seed-only-secret-not-for-production"
 
 

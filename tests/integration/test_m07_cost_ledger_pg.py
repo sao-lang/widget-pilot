@@ -23,7 +23,7 @@ from tests.support.pg import (
     pg_scalar,
 )
 
-PG_DSN = "postgresql://widgetpilot:widgetpilot_dev@127.0.0.1:5432/widgetpilot"
+PG_DSN = "postgresql://widgetpilot:widgetpilot_dev@127.0.0.1:5432/widgetpilot_test"
 _TABLE = "cost_ledger"
 _FIXED_TIME = datetime(2026, 11, 21, 12, 0, 0, tzinfo=UTC)
 

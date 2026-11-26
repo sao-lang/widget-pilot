@@ -17,7 +17,7 @@ from sqlalchemy.engine import CursorResult, Row
 from services.control_plane.db import sync_dsn
 
 DEFAULT_PG_DSN: Final[str] = (
-    "postgresql://widgetpilot:widgetpilot_dev@127.0.0.1:5432/widgetpilot"
+    "postgresql://widgetpilot:widgetpilot_dev@127.0.0.1:5432/widgetpilot_test"
 )
 _PLACEHOLDER: Final[re.Pattern[str]] = re.compile(r"%s")
 

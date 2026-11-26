@@ -56,19 +56,20 @@ function arr(v: unknown): unknown[] {
 /* ------------------------------- 原因码中文文案 ------------------------------- */
 
 const REASON_TEXT: Record<string, string> = {
-  NOT_FOUND: "产物不存在或已被删除（NOT_FOUND）",
-  FORBIDDEN: "无权访问该产物（FORBIDDEN）",
-  CONTRACT_MISMATCH: "证据缺失或校验未过，预览不可用（CONTRACT_MISMATCH）",
-  INPUT_INVALID: "请求参数无效（INPUT_INVALID）",
-  PREVIEW_UNAVAILABLE: "预览引用不可取（未编译或编译未通过）",
-  PREVIEW_CONTENT_UNAVAILABLE: "产物内容引用未挂载内容端点，暂不可渲染",
-  RENDER_TIMEOUT: "渲染超时熔断，已停止该卡片",
-  WIDGET_ERROR: "控件运行时错误，已停止该卡片",
+  NOT_FOUND: "这个控件可能已被删除",
+  FORBIDDEN: "这个控件不属于你，无法查看",
+  UNAUTHORIZED: "登录状态已失效，请重新进入",
+  CONTRACT_MISMATCH: "产物校验未通过，预览暂不可用",
+  INPUT_INVALID: "请求无效，请稍后重试",
+  PREVIEW_UNAVAILABLE: "预览还没有准备好（可能编译未通过）",
+  PREVIEW_CONTENT_UNAVAILABLE: "产物内容暂不可渲染",
+  RENDER_TIMEOUT: "卡片加载太慢，已自动停止",
+  WIDGET_ERROR: "控件运行出错了，已停止这张卡片",
 };
 
-/** 原因码 → 中文文案（未知码原样透出，禁只显示裸「失败」）。 */
+/** 原因码 → 中文文案（C 端不出英文错误码；未知码给通用友好文案）。 */
 function reasonText(code: string): string {
-  return REASON_TEXT[code] ?? `错误码 ${code}`;
+  return REASON_TEXT[code] ?? "出了点小问题，请稍后重试";
 }
 
 /** BundleState → 中文标签。 */

@@ -21,7 +21,7 @@ from services.orchestrator.memory.types import (
 )
 from tests.support.pg import pg_available, pg_connection, pg_execute, pg_fetchall
 
-PG_DSN = "postgresql://widgetpilot:widgetpilot_dev@127.0.0.1:5432/widgetpilot"
+PG_DSN = "postgresql://widgetpilot:widgetpilot_dev@127.0.0.1:5432/widgetpilot_test"
 _TABLES = ("user_preference", "preference_event", "user_procedure")
 
 

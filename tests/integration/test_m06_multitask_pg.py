@@ -20,7 +20,7 @@ from services.orchestrator.tasks.pg_stores import (
 )
 from tests.support.pg import pg_available, pg_connection, pg_fetchone, pg_truncate
 
-PG_DSN = "postgresql://widgetpilot:widgetpilot_dev@127.0.0.1:5432/widgetpilot"
+PG_DSN = "postgresql://widgetpilot:widgetpilot_dev@127.0.0.1:5432/widgetpilot_test"
 _TABLES = ("generation_task", "task_turn")
 
 

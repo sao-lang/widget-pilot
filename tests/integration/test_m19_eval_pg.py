@@ -12,7 +12,7 @@ from services.control_plane.models import EvalCaseIndex
 from services.eval_runner.experiments.cards import ExperimentStore
 from tests.support.pg import pg_available, pg_connection, pg_execute
 
-PG_DSN = "postgresql://widgetpilot:widgetpilot_dev@127.0.0.1:5432/widgetpilot"
+PG_DSN = "postgresql://widgetpilot:widgetpilot_dev@127.0.0.1:5432/widgetpilot_test"
 
 pytestmark = pytest.mark.skipif(not pg_available(PG_DSN), reason="PG 未就绪")
 

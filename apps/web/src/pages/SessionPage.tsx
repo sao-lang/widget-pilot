@@ -1,24 +1,27 @@
 /**
- * M14 §6.3 生成会话页（用户与 Agent 交互的唯一主界面，移动端单列布局）。
+ * M14 生成会话页（C 端用户视图，拷问重设计 2026-11-26）。
  *
- * 七区域（Card 分隔）：
- * ① 顶部状态条：state/grid/runId/lastSeq/checkpointRev/成本 + 一键复制证据链
- * ② 输入区：描述 TextArea + 可选 grid Selector + 提交（202 已受理 ≠ 完成）
- * ③ 事件时间线：按 seq 升序渲染事件块（plan/guard/notice/routing/终态…）
- * ④ 澄清卡：ask_user 选项/文本回答 + notice.spec_missing 规格点选
- * ⑤ 控制条：RUNNING 停止 / PAUSED 继续 / 终态前取消（取消不乐观切态）
- * ⑥ 多轮/编辑：历史轮次列表 + TurnBranchPanel（编辑重生成 + 分支切换）
- * ⑦ 代码/产物双轨（简化右轨）：code patch 累积折叠面板 + 查看产物入口
+ * 设计原则（拷问结论）：内部事件流不得直出 C 端——guard/routing/seq/kind/
+ * runId/checkpointRev 等内部术语与调试字段一律经 `user-timeline.ts` 翻译成
+ * 用户友好的进度反馈；内部排障视图归 M18 链路追踪页（?traceId=，运维面）。
  *
- * 纯函数在 session-page-utils.ts（node:test 可加载）；本组件只管 UI 与 IO。
- * 纪律：202 ≠ 成功；不可逆操作（取消/编辑/切分支）不乐观更新，等事件/快照确认。
+ * 结构（对话式生成工作台）：
+ * ① 渐变头部：状态徽章（用户语言）+ 规格
+ * ② 四步进度指示器（理解→生成→校验→完成，事件派生）
+ * ③ 对话时间线：用户描述气泡（右）+ 系统进度卡（左）+ 澄清/规格询问卡
+ * ④ 异常卡：中文原因 + 动作（继续/重试/查看产物），不裸「失败」
+ * ⑤ 控制条：生成中停止 / 暂停继续 / 取消（不乐观切态）
+ * ⑥ 历史版本（折叠）：轮次编辑 + 分支切换
+ * ⑦ 输入卡：描述 + 规格选择 + 提交（202 已受理 ≠ 完成）
+ *
+ * 纯函数在 session-page-utils.ts / user-timeline.ts（node:test 可加载）。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Button, NavBar, Selector, Tag, TextArea, Toast } from "antd-mobile";
+import { Button, NavBar, TextArea, Toast } from "antd-mobile";
 
 import ReasoningPanel from "../components/ReasoningPanel.tsx";
 import TurnBranchPanel, { type BranchInfo } from "../components/TurnBranchPanel.tsx";
-import { ApiError, apiFetch, apiPost } from "../lib/apiClient.ts";
+import { apiFetch, apiPost } from "../lib/apiClient.ts";
 import { useEventStream } from "../lib/useEventStream.ts";
 import type { AgentEventLike } from "../state/session-view.ts";
 import { useUiStore } from "../state/ui-store.ts";
@@ -26,8 +29,14 @@ import {
   accumulateCodePatch,
   askUserView,
   reasonCodeText,
-  terminalReasonCode,
 } from "./session-page-utils.ts";
+import {
+  progressStage,
+  stateBadgeText,
+  userSteps,
+  type ProgressStage,
+  type UserStep,
+} from "./user-timeline.ts";
 
 /** 可选 grid 规格（packages/contracts/enums.py GridSpec 值域）。 */
 const GRID_OPTIONS = [
@@ -40,6 +49,18 @@ const SUBMITTABLE_STATES = new Set(["DRAFT", "AWAITING_INPUT", "PAUSED", "COMPLE
 /** 终态集合（取消入口在此隐藏）。 */
 const TERMINAL_STATES = new Set(["COMPLETED", "FAILED", "CANCELLED"]);
 
+/** 主题常量（视觉单一事实来源）。 */
+const THEME = {
+  gradient: "linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)",
+  bg: "#f5f6fa",
+  card: "#ffffff",
+  radius: 16,
+  shadow: "0 2px 10px rgba(79, 70, 229, 0.08)",
+  primary: "#4f46e5",
+  textMain: "#1f2333",
+  textSub: "#8a8f9f",
+} as const;
+
 interface TurnRow {
   id: string;
   turn_index: number;
@@ -47,11 +68,10 @@ interface TurnRow {
   state: string;
 }
 
-/** 统一错误提示（ApiError 带 traceId/evidenceRef 时一并列出，便于反馈）。 */
+/** 统一错误提示（C 端只给可读文案；traceId 等诊断信息归运维面，不直出）。 */
 function toastError(err: unknown): void {
   const message = err instanceof Error ? err.message : "请求失败，请稍后重试";
-  const traceId = err instanceof ApiError && err.traceId !== "" ? err.traceId : null;
-  Toast.show({ content: traceId ? `${message}（traceId: ${traceId}）` : message });
+  Toast.show({ content: message });
 }
 
 /** 防御式读取 payload 记录形状。 */
@@ -61,259 +81,152 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-/* ---------------- 区域 ③：事件块渲染（无业务纯逻辑，只做展示） ---------------- */
+/* ---------------- 进度指示器（事件派生，纯展示） ---------------- */
 
-/** plan 事件：折叠步骤条（payload {steps: string[]}）。 */
-function PlanBlock({ event }: { event: AgentEventLike }) {
-  const [open, setOpen] = useState(false);
-  const payload = asRecord(event.payload);
-  const steps = Array.isArray(payload?.["steps"])
-    ? payload["steps"].filter((s): s is string => typeof s === "string")
-    : [];
-  return (
-    <div data-kind="plan" style={{ padding: "6px 0" }}>
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
-        style={{ background: "none", border: "none", padding: 0, color: "#1677ff" }}
-      >
-        执行计划（{steps.length} 步）{open ? "▲" : "▼"}
-      </button>
-      {open && (
-        <ol style={{ margin: "6px 0 0", paddingLeft: 20, fontSize: 13, color: "#555" }}>
-          {steps.map((step, i) => (
-            <li key={i}>{step}</li>
-          ))}
-        </ol>
-      )}
-    </div>
-  );
-}
+const STEPPER = ["理解需求", "生成控件", "安全校验", "完成"] as const;
 
-/** guard / validation 事件：分步清单 + passed 着色。 */
-function CheckBlock({ event }: { event: AgentEventLike }) {
-  const payload = asRecord(event.payload);
-  const passed = payload?.["passed"] === true;
-  const stage = typeof payload?.["stage"] === "string" ? payload["stage"] : "";
-  const hits = Array.isArray(payload?.["hits"]) ? payload["hits"] : [];
-  return (
-    <div data-kind={event.kind} style={{ padding: "6px 0" }}>
-      <Tag color={passed ? "success" : "danger"}>{passed ? "通过" : "未通过"}</Tag>{" "}
-      <span style={{ fontSize: 13 }}>
-        {event.kind === "guard" ? `护栏${stage ? `·${stage}` : ""}` : "校验"}
-        {hits.length > 0 && `（命中 ${hits.length} 条）`}
-      </span>
-    </div>
-  );
-}
-
-/** notice 事件：提示条（message/clarify_hint；spec_missing 规格卡在区域 ④ 单独渲染）。 */
-function NoticeBlock({ event }: { event: AgentEventLike }) {
-  const payload = asRecord(event.payload);
-  const message =
-    typeof payload?.["message"] === "string" && payload["message"] !== ""
-      ? payload["message"]
-      : typeof payload?.["clarify_hint"] === "string"
-        ? payload["clarify_hint"]
-        : "收到一条提示";
+function ProgressIndicator({
+  stage,
+  failed,
+  running,
+}: {
+  stage: ProgressStage;
+  failed: boolean;
+  running: boolean;
+}) {
   return (
     <div
-      data-kind="notice"
+      aria-label="生成进度"
       style={{
-        padding: "8px 10px",
-        background: "#fff7e6",
-        borderLeft: "3px solid #faad14",
-        fontSize: 13,
+        display: "flex",
+        justifyContent: "space-between",
+        marginTop: 12,
+        padding: "10px 14px",
+        background: "rgba(255,255,255,0.12)",
+        borderRadius: 12,
       }}
     >
-      {message}
+      {STEPPER.map((title, i) => {
+        const reached = i <= stage;
+        const isCurrent = i === stage && running && !failed;
+        return (
+          <div key={title} style={{ display: "flex", alignItems: "center", flex: 1 }}>
+            <div style={{ display: "flex", flexDirection: "column", alignItems: "center", flex: "0 0 auto" }}>
+              <div
+                style={{
+                  width: 20,
+                  height: 20,
+                  borderRadius: "50%",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  fontSize: 11,
+                  background: failed && i === stage
+                    ? "#fecaca"
+                    : reached
+                      ? "#ffffff"
+                      : "rgba(255,255,255,0.25)",
+                  color: failed && i === stage
+                    ? "#dc2626"
+                    : reached
+                      ? THEME.primary
+                      : "rgba(255,255,255,0.7)",
+                  fontWeight: 700,
+                  boxShadow: reached ? "0 1px 4px rgba(0,0,0,0.15)" : "none",
+                }}
+              >
+                {reached && !(failed && i === stage) ? "✓" : i + 1}
+              </div>
+              <span
+                style={{
+                  fontSize: 10,
+                  marginTop: 3,
+                  color: reached ? "#ffffff" : "rgba(255,255,255,0.6)",
+                  fontWeight: isCurrent ? 600 : 400,
+                }}
+              >
+                {title}
+              </span>
+            </div>
+            {i < STEPPER.length - 1 && (
+              <div
+                style={{
+                  flex: 1,
+                  height: 2,
+                  margin: "0 4px 14px",
+                  background: i < stage ? "#ffffff" : "rgba(255,255,255,0.25)",
+                }}
+              />
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }
 
-/** routing 事件：模型档位等小标签。 */
-function RoutingBlock({ event }: { event: AgentEventLike }) {
-  const payload = asRecord(event.payload);
-  const tier = typeof payload?.["model_tier"] === "string" ? payload["model_tier"] : "";
-  const widgetType =
-    typeof payload?.["widget_type"] === "string" ? payload["widget_type"] : "";
+/* ---------------- 时间线渲染（用户气泡 + 系统进度卡 + 交互卡） ---------------- */
+
+/** 用户消息气泡（右对齐，渐变底）。 */
+function UserBubble({ text }: { text: string }) {
   return (
-    <div data-kind="routing" style={{ padding: "4px 0" }}>
-      <Tag color="primary">路由</Tag>
-      {tier !== "" && <Tag>{tier}</Tag>}
-      {widgetType !== "" && <Tag>{widgetType}</Tag>}
-    </div>
-  );
-}
-
-/** run 事件：runId/phase 小标签（当前管线可能不发，留默认渲染分支）。 */
-function RunBlock({ event }: { event: AgentEventLike }) {
-  const payload = asRecord(event.payload);
-  const runId =
-    typeof payload?.["runId"] === "string"
-      ? payload["runId"]
-      : typeof payload?.["run_id"] === "string"
-        ? payload["run_id"]
-        : "";
-  const phase = typeof payload?.["phase"] === "string" ? payload["phase"] : "";
-  return (
-    <div data-kind="run" style={{ padding: "4px 0" }}>
-      <Tag color="primary">执行</Tag>
-      {runId !== "" && <span style={{ fontSize: 12, color: "#888" }}> {runId}</span>}
-      {phase !== "" && <Tag>{phase}</Tag>}
-    </div>
-  );
-}
-
-/** cost / checkpoint / sandbox / spec / attachment / artifact 等其它已知 kind：灰块兜底。 */
-function DefaultBlock({ event }: { event: AgentEventLike }) {
-  return (
-    <div
-      data-kind={event.kind}
-      data-seq={event.seq}
-      style={{ padding: "6px 8px", background: "#f5f5f5", fontSize: 12, color: "#999" }}
-    >
-      {event.kind} · seq {event.seq}
-    </div>
-  );
-}
-
-/** 单个事件 → 对应渲染分支（未知 payload 落灰块，未知 kind 已被 reducer 丢弃）。 */
-function EventBlock({
-  event,
-  onResume,
-  onRetryDescribe,
-  onOpenArtifact,
-}: {
-  event: AgentEventLike;
-  onResume: () => void;
-  onRetryDescribe: () => void;
-  onOpenArtifact: () => void;
-}) {
-  switch (event.kind) {
-    case "plan":
-      return <PlanBlock event={event} />;
-    case "guard":
-    case "validation":
-      return <CheckBlock event={event} />;
-    case "notice":
-      return <NoticeBlock event={event} />;
-    case "routing":
-      return <RoutingBlock event={event} />;
-    case "run":
-      return <RunBlock event={event} />;
-    case "error":
-    case "interrupted":
-    case "done":
-      return (
-        <TerminalBlock
-          event={event}
-          onResume={onResume}
-          onRetryDescribe={onRetryDescribe}
-          onOpenArtifact={onOpenArtifact}
-        />
-      );
-    default:
-      return <DefaultBlock event={event} />;
-  }
-}
-
-/** error / interrupted / done 状态块：异常态绝不裸「失败」，中文原因 + 证据 + 动作。 */
-function TerminalBlock({
-  event,
-  onResume,
-  onRetryDescribe,
-  onOpenArtifact,
-}: {
-  event: AgentEventLike;
-  onResume: () => void;
-  onRetryDescribe: () => void;
-  onOpenArtifact: () => void;
-}) {
-  const payload = asRecord(event.payload);
-  const code = terminalReasonCode(event.payload);
-  // 证据引用：终态帧嵌套 evidence_ref / error 帧扁平 evidenceRef / 快照级 ref
-  const evidence =
-    typeof payload?.["terminal"] === "object" && payload["terminal"] !== null
-      ? (payload["terminal"] as Record<string, unknown>)["evidence_ref"]
-      : payload?.["evidenceRef"];
-  const bundle =
-    typeof payload?.["terminal"] === "object" && payload["terminal"] !== null
-      ? (payload["terminal"] as Record<string, unknown>)["bundle_ref"]
-      : payload?.["bundle_id"];
-
-  const copyEvidence = async () => {
-    try {
-      await navigator.clipboard.writeText(String(evidence ?? ""));
-      Toast.show({ content: "证据引用已复制" });
-    } catch {
-      Toast.show({ content: "复制失败，请手动选择文本" });
-    }
-  };
-
-  if (event.kind === "done") {
-    return (
+    <div data-kind="user-msg" style={{ display: "flex", justifyContent: "flex-end", margin: "10px 0" }}>
       <div
-        data-kind="done"
-        style={{ padding: "10px", background: "#f6ffed", borderLeft: "3px solid #52c41a" }}
+        style={{
+          maxWidth: "80%",
+          padding: "10px 14px",
+          background: THEME.gradient,
+          color: "#fff",
+          borderRadius: "16px 16px 4px 16px",
+          fontSize: 14,
+          lineHeight: 1.5,
+          boxShadow: "0 2px 8px rgba(79,70,229,0.25)",
+          whiteSpace: "pre-wrap",
+          wordBreak: "break-word",
+        }}
       >
-        <strong>生成完成</strong>
-        {(typeof bundle === "string" && bundle !== "") ||
-        (typeof payload?.["bundle_id"] === "string" && payload["bundle_id"] !== "") ? (
-          <Button size="mini" fill="outline" style={{ marginLeft: 8 }} onClick={onOpenArtifact}>
-            查看产物
-          </Button>
-        ) : null}
-      </div>
-    );
-  }
-
-  const isInterrupted = event.kind === "interrupted";
-  return (
-    <div
-      data-kind={event.kind}
-      style={{
-        padding: 10,
-        background: isInterrupted ? "#fffbe6" : "#fff2f0",
-        borderLeft: `3px solid ${isInterrupted ? "#faad14" : "#ff4d4f"}`,
-      }}
-    >
-      <div style={{ fontWeight: 600, marginBottom: 4 }}>
-        {isInterrupted ? "执行已暂停" : "执行终止"}
-      </div>
-      <div style={{ fontSize: 13, color: "#555", marginBottom: 6 }}>
-        {reasonCodeText(code)}
-        {code !== null && <code style={{ marginLeft: 6, fontSize: 12 }}>{code}</code>}
-      </div>
-      {typeof evidence === "string" && evidence !== "" && (
-        <div style={{ fontSize: 12, marginBottom: 6 }}>
-          <button
-            type="button"
-            onClick={copyEvidence}
-            style={{ background: "none", border: "none", padding: 0, color: "#1677ff" }}
-          >
-            查看证据
-          </button>
-          <code style={{ marginLeft: 8, color: "#999" }}>{evidence}</code>
-        </div>
-      )}
-      <div style={{ display: "flex", gap: 8 }}>
-        {/* 「从断点继续」仅 interrupted 可用：错误终态无断点，resume 必 409，不误导 */}
-        {isInterrupted && (
-          <Button size="mini" color="primary" fill="outline" onClick={onResume}>
-            从断点继续
-          </Button>
-        )}
-        <Button size="mini" fill="outline" onClick={onRetryDescribe}>
-          改描述重试
-        </Button>
+        {text}
       </div>
     </div>
   );
 }
 
-/** 澄清卡（区域 ④）：ask_user 事件 → 选项按钮 / 文本输入 + 剩余次数。 */
+const TONE_STYLE: Record<UserStep["tone"], { bg: string; border: string; icon: string; color: string }> = {
+  info: { bg: "#eef2ff", border: "#6366f1", icon: "⏳", color: "#4338ca" },
+  ok: { bg: "#ecfdf5", border: "#10b981", icon: "✅", color: "#047857" },
+  warn: { bg: "#fffbeb", border: "#f59e0b", icon: "⚠️", color: "#b45309" },
+  error: { bg: "#fef2f2", border: "#ef4444", icon: "❌", color: "#b91c1c" },
+};
+
+/** 系统进度卡（左对齐；用户语言，无内部术语）。 */
+function StepCard({ step }: { step: UserStep }) {
+  const s = TONE_STYLE[step.tone];
+  return (
+    <div
+      data-kind="step"
+      data-tone={step.tone}
+      style={{
+        maxWidth: "86%",
+        margin: "8px 0",
+        padding: "10px 14px",
+        background: s.bg,
+        borderLeft: `3px solid ${s.border}`,
+        borderRadius: "4px 16px 16px 16px",
+        fontSize: 14,
+        color: s.color,
+        lineHeight: 1.5,
+      }}
+    >
+      <span style={{ marginRight: 6 }}>{s.icon}</span>
+      {step.title}
+      {step.detail !== undefined && (
+        <div style={{ fontSize: 12, color: THEME.textSub, marginTop: 2 }}>{step.detail}</div>
+      )}
+    </div>
+  );
+}
+
+/** 澄清卡：ask_user 事件 → 选项按钮 / 文本输入。 */
 function ClarifyCard({
   event,
   answered,
@@ -329,25 +242,50 @@ function ClarifyCard({
   const [text, setText] = useState("");
   if (answered) {
     return (
-      <div data-kind="ask_user" style={{ padding: "6px 0", color: "#999", fontSize: 13 }}>
-        澄清问题已回答：{av.question}
+      <div
+        data-kind="ask_user"
+        style={{
+          margin: "8px 0",
+          padding: "10px 14px",
+          background: "#f0f0f5",
+          borderRadius: "4px 16px 16px 16px",
+          color: THEME.textSub,
+          fontSize: 13,
+        }}
+      >
+        已回答：{av.question}
       </div>
     );
   }
   return (
     <div
       data-kind="ask_user"
-      style={{ padding: 10, background: "#e6f4ff", borderRadius: 8, margin: "6px 0" }}
+      style={{
+        margin: "8px 0",
+        maxWidth: "92%",
+        padding: 14,
+        background: "#eef2ff",
+        borderRadius: "4px 16px 16px 16px",
+        border: "1px solid #c7d2fe",
+      }}
     >
-      <div style={{ fontWeight: 600, marginBottom: 6 }}>需要你补充信息</div>
-      <div style={{ fontSize: 14, marginBottom: 8 }}>{av.question}</div>
+      <div style={{ fontWeight: 700, color: THEME.primary, marginBottom: 6 }}>需要你补充信息</div>
+      <div style={{ fontSize: 14, marginBottom: 10, color: THEME.textMain, lineHeight: 1.5 }}>
+        {av.question}
+      </div>
       {av.options.map((option) => (
         <Button
           key={option}
           size="mini"
-          fill="outline"
+          style={{
+            marginRight: 8,
+            marginBottom: 8,
+            borderRadius: 999,
+            border: `1px solid ${THEME.primary}`,
+            color: THEME.primary,
+            background: "#fff",
+          }}
           disabled={busy}
-          style={{ marginRight: 8, marginBottom: 6 }}
           onClick={() => onAnswer(av.questionId, option)}
         >
           {option}
@@ -360,23 +298,72 @@ function ClarifyCard({
             value={text}
             onChange={setText}
             maxLength={200}
-            style={{ flex: 1, background: "#fff" }}
+            style={{ flex: 1, background: "#fff", borderRadius: 10 }}
           />
           <Button
             size="mini"
             color="primary"
             disabled={busy || text.trim() === ""}
             onClick={() => onAnswer(av.questionId, text.trim())}
+            style={{ borderRadius: 10 }}
           >
             提交
           </Button>
         </div>
       )}
       {av.clarifyCount !== null && av.clarifyLimit !== null && (
-        <div style={{ fontSize: 12, color: "#888", marginTop: 6 }}>
-          剩余澄清次数：{Math.max(0, av.clarifyLimit - av.clarifyCount)}
+        <div style={{ fontSize: 12, color: THEME.textSub, marginTop: 6 }}>
+          剩余补充次数：{Math.max(0, av.clarifyLimit - av.clarifyCount)}
         </div>
       )}
+    </div>
+  );
+}
+
+/** 规格询问卡（notice.spec_missing 建议项一次点选）。 */
+function SpecAskCard({
+  grids,
+  busyGrid,
+  onPick,
+}: {
+  grids: string[];
+  busyGrid: string | null;
+  onPick: (grid: string) => void;
+}) {
+  return (
+    <div
+      data-kind="spec-ask"
+      style={{
+        margin: "8px 0",
+        maxWidth: "92%",
+        padding: 14,
+        background: "#fff7ed",
+        borderRadius: "4px 16px 16px 16px",
+        border: "1px solid #fed7aa",
+      }}
+    >
+      <div style={{ fontWeight: 700, color: "#c2410c", marginBottom: 6 }}>选择控件尺寸</div>
+      <div style={{ fontSize: 13, color: THEME.textMain, marginBottom: 10 }}>
+        这个需求适合哪种尺寸？点选一个继续。
+      </div>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+        {grids.map((grid) => (
+          <Button
+            key={grid}
+            size="mini"
+            disabled={busyGrid !== null}
+            onClick={() => onPick(grid)}
+            style={{
+              borderRadius: 999,
+              border: "1px solid #ea580c",
+              color: "#ea580c",
+              background: "#fff",
+            }}
+          >
+            {grid}
+          </Button>
+        ))}
+      </div>
     </div>
   );
 }
@@ -385,7 +372,7 @@ function ClarifyCard({
 
 export default function SessionPage({ sessionId }: { sessionId: string }) {
   const stream = useEventStream(sessionId);
-  const { view, snapshot, connection, truncated, hasMore, frameError } = stream;
+  const { view, snapshot, truncated, hasMore, frameError } = stream;
   const draft = useUiStore((s) => s.draft);
   const setDraft = useUiStore((s) => s.setDraft);
 
@@ -403,8 +390,12 @@ export default function SessionPage({ sessionId }: { sessionId: string }) {
   const [branches, setBranches] = useState<BranchInfo[]>([]);
   const [turns, setTurns] = useState<TurnRow[]>([]);
   const [selectedTurnId, setSelectedTurnId] = useState<string | null>(null);
-
-  // 代码右轨折叠面板（面板开合走 ui-store）
+  // 本会话用户提交记录（气泡用；刷新后由 turns 的 user_intent 承接历史）
+  const [myMessages, setMyMessages] = useState<string[]>([]);
+  // 历史版本折叠面板开合
+  const historyOpen = useUiStore((s) => s.panels["session-history"] ?? false);
+  const toggleHistory = useUiStore((s) => s.togglePanel);
+  // 代码折叠面板（面板开合走 ui-store）
   const codeOpen = useUiStore((s) => s.panels["session-code"] ?? false);
   const toggleCodePanel = useUiStore((s) => s.togglePanel);
 
@@ -415,17 +406,13 @@ export default function SessionPage({ sessionId }: { sessionId: string }) {
   const sessionState = snapshot?.state ?? (pendingRun ? "RUNNING" : "");
   const canSubmit = SUBMITTABLE_STATES.has(sessionState) && draft.trim() !== "";
   // 快照级异常（O15 用户可见面）：终态/挂起且带原因码时展示异常卡；
-  // 事件流里已有 error/interrupted 终态块时不重复展示（TerminalBlock 优先）。
+  // 事件流里已有 error/interrupted 终态条目时不重复展示。
   const hasStreamTerminal = view.events.some(
     (e) => e.kind === "error" || e.kind === "interrupted",
   );
   const snapshotReason = typeof snapshot?.reason_code === "string" && snapshot.reason_code !== ""
     ? snapshot.reason_code
     : null;
-  const snapshotEvidence =
-    typeof snapshot?.evidence_ref === "string" && snapshot.evidence_ref !== ""
-      ? snapshot.evidence_ref
-      : null;
   const hasSnapshotAbnormal =
     !hasStreamTerminal &&
     snapshotReason !== null &&
@@ -434,40 +421,15 @@ export default function SessionPage({ sessionId }: { sessionId: string }) {
   /* ---- 从事件流防御式派生展示数据（useMemo，渲染期不做 IO） ---- */
 
   const derived = useMemo(() => {
-    let runId = "";
     let bundleRef = "";
     let codeText = "";
-    let lastErrorEvent: AgentEventLike | null = null;
     let lastAskUser: AgentEventLike | null = null;
     let specMissingNotice: AgentEventLike | null = null;
-    let costEntries: [string, unknown][] = [];
-    let checkpointRevFromEvent: number | null = null;
     for (const event of view.events) {
       const payload = asRecord(event.payload);
       switch (event.kind) {
-        case "run": {
-          const rid = payload?.["runId"] ?? payload?.["run_id"];
-          if (typeof rid === "string") runId = rid;
-          break;
-        }
-        case "cost": {
-          const used = payload?.["budget_used"];
-          if (typeof used === "object" && used !== null) {
-            costEntries = Object.entries(used as Record<string, unknown>);
-          }
-          break;
-        }
-        case "checkpoint": {
-          const rev = payload?.["rev"];
-          if (typeof rev === "number") checkpointRevFromEvent = rev;
-          break;
-        }
         case "code":
           codeText = accumulateCodePatch(codeText, event.payload);
-          break;
-        case "error":
-        case "interrupted":
-          lastErrorEvent = event;
           break;
         case "ask_user":
           lastAskUser = event;
@@ -497,25 +459,10 @@ export default function SessionPage({ sessionId }: { sessionId: string }) {
           break;
       }
     }
-    return {
-      runId,
-      bundleRef,
-      codeText,
-      lastErrorEvent,
-      lastAskUser,
-      specMissingNotice,
-      costEntries,
-      checkpointRevFromEvent,
-    };
+    return { bundleRef, codeText, lastAskUser, specMissingNotice };
   }, [view.events]);
 
-  // 202 响应带回 runId（多轮 ADR-009：服务端分配新 run_id）
-  const [submittedRunId, setSubmittedRunId] = useState("");
-  const effectiveRunId = derived.runId || submittedRunId;
-
-  // 产物引用：事件流 done/artifact 帧优先，快照 bundle_ref 兜底
   const effectiveBundleRef = derived.bundleRef || snapshot?.bundle_ref || "";
-  const checkpointRev = snapshot?.checkpoint_rev ?? derived.checkpointRevFromEvent;
 
   /* ---- IO 动作（全部显式等待响应，不乐观切换不可逆状态） ---- */
 
@@ -524,14 +471,14 @@ export default function SessionPage({ sessionId }: { sessionId: string }) {
     if (!canSubmit || submitting) return;
     setSubmitting(true);
     try {
-      const resp = await apiPost<{ runId?: unknown; state?: unknown }>(
+      await apiPost<{ runId?: unknown; state?: unknown }>(
         `/api/sessions/${encodeURIComponent(sessionId)}/messages`,
         { description: draft.trim(), grid: gridDraft === null ? undefined : gridDraft },
       );
       // 202 ≠ 成功：绝不显示「完成」，只标记受理并等待事件流
-      Toast.show({ content: "已受理，等待执行" });
-      setSubmittedRunId(typeof resp?.runId === "string" ? resp.runId : "");
+      Toast.show({ content: "已收到你的需求，开始生成" });
       submitBaselineSeqRef.current = view.lastSeq;
+      setMyMessages((prev) => [...prev, draft.trim()]);
       setPendingRun(true);
       setDraft("");
       stream.reconnect();
@@ -542,7 +489,7 @@ export default function SessionPage({ sessionId }: { sessionId: string }) {
     }
   }, [canSubmit, submitting, sessionId, draft, gridDraft, view.lastSeq, setDraft, stream]);
 
-  // 首个新事件到达即撤掉受理指示（真实 run 事件接管状态展示）
+  // 首个新事件到达即撤掉受理指示（真实事件接管进度展示）
   useEffect(() => {
     if (pendingRun && view.lastSeq > submitBaselineSeqRef.current) {
       setPendingRun(false);
@@ -555,7 +502,7 @@ export default function SessionPage({ sessionId }: { sessionId: string }) {
     setBusyControl(true);
     try {
       await apiPost(`/api/sessions/${encodeURIComponent(sessionId)}/interrupt`);
-      Toast.show({ content: "已请求停止，等待确认" });
+      Toast.show({ content: "已请求暂停，稍等片刻" });
       stream.reconnect();
     } catch (err) {
       toastError(err);
@@ -570,7 +517,7 @@ export default function SessionPage({ sessionId }: { sessionId: string }) {
     setBusyControl(true);
     try {
       await apiPost(`/api/sessions/${encodeURIComponent(sessionId)}/resume`);
-      Toast.show({ content: "已从断点继续" });
+      Toast.show({ content: "已从暂停处继续" });
       stream.reconnect();
     } catch (err) {
       toastError(err);
@@ -616,34 +563,61 @@ export default function SessionPage({ sessionId }: { sessionId: string }) {
     [clarifyingId, sessionId, stream],
   );
 
-  /** notice.spec_missing 规格建议：一次点选填入输入区 grid，等用户确认描述后重新提交。 */
+  /** notice.spec_missing 规格建议：一次点选填入输入区规格，等用户确认描述后重新提交。 */
   const pickSuggestedGrid = useCallback(
     (grid: string) => {
       setGridDraft(grid);
-      Toast.show({ content: `已选择规格 ${grid}，请确认描述后重新提交` });
+      Toast.show({ content: `已选择 ${grid}，请确认描述后发送` });
     },
     [],
   );
 
-  /** 历史轮次与分支（task_id=session 锚点，ADR-012 D4；404 = 无历史轮次）。 */
+  /** 历史轮次与分支（拷问修复 B2：session_id ≠ task_id，从快照 tasks[] 取真实 id）。 */
   const loadBranches = useCallback(async () => {
+    const snapTasks = Array.isArray(snapshot?.tasks) ? snapshot.tasks : [];
+    const taskIds = snapTasks
+      .map((t) => (typeof t["task_id"] === "string" ? (t["task_id"] as string) : ""))
+      .filter((id) => id !== "");
+    if (taskIds.length === 0) {
+      setBranches([]);
+      setTurns([]);
+      return;
+    }
     try {
-      const b = await apiFetch<{ branches?: BranchInfo[] }>(
-        `/api/tasks/${encodeURIComponent(sessionId)}/branches`,
+      const branchLists = await Promise.all(
+        taskIds.map(async (tid) => {
+          try {
+            const b = await apiFetch<{ branches?: BranchInfo[] }>(
+              `/api/tasks/${encodeURIComponent(tid)}/branches`,
+            );
+            return Array.isArray(b?.branches) ? b.branches : [];
+          } catch {
+            return [] as BranchInfo[];
+          }
+        }),
       );
-      setBranches(Array.isArray(b?.branches) ? b.branches : []);
+      setBranches(branchLists.flat());
     } catch {
       setBranches([]);
     }
     try {
-      const t = await apiFetch<{ turns?: TurnRow[] }>(
-        `/api/tasks/${encodeURIComponent(sessionId)}/turns`,
+      const turnLists = await Promise.all(
+        taskIds.map(async (tid) => {
+          try {
+            const t = await apiFetch<{ turns?: TurnRow[] }>(
+              `/api/tasks/${encodeURIComponent(tid)}/turns`,
+            );
+            return Array.isArray(t?.turns) ? t.turns : [];
+          } catch {
+            return [] as TurnRow[];
+          }
+        }),
       );
-      setTurns(Array.isArray(t?.turns) ? t.turns : []);
+      setTurns(turnLists.flat());
     } catch {
       setTurns([]);
     }
-  }, [sessionId]);
+  }, [snapshot]);
   useEffect(() => {
     void loadBranches();
   }, [loadBranches]);
@@ -664,7 +638,7 @@ export default function SessionPage({ sessionId }: { sessionId: string }) {
         toastError(err);
       }
     },
-    [sessionId, snapshot, loadBranches, stream],
+    [sessionId, loadBranches, stream],
   );
 
   /** 切换活动分支：POST activate → 全量刷新从该分支事件重放。 */
@@ -688,25 +662,6 @@ export default function SessionPage({ sessionId }: { sessionId: string }) {
     },
     [sessionId, snapshot, loadBranches, stream],
   );
-
-  /** 一键复制证据链（runId/seq/checkpoint_rev/evidenceRef/sessionId JSON）。 */
-  const copyEvidenceChain = useCallback(async () => {
-    const evidence = {
-      sessionId,
-      runId: effectiveRunId,
-      seq: view.lastSeq,
-      checkpointRev: snapshot?.checkpoint_rev ?? null,
-      evidenceRef: snapshot?.evidence_ref ?? null,
-      // traceId 控制面未在会话视图下发（仅错误响应携带），置空占位
-      traceId: "",
-    };
-    try {
-      await navigator.clipboard.writeText(JSON.stringify(evidence, null, 2));
-      Toast.show({ content: "证据链已复制" });
-    } catch {
-      Toast.show({ content: "复制失败，请手动选择文本" });
-    }
-  }, [sessionId, effectiveRunId, view.lastSeq, snapshot]);
 
   /** 查看产物 → 控件墙（App.tsx ?view=widgets 路由）。 */
   const openArtifact = useCallback(() => {
@@ -742,14 +697,13 @@ export default function SessionPage({ sessionId }: { sessionId: string }) {
     return () => observer.disconnect();
   }, [hasMore, loadOlderWithCompensation]);
 
-  /* ---- 渲染 ---- */
+  /* ---- 派生用户视图（拷问核心：内部事件 → 用户语言） ---- */
 
-  const connectionText =
-    connection === "live" ? "实时"
-      : connection === "connecting" ? "连接中"
-        : connection === "done" ? "已结束"
-          : connection === "truncated" ? "连接中断"
-            : "离线";
+  const steps = useMemo(() => userSteps(view.events), [view.events]);
+  const stage = useMemo(() => progressStage(view.events), [view.events]);
+  const running = sessionState === "RUNNING" || pendingRun;
+  const failed = sessionState === "FAILED";
+  const stateText = pendingRun ? "生成中" : stateBadgeText(sessionState);
 
   // 规格建议项（notice.spec_missing.suggest_grid）
   const specMissing = asRecord(asRecord(derived.specMissingNotice?.payload)?.["spec_missing"]);
@@ -757,268 +711,367 @@ export default function SessionPage({ sessionId }: { sessionId: string }) {
     ? specMissing["suggest_grid"].filter((g): g is string => typeof g === "string")
     : [];
 
+  // 历史用户消息（轮次的 user_intent）+ 本会话提交记录 → 气泡序列
+  const userBubbles = useMemo(() => {
+    const history = turns
+      .slice()
+      .sort((a, b) => a.turn_index - b.turn_index)
+      .map((t) => t.user_intent)
+      .filter((t) => typeof t === "string" && t !== "");
+    return [...history, ...myMessages];
+  }, [turns, myMessages]);
+
+  const codeText = derived.codeText;
+  const spec = snapshot?.grid ?? gridDraft;
+
   return (
-    <main style={{ display: "flex", flexDirection: "column", minHeight: "100dvh" }}>
-      <NavBar backArrow={false} style={{ background: "#fff", borderBottom: "1px solid #eee" }}>
-        生成会话
-      </NavBar>
-
-      {/* ① 顶部状态条 */}
-      <section
-        aria-label="会话状态"
-        style={{ padding: 10, background: "#fff", borderBottom: "1px solid #eee" }}
+    <main style={{ display: "flex", flexDirection: "column", minHeight: "100dvh", background: THEME.bg }}>
+      {/* ① 渐变头部：状态徽章 + 进度指示器（内部字段一概不露） */}
+      <header
+        style={{
+          background: THEME.gradient,
+          padding: "16px 16px 14px",
+          borderRadius: "0 0 24px 24px",
+          color: "#fff",
+        }}
       >
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
-          {sessionState !== "" && (
-            <Tag color={TERMINAL_STATES.has(sessionState) ? "default" : "primary"}>
-              {sessionState}
-            </Tag>
-          )}
-          {pendingRun && <Tag color="warning">已受理·等待事件</Tag>}
-          <Tag color={connection === "live" ? "success" : "default"}>{connectionText}</Tag>
-          {(snapshot?.grid ?? gridDraft) !== null && (
-            <Tag>grid: {snapshot?.grid ?? gridDraft}</Tag>
-          )}
-          <Button size="mini" fill="none" onClick={copyEvidenceChain}>
-            复制证据链
-          </Button>
-        </div>
-        <div style={{ fontSize: 12, color: "#888", marginTop: 4 }}>
-          runId: {effectiveRunId || "-"} · lastSeq: {view.lastSeq} ·
-          checkpointRev: {checkpointRev ?? "-"}
-          {derived.costEntries.length > 0 &&
-            ` · 成本: ${derived.costEntries.map(([k, v]) => `${k}=${String(v)}`).join(" ")}`}
-        </div>
-        {truncated && connection !== "live" && (
-          <div style={{ fontSize: 12, color: "#faad14", marginTop: 4 }}>
-            事件流曾中断，正在按退避策略重连；若持续中断请刷新页面。
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <span style={{ fontSize: 17, fontWeight: 700 }}>控件生成</span>
+            {stateText !== "" && (
+              <span
+                data-testid="state-badge"
+                style={{
+                  fontSize: 12,
+                  padding: "3px 10px",
+                  borderRadius: 999,
+                  background: "rgba(255,255,255,0.2)",
+                }}
+              >
+                {stateText}
+              </span>
+            )}
           </div>
-        )}
-        {frameError !== null && (
-          <div style={{ fontSize: 12, color: "#ff4d4f", marginTop: 4 }}>
-            流错误帧：{frameError}
-          </div>
-        )}
-      </section>
+          {spec !== null && spec !== undefined && (
+            <span
+              style={{
+                fontSize: 12,
+                padding: "3px 10px",
+                borderRadius: 999,
+                background: "rgba(255,255,255,0.2)",
+              }}
+            >
+              规格 {spec}
+            </span>
+          )}
+        </div>
+        <ProgressIndicator stage={stage} failed={failed} running={running} />
+      </header>
 
+      {/* ③ 对话时间线 */}
       <div
         ref={listRef}
-        aria-label="会话时间线"
-        style={{ flex: 1, overflowY: "auto", padding: "0 10px", maxHeight: "60dvh" }}
+        aria-label="生成进度"
+        style={{ flex: 1, overflowY: "auto", padding: "12px 14px 0", maxHeight: "62dvh" }}
       >
         {/* 上滑历史哨兵（置顶，IntersectionObserver 触发向前分页） */}
         <div ref={sentinelRef} aria-hidden="true" style={{ height: 1 }} />
+        {hasMore && (
+          <div style={{ textAlign: "center", fontSize: 12, color: THEME.textSub, padding: 6 }}>
+            上滑查看更早的记录
+          </div>
+        )}
 
-        {/* 快照级异常卡：dispatcher 硬拒绝/挂起（守卫拒绝、产物未经验证）不产
-            error 事件（O15 登记），仅快照带 reason_code/evidence_ref——此处诚实
-            呈现，避免「已结束」却看不到任何原因。事件流的 TerminalBlock 优先。 */}
+        {/* 用户消息气泡（历史轮次 + 本会话提交） */}
+        {userBubbles.map((text, i) => (
+          <UserBubble key={`msg-${i}`} text={text} />
+        ))}
+
+        {/* 系统进度卡（用户语言翻译层输出；内部事件不渲染） */}
+        {steps.map((step) =>
+          step.raw?.kind === "ask_user" ? (
+            <ClarifyCard
+              key={step.key}
+              event={step.raw}
+              answered={
+                askUserView(step.raw.payload, "x").questionId !== "" &&
+                answeredQuestions.has(askUserView(step.raw.payload, "x").questionId)
+              }
+              busy={clarifyingId !== null}
+              onAnswer={answerClarification}
+            />
+          ) : step.raw?.kind === "notice" && step.raw === derived.specMissingNotice ? (
+            <SpecAskCard
+              key={step.key}
+              grids={suggestGrids}
+              busyGrid={null}
+              onPick={pickSuggestedGrid}
+            />
+          ) : (
+            <StepCard key={step.key} step={step} />
+          ),
+        )}
+
+        {/* 规格建议卡兜底：spec_missing 事件被上游翻译层吞掉时仍可点选 */}
+        {steps.length === 0 && suggestGrids.length > 0 && (
+          <SpecAskCard grids={suggestGrids} busyGrid={null} onPick={pickSuggestedGrid} />
+        )}
+
+        {/* 受理指示（202 后、首个事件前） */}
+        {pendingRun && (
+          <StepCard step={{ key: "pending", tone: "info", title: "已收到需求，正在排队执行…" }} />
+        )}
+
+        {/* 快照级异常卡：dispatcher 硬拒绝/挂起不产 error 事件（O15），仅快照带
+            reason_code——用户语言呈现 + 动作，绝不裸「失败」。 */}
         {hasSnapshotAbnormal && (
           <div
             data-testid="snapshot-abnormal"
             style={{
-              padding: 10,
-              background: "#fff2f0",
-              borderLeft: "3px solid #ff4d4f",
-              marginBottom: 8,
+              margin: "8px 0",
+              maxWidth: "86%",
+              padding: 14,
+              background: TONE_STYLE.error.bg,
+              borderLeft: `3px solid ${TONE_STYLE.error.border}`,
+              borderRadius: "4px 16px 16px 16px",
             }}
           >
-            <div style={{ fontWeight: 600, marginBottom: 4 }}>执行终止</div>
-            <div style={{ fontSize: 13, color: "#555", marginBottom: 6 }}>
-              {reasonCodeText(snapshotReason ?? "")}
-              {snapshotReason !== null && (
-                <code style={{ marginLeft: 6, fontSize: 12 }}>{snapshotReason}</code>
-              )}
+            <div style={{ fontWeight: 700, color: TONE_STYLE.error.color, marginBottom: 4 }}>
+              这次没有生成成功
             </div>
-            {snapshotEvidence !== null && (
-              <div style={{ fontSize: 12, color: "#999" }}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    void navigator.clipboard.writeText(snapshotEvidence ?? "");
-                  }}
-                  style={{ background: "none", border: "none", padding: 0, color: "#1677ff" }}
-                >
-                  查看证据
-                </button>
-                <code style={{ marginLeft: 8 }}>{snapshotEvidence}</code>
+            <div style={{ fontSize: 13, color: THEME.textMain, marginBottom: 10 }}>
+              {reasonCodeText(snapshotReason ?? "")}
+            </div>
+            <div style={{ display: "flex", gap: 8 }}>
+              {sessionState === "AWAITING_INPUT" && (
+                <Button size="mini" color="primary" fill="outline" onClick={resume}>
+                  从断点继续
+                </Button>
+              )}
+              <Button size="mini" fill="outline" onClick={retryDescribe}>
+                改描述重试
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {/* 断流轻提示（用户语言；内部重连策略不展示） */}
+        {truncated && !running && (
+          <div style={{ textAlign: "center", fontSize: 12, color: THEME.textSub, padding: 8 }}>
+            网络有点波动，已自动恢复同步
+          </div>
+        )}
+        {frameError !== null && (
+          <div style={{ textAlign: "center", fontSize: 12, color: THEME.textSub, padding: 6 }}>
+            同步出现了一点问题，正在重试
+          </div>
+        )}
+
+        {/* 生成产物入口（done/artifact 帧或快照带 bundle_ref） */}
+        {effectiveBundleRef !== "" && (
+          <div style={{ textAlign: "center", margin: "10px 0" }}>
+            <Button
+              color="primary"
+              size="small"
+              onClick={openArtifact}
+              style={{ borderRadius: 999, paddingInline: 18 }}
+            >
+              查看生成的控件 →
+            </Button>
+          </div>
+        )}
+
+        {/* 代码预览（折叠；内部 TSX 代码对 C 端用户默认隐藏，主动展开才看） */}
+        {codeText !== "" && (
+          <div style={{ margin: "10px 0" }}>
+            <button
+              type="button"
+              aria-expanded={codeOpen}
+              onClick={() => toggleCodePanel("session-code")}
+              style={{
+                background: "none",
+                border: "none",
+                padding: 0,
+                color: THEME.primary,
+                fontSize: 13,
+              }}
+            >
+              {codeOpen ? "收起生成代码 ▲" : "查看生成代码 ▼"}
+            </button>
+            {codeOpen && (
+              <pre
+                style={{
+                  marginTop: 8,
+                  padding: 12,
+                  background: "#0f172a",
+                  color: "#e2e8f0",
+                  borderRadius: 12,
+                  fontSize: 12,
+                  overflowX: "auto",
+                  maxHeight: 260,
+                  textAlign: "left",
+                }}
+              >
+                {codeText}
+              </pre>
+            )}
+          </div>
+        )}
+
+        {/* 推理过程（ADR-008 受控摘要；折叠面板，主动展开才看） */}
+        {view.reasoning.segments.size > 0 && (
+          <div style={{ margin: "10px 0" }}>
+            <ReasoningPanel view={view.reasoning} />
+          </div>
+        )}
+
+        {/* ⑥ 历史版本（折叠：轮次编辑 + 分支切换） */}
+        {(turns.length > 0 || branches.length > 0) && (
+          <div style={{ margin: "10px 0 16px" }}>
+            <button
+              type="button"
+              aria-expanded={historyOpen}
+              onClick={() => toggleHistory("session-history")}
+              style={{
+                background: "none",
+                border: "none",
+                padding: 0,
+                color: THEME.primary,
+                fontSize: 13,
+              }}
+            >
+              {historyOpen ? "收起历史版本 ▲" : "历史版本与重新生成 ▼"}
+            </button>
+            {historyOpen && (
+              <div
+                style={{
+                  marginTop: 8,
+                  padding: 12,
+                  background: THEME.card,
+                  borderRadius: THEME.radius,
+                  boxShadow: THEME.shadow,
+                }}
+              >
+                <TurnBranchPanel
+                  branches={branches}
+                  selectedTurnId={selectedTurnId}
+                  onEdit={editTurn}
+                  onActivate={activateBranch}
+                />
               </div>
             )}
           </div>
         )}
+      </div>
 
-        {/* ③ 事件时间线 */}
-        {view.events.map((event) => (
-          <div key={event.seq} data-seq={event.seq} data-branch={event.branchId ?? "main"}>
-            <EventBlock
-              event={event}
-              onResume={resume}
-              onRetryDescribe={retryDescribe}
-              onOpenArtifact={openArtifact}
-            />
-          </div>
-        ))}
-        {view.events.length === 0 && (
-          <div style={{ padding: 20, textAlign: "center", color: "#999", fontSize: 13 }}>
-            暂无事件，请在下方描述你的控件需求
-          </div>
-        )}
-
-        {/* reasoning 聚合面板（L1 折叠 / L2 可见） */}
-        <ReasoningPanel view={view.reasoning} />
-
-        {/* ④ 澄清卡：最新一条未回答的 ask_user */}
-        {derived.lastAskUser !== null && (
-          <ClarifyCard
-            event={derived.lastAskUser}
-            answered={answeredQuestions.has(
-              askUserView(derived.lastAskUser.payload, `ask-${derived.lastAskUser.seq}`).questionId,
-            )}
-            busy={clarifyingId !== null}
-            onAnswer={(qid, answer) => void answerClarification(qid, answer)}
-          />
-        )}
-
-        {/* ④ 规格询问卡：notice.spec_missing.suggest_grid 一次点选 */}
-        {derived.specMissingNotice !== null && suggestGrids.length > 0 && (
-          <div
-            data-kind="spec_missing"
-            style={{ padding: 10, background: "#f0f5ff", borderRadius: 8, margin: "6px 0" }}
+      {/* ⑤ 控制条（运行中停止 / 暂停继续 / 取消） */}
+      <div
+        style={{
+          display: "flex",
+          gap: 10,
+          padding: "8px 14px",
+          justifyContent: "center",
+        }}
+      >
+        {sessionState === "RUNNING" && (
+          <Button
+            size="small"
+            onClick={stop}
+            disabled={busyControl}
+            style={{ borderRadius: 999, paddingInline: 18 }}
           >
-            <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 6 }}>
-              建议的控件规格（点选即填入）
-            </div>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-              {suggestGrids.map((grid) => (
-                <Button
-                  key={grid}
-                  size="mini"
-                  fill="outline"
-                  onClick={() => pickSuggestedGrid(grid)}
-                >
-                  {grid}
-                </Button>
-              ))}
-            </div>
-          </div>
+            暂停生成
+          </Button>
+        )}
+        {sessionState === "PAUSED" && (
+          <Button
+            size="small"
+            color="primary"
+            onClick={resume}
+            disabled={busyControl}
+            style={{ borderRadius: 999, paddingInline: 18 }}
+          >
+            继续生成
+          </Button>
+        )}
+        {!TERMINAL_STATES.has(sessionState) && sessionState !== "" && (
+          <Button
+            size="small"
+            fill="none"
+            onClick={cancel}
+            disabled={busyControl}
+            style={{ color: THEME.textSub }}
+          >
+            取消任务
+          </Button>
         )}
       </div>
 
-      <div style={{ padding: "0 10px 10px", background: "#fff" }}>
-        {/* ⑤ 控制条 */}
-        <section
-          aria-label="执行控制"
-          style={{ display: "flex", gap: 8, paddingTop: 8, borderTop: "1px solid #f0f0f0" }}
-        >
-          {sessionState === "RUNNING" && (
-            <Button size="mini" color="danger" fill="outline" loading={busyControl} onClick={() => void stop()}>
-              停止
-            </Button>
-          )}
-          {sessionState === "PAUSED" && (
-            <Button size="mini" color="primary" loading={busyControl} onClick={() => void resume()}>
-              继续
-            </Button>
-          )}
-          {sessionState !== "" && !TERMINAL_STATES.has(sessionState) && (
-            <Button size="mini" fill="outline" loading={busyControl} onClick={() => void cancel()}>
-              取消
-            </Button>
-          )}
-          {hasMore && (
-            <Button size="mini" fill="none" onClick={() => void loadOlderWithCompensation()}>
-              加载更早事件
-            </Button>
-          )}
-        </section>
-
-        {/* ② 输入区 */}
-        <section ref={inputRef} aria-label="需求输入" style={{ paddingTop: 8 }}>
-          <TextArea
-            placeholder="描述你想要的桌面控件，例如：做一个显示北京天气的四行四列控件"
-            value={draft}
-            onChange={setDraft}
-            maxLength={2000}
-            rows={3}
-            style={{ background: "#f5f5f5" }}
-          />
-          <div style={{ marginTop: 8 }}>
-            <div style={{ fontSize: 12, color: "#888", marginBottom: 4 }}>规格（可选）</div>
-            <Selector
-              options={GRID_OPTIONS.map((g) => ({ title: g, value: g }))}
-              value={gridDraft === null ? [] : [gridDraft]}
-              onChange={(v) => setGridDraft(v.length > 0 ? v[v.length - 1] : null)}
-              columns={5}
-              style={{ "--background-color": "#f5f5f5" } as React.CSSProperties}
-            />
-          </div>
-          <Button
-            block
-            color="primary"
-            disabled={!canSubmit}
-            loading={submitting}
-            onClick={() => void submit()}
-            style={{ marginTop: 8 }}
-          >
-            {sessionState === "COMPLETED" ? "追加新需求（新一轮）" : "提交需求"}
-          </Button>
-        </section>
-
-        {/* ⑥ 多轮 / 编辑：历史轮次 + 分支切换 */}
-        <section aria-label="历史轮次与分支" style={{ paddingTop: 10, borderTop: "1px solid #f0f0f0" }}>
-          {turns.length > 0 && (
-            <div style={{ fontSize: 13, color: "#555", paddingBottom: 6 }}>
-              历史轮次（{turns.length}）：
-              {turns.map((turn) => (
-                <Tag
-                  key={turn.id}
-                  fill="outline"
-                  style={{ marginRight: 6, marginBottom: 4 }}
-                  onClick={() => setSelectedTurnId(turn.id)}
-                >
-                  第 {turn.turn_index} 轮 · {turn.state}
-                </Tag>
-              ))}
-            </div>
-          )}
-          {(branches.length > 0 || selectedTurnId !== null) && (
-            <TurnBranchPanel
-              branches={branches}
-              selectedTurnId={selectedTurnId}
-              onEdit={editTurn}
-              onActivate={activateBranch}
-            />
-          )}
-        </section>
-
-        {/* ⑦ 代码 / 产物双轨（简化右轨：折叠面板 + 产物入口） */}
-        <section aria-label="代码与产物" style={{ paddingTop: 10, borderTop: "1px solid #f0f0f0" }}>
-          {derived.codeText !== "" && (
-            <div style={{ paddingBottom: 6 }}>
-              <Button size="mini" fill="none" onClick={() => toggleCodePanel("session-code")}>
-                代码补丁（{derived.codeText.length} 字符）{codeOpen ? "▲" : "▼"}
-              </Button>
-              {codeOpen && (
-                <pre
+      {/* ⑦ 输入卡 */}
+      <div
+        ref={inputRef}
+        aria-label="需求输入"
+        style={{
+          margin: "6px 14px 14px",
+          padding: 14,
+          background: THEME.card,
+          borderRadius: THEME.radius,
+          boxShadow: THEME.shadow,
+        }}
+      >
+        <TextArea
+          placeholder="描述你想要的桌面控件，例如：做一个 4x4 月视图日历，能翻月"
+          value={draft}
+          onChange={setDraft}
+          maxLength={2000}
+          rows={3}
+          style={{ "--background-color": "#f5f6fa", borderRadius: 12 } as React.CSSProperties}
+        />
+        <div style={{ marginTop: 10 }}>
+          <div style={{ fontSize: 12, color: THEME.textSub, marginBottom: 6 }}>规格（可选，不确定就交给系统询问）</div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+            {GRID_OPTIONS.map((g) => {
+              const active = gridDraft === g;
+              return (
+                <button
+                  key={g}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setGridDraft(active ? null : g)}
                   style={{
-                    maxHeight: 200,
-                    overflow: "auto",
-                    background: "#f5f5f5",
-                    fontSize: 12,
-                    padding: 8,
-                    whiteSpace: "pre-wrap",
+                    padding: "5px 14px",
+                    borderRadius: 999,
+                    fontSize: 13,
+                    border: `1px solid ${active ? THEME.primary : "#d9dbe8"}`,
+                    background: active ? THEME.primary : "#fff",
+                    color: active ? "#fff" : THEME.textMain,
+                    fontWeight: active ? 600 : 400,
                   }}
                 >
-                  {derived.codeText}
-                </pre>
-              )}
-            </div>
-          )}
-          {effectiveBundleRef !== "" && (
-            <Button size="mini" fill="outline" onClick={openArtifact}>
-              查看产物
-            </Button>
-          )}
-        </section>
+                  {g}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+        <Button
+          block
+          color="primary"
+          disabled={!canSubmit}
+          loading={submitting}
+          onClick={() => void submit()}
+          style={{
+            marginTop: 12,
+            borderRadius: 999,
+            height: 44,
+            fontSize: 16,
+            fontWeight: 600,
+            background: THEME.gradient,
+            border: "none",
+          }}
+        >
+          {sessionState === "COMPLETED" ? "追加新需求（新一轮）" : "开始生成"}
+        </Button>
       </div>
     </main>
   );

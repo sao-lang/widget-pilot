@@ -22,7 +22,7 @@ from services.orchestrator.deps import (
 )
 from tests.support.pg import pg_available, pg_connection, pg_execute
 
-PG_DSN = "postgresql://widgetpilot:widgetpilot_dev@127.0.0.1:5432/widgetpilot"
+PG_DSN = "postgresql://widgetpilot:widgetpilot_dev@127.0.0.1:5432/widgetpilot_test"
 REDIS_URL = "redis://127.0.0.1:6379/0"
 
 

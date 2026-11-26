@@ -27,7 +27,7 @@ from tests.support.pg import (
     pg_fetchone,
 )
 
-PG_DSN: Final[str] = "postgresql://widgetpilot:widgetpilot_dev@127.0.0.1:5432/widgetpilot"
+PG_DSN: Final[str] = "postgresql://widgetpilot:widgetpilot_dev@127.0.0.1:5432/widgetpilot_test"
 
 _TABLE_INTENT_ROUTE: Final[str] = "intent_route_log"
 _TABLE_CAPABILITY_AUDIT: Final[str] = "capability_audit_log"

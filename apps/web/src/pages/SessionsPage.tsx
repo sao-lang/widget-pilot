@@ -213,42 +213,58 @@ export default function SessionsPage() {
       : items.filter((s) => s.state === filter);
 
   return (
-    <div style={{ minHeight: "100vh", background: "var(--adm-color-background)" }}>
-      <NavBar
-        backArrow={false}
-        left={null}
-        right={
-          <div style={{ display: "flex", gap: 4 }}>
-            <Button size="mini" fill="none" onClick={() => void openPrefs()}>
-              偏好
-            </Button>
-            <Button
-              size="mini"
-              fill="none"
-              color="primary"
-              onClick={() => {
-                setCreateTitle("");
-                setCreateGrid(null);
-                setCreateOpen(true);
+    <div style={{ minHeight: "100dvh", background: "#f5f6fa" }}>
+      {/* 渐变头部（拷问重设计）：品牌 + 收纳操作 + 主行动按钮 */}
+      <header
+        style={{
+          background: "linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)",
+          padding: "20px 20px 18px",
+          borderRadius: "0 0 24px 24px",
+          color: "#fff",
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+          <div>
+            <div style={{ fontSize: 18, fontWeight: 700 }}>我的会话</div>
+            <div style={{ fontSize: 12, opacity: 0.85, marginTop: 2 }}>
+              一句话生成手机桌面控件
+            </div>
+          </div>
+          <div style={{ display: "flex", gap: 10 }}>
+            <button
+              type="button"
+              onClick={() => void openPrefs()}
+              style={{
+                background: "rgba(255,255,255,0.18)",
+                color: "#fff",
+                border: "none",
+                borderRadius: 999,
+                padding: "6px 14px",
+                fontSize: 13,
               }}
             >
-              新建
-            </Button>
-            <Button
-              size="mini"
-              fill="none"
+              偏好
+            </button>
+            <button
+              type="button"
               onClick={() => {
                 // 退出登录：清令牌并广播 401（App 壳切回登录页）
                 clearTokens();
               }}
+              style={{
+                background: "rgba(255,255,255,0.18)",
+                color: "#fff",
+                border: "none",
+                borderRadius: 999,
+                padding: "6px 14px",
+                fontSize: 13,
+              }}
             >
               退出
-            </Button>
+            </button>
           </div>
-        }
-      >
-        会话中心
-      </NavBar>
+        </div>
+      </header>
 
       {/* 状态筛选：全部 + 8 态 */}
       <div style={{ padding: "12px 16px 0" }}>
@@ -272,8 +288,8 @@ export default function SessionsPage() {
       {!loading && error !== null && (
         <div style={{ padding: 24, textAlign: "center" }}>
           <ErrorBlock
-            title="会话加载未成功"
-            description={`${error.message}${error.traceId === "" ? "" : ` · traceId: ${error.traceId}`}`}
+            title="加载遇到一点问题"
+            description={error.message}
           />
           <Button color="primary" fill="outline" onClick={() => void load()}>
             重试
@@ -283,8 +299,8 @@ export default function SessionsPage() {
 
       {!loading && error === null && items !== null && items.length === 0 && (
         <ErrorBlock
-          title="暂无会话"
-          description="点击右上角「新建」创建第一个会话"
+          title="还没有会话"
+          description="点下方「+ 新建」开始你的第一个控件 ✨"
         />
       )}
 
@@ -301,7 +317,18 @@ export default function SessionsPage() {
               fill: "solid" as const,
             };
             return (
-              <Card key={s.id}>
+              <Card
+                key={s.id}
+                onClick={() => {
+                  // 点击卡片进入会话（断点恢复入口保留为显式按钮）
+                  window.location.search = `?sessionId=${encodeURIComponent(s.id)}`;
+                }}
+                style={{
+                  borderRadius: 16,
+                  boxShadow: "0 2px 10px rgba(79, 70, 229, 0.08)",
+                  border: "none",
+                }}
+              >
                 <div
                   style={{
                     display: "flex",
@@ -354,15 +381,17 @@ export default function SessionsPage() {
                   </div>
                 )}
                 {s.state === "FAILED" && (
-                  <div style={{ marginTop: 8, fontSize: 12, color: "var(--adm-color-danger)" }}>
-                    原因：{reasonCodeText(s.reason_code ?? "")}
-                    <span style={{ marginLeft: 8 }}>
-                      {s.evidence_ref !== null && s.evidence_ref !== "" ? (
-                        <a href={`?traceId=${encodeURIComponent(s.evidence_ref)}`}>查看证据</a>
-                      ) : (
-                        <span>证据暂缺</span>
-                      )}
-                    </span>
+                  <div
+                    style={{
+                      marginTop: 8,
+                      fontSize: 12,
+                      color: "var(--adm-color-danger)",
+                      background: "#fef2f2",
+                      borderRadius: 8,
+                      padding: "6px 10px",
+                    }}
+                  >
+                    {reasonCodeText(s.reason_code ?? "")}
                   </div>
                 )}
               </Card>
@@ -370,6 +399,34 @@ export default function SessionsPage() {
           })}
         </div>
       )}
+
+      {/* 悬浮新建按钮（主行动入口） */}
+      <button
+        type="button"
+        aria-label="新建会话"
+        onClick={() => {
+          setCreateTitle("");
+          setCreateGrid(null);
+          setCreateOpen(true);
+        }}
+        style={{
+          position: "fixed",
+          right: 20,
+          bottom: 28,
+          width: 60,
+          height: 60,
+          borderRadius: "50%",
+          background: "linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)",
+          color: "#fff",
+          border: "none",
+          fontSize: 30,
+          lineHeight: 1,
+          boxShadow: "0 6px 18px rgba(79,70,229,0.4)",
+          cursor: "pointer",
+        }}
+      >
+        +
+      </button>
 
       {/* 新建会话弹窗 */}
       <Dialog
