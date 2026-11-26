@@ -191,7 +191,7 @@
         "type": "object"
       }
     },
-    "description": "评测用例 V2（§6.2 完整定义）。",
+    "description": "评测用例 V2（§6.2 完整定义；status/provenance 为生命周期与溯源字段）。",
     "properties": {
       "id": {
         "title": "Id",
@@ -264,6 +264,24 @@
         ],
         "default": null,
         "title": "Cost Budget"
+      },
+      "status": {
+        "default": "PUBLISHED",
+        "enum": [
+          "DRAFT",
+          "REVIEWING",
+          "PUBLISHED",
+          "DEPRECATED"
+        ],
+        "title": "Status",
+        "type": "string"
+      },
+      "provenance": {
+        "additionalProperties": {
+          "type": "string"
+        },
+        "title": "Provenance",
+        "type": "object"
       },
       "dedup_hash": {
         "default": "",

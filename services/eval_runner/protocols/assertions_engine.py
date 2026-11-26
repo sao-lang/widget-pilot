@@ -6,7 +6,7 @@
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from packages.agent_core.errors import CoreError
 from services.eval_runner.protocols.schemas import Assertion, EvalCaseV2

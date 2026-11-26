@@ -347,7 +347,6 @@ def export_trace(dsn: str, trace_id: str, user_id: str) -> JsonObject:
     """
     view = build_trace_view(dsn, trace_id, user_id)
     payload, content_hash = build_export(view)
-    session_id = view.session_id
     export_key = f"trace-export/{user_id}/{trace_id}/{content_hash}.json"
     from packages.agent_core.errors import CoreError
     from packages.contracts.enums import ReasonCode
