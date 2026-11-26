@@ -273,8 +273,6 @@ def run(session_id: str, run_id: str, user_input: Input | str, deps: Deps, cost_
     # 2. 抢租约
     lease = _acquire(deps, run_id)
     trace_id = f"trace-{uuid4().hex[:12]}"
-    # M18：span 采集上下文（events 与 trace_span 共用同一 trace_id，对齐键）
-    trace_token = run_trace_context.set((session_id, run_id, trace_id))
 
     def send(
         seq: int,
@@ -293,6 +291,10 @@ def run(session_id: str, run_id: str, user_input: Input | str, deps: Deps, cost_
 
     # 装载后先做一次预算检查（恢复点也受硬上限约束）
     meter.check(state)
+
+    # M18：span 采集上下文（events 与 trace_span 共用同一 trace_id，对齐键）。
+    # 设在 meter.check 之后：预算异常路径不残留 stale 归属（拷问修复 m2）。
+    trace_token = run_trace_context.set((session_id, run_id, trace_id))
 
     try:
         # 挂起态（AWAITING_INPUT）不占计算资源：退出循环，等待 resume

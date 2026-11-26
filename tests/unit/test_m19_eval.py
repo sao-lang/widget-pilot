@@ -28,13 +28,14 @@ _ROOT = Path(__file__).resolve().parents[2]
 
 
 def _case(assertions: list[Assertion], **kw: object) -> EvalCaseV2:
+    extra = {k: v for k, v in kw.items() if k in ("expect_failure", "cost_budget")}
     return EvalCaseV2(
         id=kw.get("id", "c-1"), case_rev=1, source="expert",
         dataset_kind=kw.get("kind", "golden"),
         input={"description": kw.get("desc", "做一个 2x2 时钟"), "grid": "2x2"},
         assertions=assertions,
         tags={"widget_type": "clock", "grid": "2x2", "has_attachment": False},
-        **{k: v for k, v in kw.items() if k in ("expect_failure",)},
+        **extra,
     )
 
 
@@ -43,7 +44,10 @@ def _ok_result(**kw: object) -> TrajectoryResult:
         "terminal_kind": "DONE", "reason_code": "OK", "first_failed_segment": "",
         "repair_count": 0, "spec_valid": True, "grid": "2x2", "widget_type": "clock",
         "sandbox_all_pass": True, "contract_check_pass": True, "seq_contiguous": True,
-        "trace_hash_chain_ok": True, "tokens_used": 500,
+        "trace_hash_chain_ok": True, "tokens_used": 500, "sandbox_minutes": 0.5,
+        # 拷问 M2：安全/合规计数显式传 0/[]（= 已测量且通过），未传即 SKIPPED_INFRA
+        "capability_violations": 0, "outbound_network_calls": 0,
+        "disallowed_imports": [], "side_effects_count": 0,
     }
     base.update(kw)
     return TrajectoryResult(**base)
@@ -70,12 +74,13 @@ def test_assertion_engine_all_types() -> None:
         Assertion(type="artifact_renderable"),
         Assertion(type="cost_within_budget"),
         Assertion(type="expect_reason_code", code="GUARD_INPUT_HIT", segment="guard_input"),
-    ])
+    ], cost_budget={"tokens": 10000, "sandbox_minutes": 5.0})
     results = run_assertions(case, _ok_result(artifact_renderable=True))
     statuses = {r.assertion_type: r.status for r in results}
     assert len(results) == 15
     assert all(r.status == "PASS" for t, r in zip(case.assertions, results)
                if t.type != "expect_reason_code")
+    assert statuses["cost_within_budget"] == "PASS"  # case 已声明 budget 且测量达标
     # expect_reason_code 在 terminal=DONE 下按设计不匹配 → FAIL（非 DONE 场景另行单测）
     # FAIL 路径：换一个不匹配的结果
     results = run_assertions(case, _ok_result(grid="4x4", sandbox_all_pass=False,

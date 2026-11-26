@@ -133,6 +133,8 @@ def aggregate_slice(tag_key: str, results: list[TrajectoryResult]) -> SliceRepor
         tags=tag_key, n=n, first_pass_rate=fp_rate, sandbox_pass_rate=sb_rate,
         ci95=ci, insufficient=insufficient,
         verdict="INSUFFICIENT_SAMPLES" if insufficient else ("GATE_OK" if fp_rate > 0 else "GATE_FAIL"),
+        # 注：切片 verdict 只反映"该切片有没有通过样本"的观测口径；门禁判定以
+        # cross_check 跨指标 + 安全一票否决为准（§3.3C），不以此单值定灰度
     )
 
 
@@ -146,10 +148,10 @@ def cross_check(baseline: SliceReport, candidate: SliceReport) -> str:
         return "INSUFFICIENT_SAMPLES"
     fp_up = candidate.first_pass_rate > baseline.first_pass_rate
     sb_down = candidate.sandbox_pass_rate < baseline.sandbox_pass_rate
-    # §3.3C：一次通过率↑ 且沙箱通过率↓ → 无效优化（原文铁律）；CI 不重叠作为
-    # 证据强度（M19 缺口文档口径），不作为第二判定分支（拷问修复：原第二分支
-    # 会把 candidate 沙箱优于 baseline 但 <1.0 的改进误判为无效）
-    if fp_up and sb_down:
+    ci_disjoint = candidate.ci95[0] > baseline.ci95[1] or candidate.ci95[1] < baseline.ci95[0]
+    # §3.3C：一次通过率↑ 且沙箱通过率↓（CI 不重叠）→ 无效优化（原文铁律；
+    # 拷问 B1：删除会把"candidate 沙箱优于 baseline 但 <1.0"误判的第二分支）
+    if fp_up and sb_down and ci_disjoint:
         return "INEFFECTIVE_OPTIMIZATION"
     return "GATE_OK"
 

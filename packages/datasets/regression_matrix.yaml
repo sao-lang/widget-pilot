@@ -50,6 +50,34 @@ change_types:
     matrix: false
     rag_golden: true
     shadow: false
+  capability_allowlist:
+    golden: true
+    replay: none
+    adversarial: true
+    matrix: true
+    rag_golden: false
+    shadow: false
+  intent_cascade:
+    golden: true
+    replay: sample
+    adversarial: true
+    matrix: true
+    rag_golden: true
+    shadow: true
+  preference_rule:
+    golden: true
+    replay: full
+    adversarial: false
+    matrix: false
+    rag_golden: true
+    shadow: true
+  checkpoint_state:
+    golden: true
+    replay: none
+    adversarial: false
+    matrix: false
+    rag_golden: false
+    shadow: true
   dataset:
     golden: true
     replay: none

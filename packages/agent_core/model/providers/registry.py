@@ -125,6 +125,10 @@ class ProviderRegistryGateway:
     def resolve(self, tier: str) -> ResolvedChoice:
         """纯函数解析（I3）：tier → 首选 provider/model + 参数 + 能力快照。
 
+        注意：resolve 只做档位解析，不含 vision 门禁（§3.4 D 的带图跳过在
+        complete 逐候选执行时生效）；resolve 结论供诊断/指纹展示，不直接外呼。
+        O13（trace_id 透传）与门禁前置化随真实供应商演练收敛。
+
         Raises:
             CoreError: 未知档位 / 链为空（CONTRACT_MISMATCH）。
         """

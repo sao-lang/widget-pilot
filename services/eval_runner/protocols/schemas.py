@@ -51,7 +51,7 @@ class Assertion(BaseModel):
 
 
 class EvalCaseV2(BaseModel):
-    """评测用例 V2（§6.2 完整定义）。"""
+    """评测用例 V2（§6.2 完整定义；status/provenance 为生命周期与溯源字段）。"""
 
     id: str
     case_rev: int = 1
@@ -63,13 +63,19 @@ class EvalCaseV2(BaseModel):
     tags: CaseTags
     min_run_times: int = 1
     cost_budget: dict[str, float] | None = None
+    status: Literal["DRAFT", "REVIEWING", "PUBLISHED", "DEPRECATED"] = "PUBLISHED"
+    provenance: dict[str, str] = Field(default_factory=dict)
     dedup_hash: str = ""
 
     def dedup(self) -> str:
-        """稳定去重 hash（§3.2.2：description+grid+assertions 摘要）。"""
+        """稳定去重 hash（§3.2.2：description+grid+附件 hash+assertions 摘要）。"""
         import hashlib
 
-        payload = f"{self.input.description}|{self.input.grid}|{json_assertions(self.assertions)}"
+        att_hashes = "|".join(a.get("hash", "") for a in self.input.attachments)
+        payload = (
+            f"{self.input.description}|{self.input.grid}|{att_hashes}"
+            f"|{json_assertions(self.assertions)}"
+        )
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
     def validate_kind(self) -> None:

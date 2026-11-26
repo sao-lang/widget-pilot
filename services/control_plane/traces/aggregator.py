@@ -149,16 +149,19 @@ def _derive_pipeline(
     # decision 值域 = REJECT/MASK/AWAIT（M06 HitDecision）：仅 REJECT 是拦截，
     # MASK（脱敏放行）/AWAIT（挂起等澄清）是业务正常路径（B2 修复：原全量取反误判）
     denied = any(h.decision == "REJECT" for h in hits)
-    degraded = any("degraded" in str(s.attributes) for s in spans) or any(
-        "degraded" in json.dumps(e.payload, default=str) for e in events
+    # degraded 只作用于检索类步骤（context_assembly：retrieval/context 事件载荷含
+    # degraded）——不再全局传播污染其他步骤（拷问修复 M2）
+    degraded_retrieval = any(
+        "degraded" in json.dumps(e.payload, default=str)
+        for e in events if e.kind in ("retrieval", "context")
     )
 
     def _st(executed: bool, failed: bool = False, repaired: bool = False,
-            denied_here: bool = False) -> SpanStatus:
-        # denied 只作用于传入它的步骤（denied_here），不再跨步骤污染
+            denied_here: bool = False, degraded_here: bool = False) -> SpanStatus:
+        # denied/degraded 只作用于传入它的步骤，不跨步骤污染
         return derive_span_status(
             executed=executed, denied=denied_here,
-            failed=failed, repaired=repaired, degraded=degraded,
+            failed=failed, repaired=repaired, degraded=degraded_here,
         )
 
     out: list[PipelineNodeModel] = []
@@ -174,7 +177,8 @@ def _derive_pipeline(
         elif name == "intent_routing":
             status = _st("routing" in kinds or "reasoning" in kinds or bool(spans))
         elif name == "context_assembly":
-            status = _st("retrieval" in kinds or "context" in kinds)
+            status = _st("retrieval" in kinds or "context" in kinds,
+                         degraded_here=degraded_retrieval)
         elif name == "generation":
             has_model = any(s.segment == "CALL_MODEL" for s in spans)
             status = _st(has_model or "spec" in kinds or "code" in kinds,
@@ -310,16 +314,23 @@ def build_export(view: TraceViewModel) -> tuple[bytes, str]:  # purity-exempt: d
         raise CoreError.business(
             "CONTRACT_MISMATCH", "trace hash chain verification failed", view.trace_id
         )
+    manifest_refs: list[str] = []
+    for span in view.spans:
+        for key, value in span.attrs.items():
+            if key.endswith("_ref") and isinstance(value, str) and "/" in value:
+                manifest_refs.append(f"{key}={value}")
     export = {
         "format_version": "1.0",
         "trace_id": view.trace_id,
         "session_id": view.session_id,
         "run_ids": view.run_ids,
         "view": json.loads(view.model_dump_json()),
+        "events": [e.model_dump() for e in view.events],  # 事件摘要全量（payload 内联）
         "hash_chain": {
             "chain_ok": view.hash_chain_ok,
             "verified_at": datetime.now(UTC).isoformat(),
         },
+        "manifest_refs": sorted(set(manifest_refs)),
         "exported_by": "m18",
         "exported_at": datetime.now(UTC).isoformat(),
     }

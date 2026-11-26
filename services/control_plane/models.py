@@ -20,6 +20,7 @@ from sqlalchemy import (
     Float,
     Index,
     Integer,
+    PrimaryKeyConstraint,
     Text,
     UniqueConstraint,
     func,
@@ -799,17 +800,18 @@ class EvalDataset(Base):
 
 
 class EvalCaseIndex(Base):
-    """M19 评测用例索引（迁移 0026；payload 内联 EvalCaseV2 JSON）。"""
+    """M19 评测用例索引（迁移 0027 复合主键；同 case 可跨 rev 存在，E5 不可变升版）。"""
 
     __tablename__ = "eval_case_index"
     __table_args__ = (
+        PrimaryKeyConstraint("dataset_id", "dataset_rev", "case_id"),
         UniqueConstraint("dataset_id", "dataset_rev", "dedup_hash", name="uq_eval_case_dedup"),
         Index("ix_eval_case_dataset", "dataset_id", "dataset_rev"),
     )
 
-    case_id: Mapped[str] = mapped_column(Text, primary_key=True)
     dataset_id: Mapped[str] = mapped_column(Text, nullable=False)
     dataset_rev: Mapped[int] = mapped_column(Integer, nullable=False)
+    case_id: Mapped[str] = mapped_column(Text, nullable=False)
     case_rev: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
     dedup_hash: Mapped[str] = mapped_column(Text, nullable=False)
     tags: Mapped[JsonValue] = mapped_column(JSONB, nullable=False, server_default="{}")
@@ -840,3 +842,4 @@ class ExperimentCard(Base):
     created_by: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
     created_at: Mapped[datetime] = mapped_column(_TzDateTime, nullable=False, server_default=func.now())
     decided_at: Mapped[datetime | None] = mapped_column(_TzDateTime, nullable=True)
+    decided_by: Mapped[str] = mapped_column(Text, nullable=False, server_default="")

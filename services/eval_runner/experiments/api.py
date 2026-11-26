@@ -119,8 +119,14 @@ def register_eval_routes(
                 422, {"code": "CONTRACT_MISMATCH", "message": f"准入质检失败 {len(problems)} 项",
                       "detail": problems}
             )
+        if problems:
+            raise HTTPException(
+                422, {"code": "CONTRACT_MISMATCH", "message": f"准入质检失败 {len(problems)} 项",
+                      "detail": problems}
+            )
         cases_json = [c.model_dump() for c in parsed]
-        result = store.publish_dataset(req.dataset_id, req.kind, cases_json, req.created_by)
+        # created_by 以 JWT 身份为准（body 字段仅作备注，拷问 M4）
+        result = store.publish_dataset(req.dataset_id, req.kind, cases_json, str(user.id))
         return _envelope(result)
 
     @app.post("/api/evals/experiments")
@@ -132,7 +138,7 @@ def register_eval_routes(
                 experiment_id=req.experiment_id, hypothesis=req.hypothesis,
                 change_type=req.change_type, dataset_id=req.dataset_id,
                 dataset_rev=req.dataset_rev, config_snapshot=req.config_snapshot,
-                regression_scope=req.regression_scope, created_by=req.created_by,
+                regression_scope=req.regression_scope, created_by=str(user.id),
                 change_diff_ref=req.change_diff_ref,
             )
         except LookupError:
@@ -186,7 +192,8 @@ def register_eval_routes(
         except LookupError:
             raise HTTPException(404, {"code": "NOT_FOUND", "message": experiment_id}) from None
         except CoreError as exc:
-            raise HTTPException(409, {"code": exc.code, "message": str(exc)}) from exc
+            status = 422 if exc.code == "INPUT_INVALID" else 409
+            raise HTTPException(status, {"code": exc.code, "message": str(exc)}) from exc
         return _envelope(card)
 
 

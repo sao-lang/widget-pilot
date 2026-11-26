@@ -30,7 +30,12 @@ _HTTP_TIMEOUT_S = 30.0
 
 
 def _post_json(base_url: str, api_key: str, path: str, body: JsonObject) -> JsonObject:
-    """统一 HTTP POST；非 2xx 一律收敛为 CoreError（复审 M4：4xx 不可重试、429/5xx 可重试）。"""
+    """统一 HTTP POST；非 2xx 收敛为 CoreError。
+
+    429/5xx → infra（retryable=True，交上层 RetryPolicy/fallback）；其余 4xx →
+    business（retryable=False：鉴权/参数错误重试无意义，拷问 M4 二轮修正——原
+    一律 infra 会让 401 空转重试）。
+    """
     import httpx
 
     resp = httpx.post(
@@ -40,8 +45,13 @@ def _post_json(base_url: str, api_key: str, path: str, body: JsonObject) -> Json
         timeout=_HTTP_TIMEOUT_S,
     )
     if resp.status_code >= 400:
-        raise CoreError.infra(
-            ReasonCode.MODEL_ERROR, f"HTTP {resp.status_code}: {resp.text[:200]}"
+        if resp.status_code in (429, 500, 502, 503, 504):
+            raise CoreError.infra(
+                ReasonCode.MODEL_ERROR, f"HTTP {resp.status_code}: {resp.text[:200]}"
+            )
+        raise CoreError.business(
+            ReasonCode.MODEL_ERROR.value, f"HTTP {resp.status_code}: {resp.text[:200]}",
+            path,
         )
     return cast(JsonObject, resp.json())
 

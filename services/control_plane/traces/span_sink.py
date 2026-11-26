@@ -25,14 +25,14 @@ from services.control_plane.models import TraceSpan
 logger = logging.getLogger(__name__)
 
 
-def _as_int(value: JsonValue) -> int:
-    """seq 属性收窄（非法形状回落 0——对齐缺口由视图标注，不伪造）。"""
+def _as_int(value: JsonValue) -> int | None:
+    """seq 属性收窄；非法形状返回 None（写行时跳过该 span，不伪造 0 对齐）。"""
     if isinstance(value, bool) or not isinstance(value, (int, float, str)):
-        return 0
+        return None
     try:
         return int(value)
     except ValueError:
-        return 0
+        return None
 
 
 class PgSpanTracer:
@@ -83,6 +83,10 @@ class _PgSpan:
         end_ts = datetime.now(UTC)
         if exc_type is not None:
             self._attrs["error"] = f"{exc_type.__name__}: {str(exc_value)[:200]}"
+        span_seq = _as_int(self._attrs.get("seq", 0))
+        if span_seq is None:
+            logger.warning("trace span dropped: invalid seq attr for %s", self._name)
+            return
         try:
             from sqlalchemy import insert as sa_insert
 
@@ -94,7 +98,7 @@ class _PgSpan:
                         trace_id=trace_id,
                         session_id=session_id,
                         run_id=run_id,
-                        seq=_as_int(self._attrs.get("seq", 0)),
+                        seq=span_seq,
                         phase=str(self._attrs.get("phase", "")),
                         segment=self._name,
                         start_ts=self._start_ts,

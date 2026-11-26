@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import cast
 
 from sqlalchemy import select
@@ -12,12 +13,14 @@ from sqlalchemy import select
 from packages.agent_core.errors import CoreError
 from packages.contracts.types import JsonObject, JsonValue
 from services.control_plane.db import make_session_factory, session_scope
+from services.control_plane.audit.pg_ledger import PgAuditLedger
 from services.control_plane.models import EvalCaseIndex, EvalDataset, ExperimentCard
 
 _DECISIONS = ("ADOPT", "REJECT", "ITERATE", "ROLLBACK")
 _CHANGE_TYPES = (
     "prompt", "recipe", "tier_rubric", "threshold", "model_provider",
-    "guard_rule", "retrieval", "dataset",
+    "guard_rule", "retrieval", "dataset", "capability_allowlist",
+    "intent_cascade", "preference_rule", "checkpoint_state",
 )
 
 
@@ -25,8 +28,9 @@ class ExperimentStore:
     """experiment_card / eval_dataset 的 PG 读写（真 PG，无内存兜底）。"""
 
     def __init__(self, dsn: str) -> None:
-        """注入 PG DSN。"""
+        """注入 PG DSN；同时挂审计账本（publish/decide 留证，设计 §7）。"""
         self._factory = make_session_factory(dsn)
+        self._audit = PgAuditLedger(dsn)
 
     def create(
         self, *, experiment_id: str, hypothesis: str, change_type: str,
@@ -105,9 +109,19 @@ class ExperimentStore:
                 raise CoreError.business(
                     "CONTRACT_MISMATCH", f"state {card.state} not decidable", experiment_id
                 )
+            # 设计 §7：实验 decide 写只追加审计（决策 + ADR 引用，X11 留证）
+            _audit = getattr(self, "_audit", None)
+            if _audit is not None:
+                _audit.append(
+                    decided_by, "", "EVAL_EXPERIMENT_DECIDE", decision,
+                    {"experiment_id": experiment_id, "verdict": card.verdict,
+                     "adr_ref": adr_ref}, "",
+                )
             card.state = "DECIDED"
             card.decision = decision
             card.adr_ref = adr_ref
+            card.decided_by = decided_by  # 拷问 M3：决策人走 decided_by 列（不再覆盖 created_by）
+            card.decided_at = datetime.now(UTC)
         return self.get(experiment_id) or {}
 
     def get(self, experiment_id: str) -> JsonObject | None:
@@ -131,6 +145,7 @@ class ExperimentStore:
                 "state": card.state,
                 "decision": card.decision,
                 "adr_ref": card.adr_ref,
+                "decided_by": card.decided_by,
             })
 
     def publish_dataset(self, dataset_id: str, kind: str, cases: list[JsonObject],
@@ -145,9 +160,11 @@ class ExperimentStore:
             existing = session.get(EvalDataset, dataset_id)
             rev = 1
             if existing is not None:
-                if existing.state not in ("DRAFT", "PUBLISHED", "FROZEN"):
+                if existing.state not in ("DRAFT", "PUBLISHED"):
                     raise CoreError.business(
-                        "CONTRACT_MISMATCH", f"state {existing.state} not upgradable", dataset_id
+                        "CONTRACT_MISMATCH",
+                        f"state {existing.state} not upgradable (FROZEN/DEPRECATED 需先废弃流程)",
+                        dataset_id,
                     )
                 if existing.content_hash == content_hash:
                     rev = int(existing.dataset_rev)  # 同内容幂等（E5：拒绝改旧版）
@@ -179,6 +196,14 @@ class ExperimentStore:
                     )
                     .on_conflict_do_nothing()
                 )
+        # 设计 §7：数据集发布写只追加审计（dataset_rev + content_hash 留证）
+        _audit = getattr(self, "_audit", None)
+        if _audit is not None:
+            _audit.append(
+                created_by, "", "EVAL_DATASET_PUBLISH", "OK",
+                {"dataset_id": dataset_id, "kind": kind, "dataset_rev": rev,
+                 "content_hash": content_hash, "case_count": len(cases)}, "",
+            )
         return {"dataset_id": dataset_id, "dataset_rev": rev,
                 "case_count": len(cases), "content_hash": content_hash}
 
