@@ -323,6 +323,7 @@ async def main() -> None:
     # M20（2026-11-26）：L3/L4 经 ModelGateway 注入（模型已配即注入，M06 §2.3 级联纪律）；
     # L2 embedder 仅在 yaml 配置了 embedding 端点时注入，否则 DefaultEmbedder
     # 确定性兜底（设计允许的生产兜底，非测试桩）。
+    from services.control_plane.sessions.pg_history import PgEventHistoryStore
     from services.guardrails.gateway_ports import (
         GatewayIntentClassifier,
         GatewayIntentGateway,
@@ -330,6 +331,7 @@ async def main() -> None:
 
     validator = build_validator(
         attachment_store.get, redis_url, dsn=dsn,
+        history=PgEventHistoryStore(dsn),  # guard/routing 事件双写历史（trace 全链路）
         preferred_grids_get=_preferred_grids_get,
         embedder=(
             _build_route_embedder(embedding_cfg) if embedding_cfg is not None else None

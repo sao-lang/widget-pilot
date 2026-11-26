@@ -12,9 +12,10 @@
   "dependencies": {
     "@tanstack/react-query": "^5.62.0",
     "@tanstack/react-virtual": "^3.11.0",
-    "@widgetpilot/sdk": "workspace:*",
     "@widgetpilot/device-sim": "workspace:*",
+    "@widgetpilot/sdk": "workspace:*",
     "@widgetpilot/widget-bridge": "workspace:*",
+    "antd-mobile": "^5.43.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "recharts": "^2.15.0",

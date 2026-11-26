@@ -383,8 +383,20 @@ def create_app(
 
     @app.get("/api/sessions")
     def list_sessions(user: UserRow = CurrentUser) -> ApiEnvelope:
-        """会话列表：按 user_id 隔离（§4.1）。"""
-        return _ok({"items": [s.id for s in session_store.list_by_user(user.id)]})
+        """会话列表：按 user_id 隔离（§4.1）。
+
+        M13（2026-11-26）：返回完整摘要视图（id/title/state/grid/last_seq/
+        checkpoint_rev/reason_code/evidence_ref/bundle_ref/created_at/
+        updated_at）——列表页状态标签、断点恢复入口与最后活动时间都取自本端点，
+        不再返回裸 id（裸 id 会逼前端逐会话补拉快照，破坏首屏预算）。
+        """
+        return _ok(
+            {
+                "items": [
+                    dict(_session_view(s), title=s.title) for s in session_store.list_by_user(user.id)
+                ]
+            }
+        )
 
     @app.post("/api/sessions", status_code=status.HTTP_200_OK)
     def create_session(

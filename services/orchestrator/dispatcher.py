@@ -20,6 +20,7 @@ import os
 from collections.abc import Callable
 from dataclasses import replace
 from typing import Final, cast
+from uuid import uuid4
 
 import redis
 
@@ -996,6 +997,14 @@ class Dispatcher:
         _tok_session = session_id_var.set(session_id)
         _tok_path = generation_path_var.set(DEFAULT_GENERATION_PATH)
         _tok_payload = clarification_payload_var.set("")
+        # M17-M20 拷问修复（2026-11-26）：任务级全链路 trace——意图/护栏校验
+        # （guard/routing 事件）与 run() 内 CALL_MODEL/TERMINAL span 共用同一
+        # trace_id（run() 复用已设上下文），trace 平台才能聚合到意图阶段。
+        from packages.agent_core.loop.run import run_trace_context
+
+        _tok_trace = run_trace_context.set(
+            (session_id, run_id, f"trace-{uuid4().hex[:12]}")
+        )
         try:
             # A1：校验链先过（ADR-006 V1 安全门禁：规划任务也先过，命中不进模型）。
             validation = self._check_guardrail(session_id, run_id, user_id, task)
@@ -1146,6 +1155,7 @@ class Dispatcher:
             clarification_payload_var.reset(_tok_payload)
             generation_path_var.reset(_tok_path)
             session_id_var.reset(_tok_session)
+            run_trace_context.reset(_tok_trace)
             user_id_var.reset(_tok_user)
         return 1
 

@@ -272,7 +272,13 @@ def run(session_id: str, run_id: str, user_input: Input | str, deps: Deps, cost_
 
     # 2. 抢租约
     lease = _acquire(deps, run_id)
-    trace_id = f"trace-{uuid4().hex[:12]}"
+    # M17-M20 拷问修复：dispatcher 预运行意图校验已设上下文时复用其 trace_id，
+    # 保证意图/护栏事件与本次 run 的 span 同属一条 trace（全链路聚合）。
+    _pre_ctx = run_trace_context.get()
+    if _pre_ctx is not None and _pre_ctx[0] == session_id:
+        trace_id = _pre_ctx[2]
+    else:
+        trace_id = f"trace-{uuid4().hex[:12]}"
 
     def send(
         seq: int,

@@ -123,7 +123,8 @@ def create_prod_app() -> FastAPI:
         return high_confidence_grids(pref_store.get(user_id))
 
     real_validator = build_validator(
-        attachment_store.get, redis_url, dsn=dsn, preferred_grids_get=_preferred_grids
+        attachment_store.get, redis_url, dsn=dsn, preferred_grids_get=_preferred_grids,
+        history=PgEventHistoryStore(dsn),  # guard/routing 事件双写历史（trace 全链路）
     )
 
     def edit_validator(description: str, session_id: str, user_id: str) -> bool:

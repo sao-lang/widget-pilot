@@ -9,6 +9,8 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from typing import Protocol, TypedDict, runtime_checkable
 
+from redis.exceptions import TimeoutError as RedisTimeoutError
+
 from packages.agent_core.types import AgentEvent, JsonValue
 
 
@@ -145,10 +147,18 @@ class RedisEventTail:
     def tail(
         self, last_id: str, session_id: str, timeout_ms: int
     ) -> list[tuple[str, SSEEvent]]:
-        """XREAD BLOCK 等一批新事件，返回 [(stream_id, event), ...]。"""
+        """XREAD BLOCK 等一批新事件，返回 [(stream_id, event), ...]。
+
+        redis-py 在 BLOCK 到期且无数据时对部分客户端配置抛 ``TimeoutError``
+        而非返回空列表（resp3 + retry 路径实测）——此处收敛为空批次，
+        否则 SSE 长连接每空闲一个 timeout 周期必然崩溃（前端陷入重连循环）。
+        """
         key = f"{self._KEY_PREFIX}{session_id}"
         streams = {key: last_id}
-        raw = self._client.xread(streams, count=100, block=timeout_ms)
+        try:
+            raw = self._client.xread(streams, count=100, block=timeout_ms)
+        except RedisTimeoutError:
+            return []  # BLOCK 到期无新事件 = 正常空闲批次
         if not raw:
             return []
         out: list[tuple[str, SSEEvent]] = []

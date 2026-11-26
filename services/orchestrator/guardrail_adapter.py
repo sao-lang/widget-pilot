@@ -22,10 +22,15 @@ from typing import Final
 import redis
 from sqlalchemy.exc import SQLAlchemyError
 
+from packages.agent_core.loop.run import run_trace_context
 from packages.agent_core.types import AgentEvent
 from packages.contracts.enums import GridSpec, ReasonCode
 from packages.contracts.types import TaskFields
 from services.control_plane.attachments.stores import AttachmentRow
+from services.control_plane.sessions.history import (
+    AgentEventHistory,
+    AgentEventHistoryPort,
+)
 from services.guardrails.ports import Embedder, IntentClassifier, IntentGateway
 from services.guardrails.types import AttachmentView, EventPayload, ValidationResult
 from services.orchestrator.validate_chain import validate_chain
@@ -59,36 +64,68 @@ def _attachment_view(row: AttachmentRow, extracted_text: str = "") -> Attachment
 
 
 def _make_event_sink(
-    client: redis.Redis, session_id: str
+    client: redis.Redis,
+    session_id: str,
+    history: AgentEventHistoryPort | None = None,
 ) -> Callable[[EventPayload], None]:
-    """构造事件桥接：把 M06 EventPayload 写入 M04 Redis 事件总线。
+    """构造事件桥接：把 M06 EventPayload 写入 M04 事件流（XADD + 历史双写）。
 
     session_id 由装配闭包按当前校验任务的会话绑定——M06 的 EventPayload 本身
     不含 session_id（判定逻辑与归属解耦），若从 payload 取会落到空 key 丢事件。
     seq 用 Redis 原子自增（per-session），与会话事件同域，避免多 worker 序号冲突；
     kind 直接透传（guard/routing/plan/notice/error 均属 AgentEventKind；skill 事件已删除）。
 
+    M17-M20 拷问修复（2026-11-26，"链路追踪必须覆盖意图识别"）：
+    - run() 内执行的校验经 ``run_trace_context`` 取 (session, run, trace)——
+      guard/routing 事件挂上真实 trace_id，否则 trace 平台聚合不到意图阶段；
+    - 经 ``history`` 端口双写 agent_event_history（与 RedisEventBus.emit 同语义，
+      on_conflict 幂等）——否则历史分页/trace 聚合永远看不到 guard/routing。
+
     Args:
         client: 复用的 Redis 客户端（m3：build_validator 外层建一次，避免每任务新建连接池）。
         session_id: 当前校验任务的会话标识（事件归属）。
+        history: 历史双写端口（生产 PgEventHistoryStore；None 为未启用形态）。
 
     Returns:
         接收 EventPayload 的 sink 闭包。
     """
 
     def sink(payload: EventPayload) -> None:
-        """把一条 M06 payload 转换为 AgentEvent 写入事件流。"""
+        """把一条 M06 payload 转换为 AgentEvent 写入事件流 + 历史表。"""
         seq = int(client.incr(f"{_SEQ_PREFIX}{session_id}"))
+        # run() 内执行时归属真实 trace（意图/护栏阶段进全链路 trace）；run 外留空
+        ctx = run_trace_context.get()
+        if ctx is not None:
+            ctx_session, ctx_run, ctx_trace = ctx
+            if ctx_session == session_id:
+                eff_run, eff_trace = ctx_run, ctx_trace
+            else:  # contextvar 跨任务残留（并发 executor 复用线程）→ 不误挂
+                eff_run, eff_trace = "", ""
+        else:
+            eff_run, eff_trace = "", ""
         event = AgentEvent(
             seq=seq,
             session_id=session_id,
-            run_id="",
+            run_id=eff_run,
             ts=datetime.now(UTC).isoformat(),
             kind=payload.kind,
             phase="",
             payload=payload.payload,
-            trace_id="",
+            trace_id=eff_trace,
         )
+        if history is not None:
+            history.append(
+                AgentEventHistory(
+                    seq=event.seq,
+                    session_id=event.session_id,
+                    run_id=event.run_id,
+                    kind=event.kind,
+                    phase=event.phase,
+                    payload=event.payload,
+                    trace_id=event.trace_id,
+                    created_at=event.ts,
+                )
+            )
         key = f"{_KEY_CHECKPOINT}:events:{session_id}"
         client.xadd(
             key,
@@ -115,6 +152,7 @@ def build_validator(
     classifier: IntentClassifier | None = None,
     gateway: IntentGateway | None = None,
     preferred_grids_get: Callable[[str], list[str]] | None = None,
+    history: AgentEventHistoryPort | None = None,
 ) -> Callable[[str, TaskFields], ValidationResult]:
     """装配生产校验链入口，供 Dispatcher 注入（A1）。
 
@@ -151,7 +189,7 @@ def build_validator(
         session_id = str(fields.get("session_id", ""))
         run_id = str(fields.get("run_id", ""))
         # 事件 sink 按当前会话绑定（M06 payload 不含 session_id，避免落到空 key）。
-        event_sink = _make_event_sink(redis_client, session_id)
+        event_sink = _make_event_sink(redis_client, session_id, history)
         # grid 保持原始字符串交给 validate_chain 强制转换：它内部对非法枚举返回
         # INPUT_INVALID 确定性拒绝；装配层若先行 GridSpec() 抛 ValueError 会绕过该
         # 守卫，导致 dispatcher 走 except 不 ACK 无限重试（ conduct 铁律：确定性失败

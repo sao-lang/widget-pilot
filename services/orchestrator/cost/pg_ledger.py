@@ -72,6 +72,7 @@ class PgCostLedger:
                 iterations=int(r.iterations), tool_calls=int(r.tool_calls),
                 sandbox_minutes=float(r.sandbox_minutes),
                 repro_fingerprint=r.repro_fingerprint,
+                generation_path=r.generation_path,
                 created_at=r.created_at
                 if isinstance(r.created_at, datetime)
                 else datetime.now(UTC),
