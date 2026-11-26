@@ -50,9 +50,10 @@ export default function TracePage({ traceId }: Props) {
     };
 
     const selectedSpan = view.spans.find((s) => s.span_id === selectedSpanId);
-    const spanGuardHits = view.guard_hits.filter(
-      (h) => !selectedSpan || h.stage === selectedSpan.segment,
-    );
+    // 护栏命中展示策略（拷问修复）：GuardHit.stage 迁移固定 INPUT（0007）且
+    // hit↔span 关联字段（seq）未采集——按 stage===segment 过滤会基本失效。
+    // 诚实降级：始终展示 trace 内全量命中；关联采集登记缺口文档。
+    const spanGuardHits = view.guard_hits;
 
     return (
       <div style={{ display: "grid", gap: 16 }}>

@@ -18,7 +18,6 @@ from packages.agent_core.types import JsonObject
 from services.control_plane.db import make_session_factory, session_scope
 from services.control_plane.models import (
     AgentEventHistoryRow,
-    AuditEvent,
     CostLedger,
     GuardHit,
     Session,
@@ -124,9 +123,13 @@ class TraceViewModel(BaseModel):
     data_upto_seq: int
 
 
+_GUARD_GENESIS_HASH = "0" * 64
+"""guard_hit 链创世 prev_hash（M06 PgGuardHitStore._GENESIS，保持同源常量）。"""
+
+
 def _verify_guard_chain(hits: list[GuardHit]) -> bool:
     """guard_hit prev_hash 链链接性校验（I4：本行 prev_hash == 前行 row_hash）。"""
-    prev_row_hash = ""
+    prev_row_hash = _GUARD_GENESIS_HASH
     for row in hits:
         if row.prev_hash != prev_row_hash:
             return False
@@ -143,14 +146,18 @@ def _derive_pipeline(
     kinds = {e.kind for e in events}
     error_kinds = {e.seq for e in events if e.kind == "error"}
     repair_seqs = {s.seq for s in spans if s.segment == "REPAIR"}
-    denied = any(h.decision not in ("OK", "PASS", "ALLOWED", "") for h in hits)
+    # decision 值域 = REJECT/MASK/AWAIT（M06 HitDecision）：仅 REJECT 是拦截，
+    # MASK（脱敏放行）/AWAIT（挂起等澄清）是业务正常路径（B2 修复：原全量取反误判）
+    denied = any(h.decision == "REJECT" for h in hits)
     degraded = any("degraded" in str(s.attributes) for s in spans) or any(
         "degraded" in json.dumps(e.payload, default=str) for e in events
     )
 
-    def _st(executed: bool, failed: bool = False, repaired: bool = False) -> SpanStatus:
+    def _st(executed: bool, failed: bool = False, repaired: bool = False,
+            denied_here: bool = False) -> SpanStatus:
+        # denied 只作用于传入它的步骤（denied_here），不再跨步骤污染
         return derive_span_status(
-            executed=executed, denied=denied and not executed,
+            executed=executed, denied=denied_here,
             failed=failed, repaired=repaired, degraded=degraded,
         )
 
@@ -161,8 +168,9 @@ def _derive_pipeline(
         elif name == "attachment":
             status = _st(any("attachment" in k for k in kinds))
         elif name == "guard_input":
-            status = _st(any(h.stage == "INPUT" for h in hits) or "guard" in kinds,
-                         failed=bool(error_kinds) and name in ("guard_input",))
+            # stage 迁移固定 INPUT（0007）；hits 存在且含 REJECT 才 DENIED
+            status = _st(bool(hits) or "guard" in kinds,
+                         denied_here=denied)
         elif name == "intent_routing":
             status = _st("routing" in kinds or "reasoning" in kinds or bool(spans))
         elif name == "context_assembly":
@@ -172,7 +180,8 @@ def _derive_pipeline(
             status = _st(has_model or "spec" in kinds or "code" in kinds,
                          repaired=bool(repair_seqs))
         elif name == "guard_output":
-            status = _st(any(h.stage == "OUTPUT" for h in hits) or "validation" in kinds)
+            # 出护栏证据走 validation 事件（M08）；stage 恒 INPUT 不作依据
+            status = _st("validation" in kinds or "guard" in kinds)
         elif name == "contract_check":
             status = _st("validation" in kinds)
         elif name == "sandbox":
@@ -255,7 +264,10 @@ def build_trace_view(dsn: str, trace_id: str, user_id: str) -> TraceViewModel:
     reason_code = ""
     if terminal_error is not None:
         payload = dict(terminal_error.payload) if isinstance(terminal_error.payload, dict) else {}
-        reason_code = str(payload.get("reason_code", payload.get("code", "")))
+        # run.py 终态 payload 形态 = {"terminal": {snapshot}}（B3 修复：嵌套取值）
+        terminal = payload.get("terminal")
+        source = terminal if isinstance(terminal, dict) else payload
+        reason_code = str(source.get("reason_code", source.get("code", "")))
     view = TraceViewModel(
         trace_id=trace_id,
         session_id=session_id,
@@ -346,13 +358,14 @@ def export_trace(dsn: str, trace_id: str, user_id: str) -> JsonObject:
                 export_ref=export_key, trace_id=trace_id, user_id=user_id,
                 content_hash=content_hash,
             ))
-        # 导出操作写审计（§7：TRACE_EXPORT + content_hash，只读边界外的留证）
-        session.add(AuditEvent(
-            user_id=user_id, session_id=session_id, actor="m18",
-            action="TRACE_EXPORT", decision="OK",
-            payload={"trace_id": trace_id, "content_hash": content_hash},
-            trace_id=trace_id,
-        ))
+    # 导出操作写审计（§7：TRACE_EXPORT + content_hash）——必须经 PgAuditLedger.append
+    # 走 prev_hash/chain_hash 链（B4 修复：ORM 直插空链值会断 audit hash 链）
+    from services.control_plane.audit.pg_ledger import PgAuditLedger
+
+    PgAuditLedger(dsn).append(
+        user_id, view.session_id, "TRACE_EXPORT", "OK",
+        {"trace_id": trace_id, "content_hash": content_hash}, trace_id,
+    )
     return {
         "download_url": export_key,
         "expires_in": _EXPORT_EXPIRES_S,

@@ -146,10 +146,10 @@ def cross_check(baseline: SliceReport, candidate: SliceReport) -> str:
         return "INSUFFICIENT_SAMPLES"
     fp_up = candidate.first_pass_rate > baseline.first_pass_rate
     sb_down = candidate.sandbox_pass_rate < baseline.sandbox_pass_rate
-    ci_disjoint = candidate.ci95[0] > baseline.ci95[1] or candidate.ci95[1] < baseline.ci95[0]
+    # §3.3C：一次通过率↑ 且沙箱通过率↓ → 无效优化（原文铁律）；CI 不重叠作为
+    # 证据强度（M19 缺口文档口径），不作为第二判定分支（拷问修复：原第二分支
+    # 会把 candidate 沙箱优于 baseline 但 <1.0 的改进误判为无效）
     if fp_up and sb_down:
-        return "INEFFECTIVE_OPTIMIZATION"
-    if fp_up and sb_down is False and ci_disjoint and candidate.sandbox_pass_rate < 1.0:
         return "INEFFECTIVE_OPTIMIZATION"
     return "GATE_OK"
 

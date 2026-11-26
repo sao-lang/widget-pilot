@@ -108,7 +108,6 @@ class ExperimentStore:
             card.state = "DECIDED"
             card.decision = decision
             card.adr_ref = adr_ref
-            card.created_by = decided_by or card.created_by
         return self.get(experiment_id) or {}
 
     def get(self, experiment_id: str) -> JsonObject | None:

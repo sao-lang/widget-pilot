@@ -108,13 +108,14 @@ def test_trace_end_to_end_view_export_and_authz(
     # 事件历史落库（bus 事件 + 运行时 trace_id）——ADR-008 通道的测试形态
     _write_history(PG_DSN, "sess-m18", deps.event_bus.all(), trace_id)
 
-    # 一条 guard_hit（首行 prev_hash=genesis ''）→ hash 链链接成立
+    # 一条 guard_hit（创世 prev_hash = 64 个 "0"，对齐 M06 _GENESIS；decision 值域
+    # REJECT/MASK/AWAIT，取 MASK=脱敏放行；stage 迁移固定 INPUT）
     with session_scope(factory) as session:
         session.add(GuardHit(
             session_id="sess-m18", run_id=spans[0].run_id,
             hit_type="PII", rule_id="r-1", judgement="j", excerpt="x",
-            stage="OUTPUT", decision="PASS", trace_id=trace_id,
-            prev_hash="", row_hash="h-genesis",
+            stage="INPUT", decision="MASK", trace_id=trace_id,
+            prev_hash="0" * 64, row_hash="h-genesis",
         ))
 
     view = build_trace_view(PG_DSN, trace_id, "u-m18")
