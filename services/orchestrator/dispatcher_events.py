@@ -1,8 +1,9 @@
 """P1 #42：确定性命中分支的终态事件发射器工厂。
 
 命中确定性通道跳过 run()（内部发 checkpoint/cost/done），本工厂产出的闭包
-补发终态/澄清事件，seq 与 run.py 同源（从事件窗口 next_seq），payload 与
-run.py:422-425 的 done/error 一致。生产由 worker 注入，测试可直接调闭包断言。
+补发终态/澄清事件，seq 与主链同一 RedisSeqAllocator 域（统一 seq 域，
+2026-11-27 根治：旧 next_seq(bus.all()) 内存计数与 Redis INCR 撞号），
+payload 与 run.py 的 done/error 一致。生产由 worker 注入，测试可直接调闭包断言。
 """
 from __future__ import annotations
 
@@ -25,7 +26,14 @@ __all__ = ["make_terminal_event_emitter"]
 def make_terminal_event_emitter(deps: Deps):
     """构造 ``Callable[[State], None]``：按 state 发 DONE/ERROR/ASK_USER 事件。"""
     def emit(state: State) -> None:
-        seq = events_seq.next_seq(deps.event_bus.all(), state.session_id)
+        session_id = state.session_id
+        # 统一 seq 域：生产注入 allocator 时走同一 Redis 计数器；未注入的
+        # 测试形态退回窗口计数（bus.all() max+1）。
+        seq = (
+            deps.seq_allocator.next(session_id)
+            if deps.seq_allocator is not None
+            else events_seq.next_seq(deps.event_bus.all(), session_id)
+        )
         terminal = state.terminal
         payload: JsonObject
         if terminal is not None:

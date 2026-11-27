@@ -301,19 +301,44 @@ def run(session_id: str, run_id: str, user_input: Input | str, deps: Deps, cost_
         trace_id = f"trace-{uuid4().hex[:12]}"
 
     def send(
-        seq: int,
+        seq: int | None,
         state: State,
         decision: Decision,
         kind: AgentEventKind | str,
         payload: JsonValue = None,
     ) -> int:
-        """发一条事件并返回递增后的 seq（kind 取 AgentEventKind 契约值，显式传参避开闭包推断陷阱）。"""
+        """发一条事件并返回下一 seq（kind 取 AgentEventKind 契约值，显式传参避开闭包推断陷阱）。
+
+        统一 seq 域（2026-11-27 根治 seq 双域冲突）：``seq is None`` 时从统一域
+        分配——注入 SeqAllocator 则 INCR（与护栏/扇出/reasoning/跨进程重投同域），
+        否则（未注入的测试形态）退回窗口计数。旧实现对 cost/done 用本地 ``+1``
+        预占，与其它 emit 端的 INCR 撞号（真实 E2E 实测 cost=5 撞 guard=5、
+        reasoning=18 撞 cost=18、guard=19 撞 done=19），且 PG 历史
+        ON CONFLICT DO NOTHING 吞掉撞号事件致历史缺 kind。
+        """
+        if seq is None:
+            if deps.seq_allocator is not None:
+                seq = deps.seq_allocator.next(session_id)
+            else:
+                seq = events_seq.next_seq(deps.event_bus.all(), session_id)
         events_seq.emit(
             seq, state.phase, decision, bus=deps.event_bus,
             session_id=session_id, run_id=run_id, trace_id=trace_id,
             payload=payload, now=deps.clock.now(), kind=kind,
         )
         return seq + 1
+
+    def emit_step_tail(state: State, seq_no: int, decision: Decision) -> int:
+        """发一个 super-step 的 checkpoint + cost 事件（seq 域收口共用）。
+
+        统一 seq 域下 seq_no 是本迭代首条事件（CHECKPOINT）的预占 seq；
+        cost 由 send(None) 从统一域分配。LOAD_CAPABILITY 自纠正 continue
+        路径与主路径共用，保证预占号不发空（否则该号永久断裂）。
+        """
+        send(seq_no, state, decision, AgentEventKind.CHECKPOINT,
+             cast(JsonObject, {"rev": state.rev, "node": decision.kind}))
+        return send(None, state, decision, AgentEventKind.COST,
+                    cast(JsonObject, {"budget_used": dict(state.budget_used)}))
 
     # 装载后先做一次预算检查（恢复点也受硬上限约束）
     meter.check(state)
@@ -329,9 +354,10 @@ def run(session_id: str, run_id: str, user_input: Input | str, deps: Deps, cost_
                and state.iteration < MAX_ITER):
             # 4. 纯函数决策
             decision: Decision = decide(state)
-            # 统一 seq 域（2026-11-27）：生产注入 SeqAllocator 与护栏/扇出同域；
-            # 旧 bus 内存计数仅在未注入 allocator 的测试形态生效。
-            seq_no = (
+            # 统一 seq 域（2026-11-27）：分配本迭代首条事件（CHECKPOINT）的 seq，
+            # 供 span 对齐与中间态快照；后续 cost/done 由 send(None) 逐条分配。
+            # 旧实现只 INCR 一次而 send 本地 +1 预占 2~3 条，与其它 emit 端撞号。
+            seq_no: int = (
                 deps.seq_allocator.next(session_id)
                 if deps.seq_allocator is not None
                 else events_seq.next_seq(deps.event_bus.all(), session_id)
@@ -389,6 +415,11 @@ def run(session_id: str, run_id: str, user_input: Input | str, deps: Deps, cost_
                         deps, session_id, run_id, trace_id, decision.capability_id or "",
                         decision.level, decision.surface, "DENIED", started_ms,
                     )
+                    # 统一 seq 域（2026-11-27）：seq_no 已 INCR 预占，continue 前
+                    # 必须落盘+发事件，否则该号永久空缺（E2E 实测断裂来源）。
+                    state = state.bump(seq=seq_no, iteration=state.iteration + 1)
+                    state = _persist(state, deps, CheckpointNode.from_decision(decision.kind))
+                    emit_step_tail(state, seq_no, decision)
                     continue
                 try:
                     # M18：能力执行 span（能力 id/级别进 trace）
@@ -409,6 +440,10 @@ def run(session_id: str, run_id: str, user_input: Input | str, deps: Deps, cost_
                             deps, session_id, run_id, trace_id, decision.capability_id or "",
                             decision.level, decision.surface, exc.code, started_ms,
                         )
+                        # 同上：预占 seq 不可空置，continue 前落盘+发事件。
+                        state = state.bump(seq=seq_no, iteration=state.iteration + 1)
+                        state = _persist(state, deps, CheckpointNode.from_decision(decision.kind))
+                        emit_step_tail(state, seq_no, decision)
                         continue
                     raise
                 ref = _store_capability_result(deps, run_id, state.rev, result.output)
@@ -473,32 +508,29 @@ def run(session_id: str, run_id: str, user_input: Input | str, deps: Deps, cost_
             state = _persist(state, deps, CheckpointNode.from_decision(decision.kind))
 
             # 7. 发事件（多种 kind：checkpoint / cost / 业务 kind / 终态）
-            # 每个事件独立递增 seq（I8：连续、无重复、无倒序）
-            cur_seq = seq_no
+            # 每个事件独立递增 seq（I8：连续、无重复、无倒序）；checkpoint 用
+            # 预占 seq_no，cost/终态由 send(None) 从统一域逐条分配。
             # 捕获当前迭代快照传给 send：保住 load() 后的 None 收窄（闭包内会丢失）
             snap: State = state
 
-            cur_seq = send(cur_seq, snap, decision, AgentEventKind.CHECKPOINT,
-                           cast(JsonObject, {"rev": state.rev, "node": decision.kind}))
-            cur_seq = send(cur_seq, snap, decision, AgentEventKind.COST,
-                           cast(JsonObject, {"budget_used": dict(state.budget_used)}))
+            cur_seq = emit_step_tail(snap, seq_no, decision)
             if state.terminal is not None:
                 # 终态确定即落成本账（依赖注入点：生产由 worker 注入真实落库回调，
                 # 测试不注入则无副作用；非测试兼容桩）。
                 if cost_sink is not None:
                     cost_sink(state)
                 # 终态事件按 kind 区分 done/error：前端据此关闭或展示失败态
-                cur_seq = send(cur_seq, snap, decision,
+                cur_seq = send(None, snap, decision,
                                AgentEventKind.DONE if state.terminal.kind == TerminalKind.DONE
                                else AgentEventKind.ERROR,
                                cast(JsonObject, {"terminal": state.snapshot()["terminal"]}))
             elif decision.kind == DecisionKind.ASK_USER:
                 # 澄清提问事件：把问题文本推给前端 HITL 交互
-                cur_seq = send(cur_seq, snap, decision, AgentEventKind.ASK_USER,
+                cur_seq = send(None, snap, decision, AgentEventKind.ASK_USER,
                                cast(JsonObject, {"question": state.spec.question}))
             elif decision.kind == DecisionKind.AWAIT_INPUT:
                 # 挂起事件：透出 reason_code 供前端展示中断原因
-                cur_seq = send(cur_seq, snap, decision, AgentEventKind.INTERRUPTED,
+                cur_seq = send(None, snap, decision, AgentEventKind.INTERRUPTED,
                                cast(JsonObject, {"reason_code": decision.reason_code}))
             state = state.bump(seq=cur_seq - 1)
 
@@ -544,12 +576,7 @@ def run(session_id: str, run_id: str, user_input: Input | str, deps: Deps, cost_
         if cost_sink is not None:
             cost_sink(state)
         try:
-            cur = (
-                deps.seq_allocator.next(session_id)
-                if deps.seq_allocator is not None
-                else events_seq.next_seq(deps.event_bus.all(), session_id)
-            )
-            send(cur, state, Decision(DecisionKind.FAILED), AgentEventKind.ERROR,
+            send(None, state, Decision(DecisionKind.FAILED), AgentEventKind.ERROR,
                  cast(JsonObject, {"terminal": state.snapshot()["terminal"]}))
         except Exception as exc:  # noqa: BLE001 - 事件为旁路，失败不影响确定性终态
             print(f"[run] error event emit failed: {exc}")

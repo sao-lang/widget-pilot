@@ -14,7 +14,7 @@ from uuid import uuid4
 import redis
 
 from packages.agent_core.events import seq as events_seq
-from packages.agent_core.injection import EventBus
+from packages.agent_core.injection import EventBus, SeqAllocator
 from packages.agent_core.types import AgentEvent, JsonObject
 
 logger = logging.getLogger(__name__)
@@ -54,11 +54,13 @@ class TypedEventEmitter:
     def __init__(
         self,
         bus: EventBus,
-        allocator: RedisSeqAllocator,
+        allocator: SeqAllocator,
         session_id: str,
         run_id: str,
         trace_id: str = "",
     ) -> None:
+        """注入事件总线与统一 seq 分配器（协议类型：生产复用 deps.seq_allocator
+        同一实例，避免每个 emitter 各建连接池；计数器域由 Redis key 决定）。"""
         self._bus = bus
         self._allocator = allocator
         self._session_id = session_id

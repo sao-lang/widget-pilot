@@ -1,16 +1,23 @@
 {
-  "music": {
-    "quest": "music",
-    "session_id": "34704dac-d23a-462f-bb80-fab7a61eab57",
-    "run_id": "1a9732da-b8e8-49f6-b2b4-118d89dd3aec",
+  "dino": {
+    "quest": "dino",
+    "session_id": "d1f92840-53cc-46a4-bf47-e4bb7ec2e4dc",
+    "run_id": "ae900925-3ff7-41e6-8d93-9638c7d05943",
     "processed": 1,
-    "final_state": "AWAITING_INPUT",
-    "reason_code": null,
-    "duration_s": 0.1,
-    "events": 3,
-    "seq_contiguous": true,
-    "cost_ledger_rows": 0,
-    "cost": {},
+    "final_state": "FAILED",
+    "reason_code": "NO_VERIFIED_BUNDLE",
+    "duration_s": 24.8,
+    "events": 28,
+    "seq_contiguous": false,
+    "cost_ledger_rows": 1,
+    "cost": {
+      "tokens": 2202,
+      "iterations": 1,
+      "tool_calls": 0,
+      "sandbox_minutes": 0.0,
+      "model_tier": "standard",
+      "generation_path": "llm-only"
+    },
     "bundle_ref": "",
     "bundle_verified": false
   },

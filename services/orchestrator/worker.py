@@ -392,11 +392,17 @@ async def main() -> None:
 
     # ADR-008 L2 确定性解释生产接线（零 LLM）：按 (session_id, run_id) 绑定 emitter
     from services.orchestrator.reasoning_events import ReasoningEmitter
-    from services.orchestrator.tasks.events import RedisSeqAllocator, TypedEventEmitter
+    from services.orchestrator.tasks.events import TypedEventEmitter
+
+    # 统一 seq 域（2026-11-27）：复用 deps 注入的同一 RedisSeqAllocator 实例，
+    # 不再每 sink 各建（同 Redis key 本就同域，复用省连接池）。
+    if deps.seq_allocator is None:
+        raise RuntimeError("统一 seq 域缺失：build_deps 未注入 seq_allocator")
+    seq_allocator = deps.seq_allocator
 
     def _reasoning_sink_factory(session_id: str, run_id: str) -> ReasoningEmitter:
         return ReasoningEmitter(
-            TypedEventEmitter(deps.event_bus, RedisSeqAllocator(redis_url), session_id, run_id)
+            TypedEventEmitter(deps.event_bus, seq_allocator, session_id, run_id)
         )
 
     dispatcher = Dispatcher(

@@ -73,9 +73,16 @@ def build_bundle_pipeline(
         logger.warning("成包管线未启用：S3 配置缺失 %s", exc)
         return None
 
+    # 统一 seq 域（2026-11-27）：artifact 事件经同一域 seq 分配，且必须双写
+    # PG 历史——旧装配 bus 未注入 history，artifact/notice 永不进
+    # agent_event_history（历史分页/trace 聚合看不到 artifact）。
+    from services.control_plane.sessions.pg_history import PgEventHistoryStore
     from services.orchestrator.deps import _DEFAULT_SSE_WINDOW
 
-    bus = RedisEventBus(redis_url, _DEFAULT_SSE_WINDOW, make_event_decoder())
+    bus = RedisEventBus(
+        redis_url, _DEFAULT_SSE_WINDOW, make_event_decoder(),
+        history=PgEventHistoryStore(dsn),
+    )
     audit = PgAuditLedger(dsn)
     bundle_service = BundleService(
         store=PgBundleStore(dsn),

@@ -467,26 +467,29 @@ def test_r1_failed_row_conflict_retries() -> None:
     assert store.updated  # 既有 FAILED 行被更新为重试态
 
 
-# ---- R-2：seq 必须 per-session（不与 M04 会话 seq 冲突）----
+# ---- R-2：seq 必须 per-session（统一 seq 域 wp:eventseq:{session}）----
 def test_r2_seq_is_per_session() -> None:
-    """R-2：RedisEventSink 的 seq 前缀必须含 session_id。"""
+    """R-2：RedisEventSink 的 seq 按 session 独立计数且与主链同一分配器形态。"""
 
     from services.control_plane.attachments.events import RedisEventSink
 
-    # 用假 Redis 验证：不同 session 的 next_seq 互不共享计数器
-    class FakeRedis:
+    # 用假 allocator 验证：不同 session 的 next_seq 互不共享计数器。
+    # 统一 seq 域（2026-11-27）后 sink 内部持 RedisSeqAllocator（_allocator），
+    # per-session 隔离由 Redis key wp:eventseq:{session_id} 保证；这里注入
+    # 同形状 fake 验证 sink 的转发语义。
+    class FakeAllocator:
         def __init__(self) -> None:
             self.counters: dict[str, int] = {}
 
-        def incr(self, key: str) -> int:
-            self.counters[key] = self.counters.get(key, 0) + 1
-            return self.counters[key]
+        def next(self, session_id: str) -> int:
+            self.counters[session_id] = self.counters.get(session_id, 0) + 1
+            return self.counters[session_id]
 
     sink = RedisEventSink(bus=cast(AgentEventBusPort, object()), redis_url="redis://unused")
-    # 测试钩子：注入伪 Redis 替换构造时的真实客户端（避开 Any 穿透类型）。
+    # 测试钩子：注入伪 allocator 替换构造时的真实客户端（避开 Any 穿透类型）。
     # 属性名走变量：既绕开 pyright 私有属性访问，也满足 ruff B010（禁常量名 setattr）。
-    _redis_attr = "_redis"
-    setattr(sink, _redis_attr, FakeRedis())
+    _allocator_attr = "_allocator"
+    setattr(sink, _allocator_attr, FakeAllocator())
     s1a = sink.next_seq("s1")
     s2a = sink.next_seq("s2")
     s1b = sink.next_seq("s1")

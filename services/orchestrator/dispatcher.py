@@ -471,11 +471,17 @@ class Dispatcher:
         self._occurrence_sink = occurrence_sink
         self._reasoning_sink_factory = reasoning_sink_factory
         self._llm_artifact_sink = llm_artifact_sink
-        # Coordinator fan-in 事件的原子 seq 分配器（由 Redis URL 构造，惰性连接）。
+        # Coordinator fan-in 事件的原子 seq 分配器：统一 seq 域（2026-11-27）——
+        # 优先复用 deps 注入的实例（与 run 内核/护栏同计数器）；deps 未注入时
+        # 按队列 Redis URL 构造（同 key 同域），两者皆无则 fan-in fail-fast。
         from services.orchestrator.tasks.events import RedisSeqAllocator
 
         redis_url = getattr(queue, "_redis_url", "")
-        self._seq_allocator = RedisSeqAllocator(str(redis_url)) if redis_url else None
+        self._seq_allocator = (
+            deps.seq_allocator
+            if deps.seq_allocator is not None
+            else (RedisSeqAllocator(str(redis_url)) if redis_url else None)
+        )
 
     def _write_fact(
         self, session_id: str, state: State, last_intent: str, widget_type: str

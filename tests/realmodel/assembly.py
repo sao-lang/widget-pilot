@@ -149,9 +149,6 @@ def build_e2e() -> dict:
         return bundle_store.get(bundle_id, user_id) is not None
 
     # 统一 seq 域（2026-11-27）：复用 deps 注入的同一 RedisSeqAllocator 实例。
-    from services.orchestrator.reasoning_events import ReasoningEmitter
-    from services.orchestrator.tasks.events import TypedEventEmitter
-
     if deps.seq_allocator is None:
         raise RuntimeError("统一 seq 域缺失：build_deps 未注入 seq_allocator")
     _seq_allocator = deps.seq_allocator
@@ -251,10 +248,15 @@ def run_case(env: dict, qid: str, text: str, grid: str | None) -> dict:
     duration = round(_t.monotonic() - t0, 1)
     final = sessions.get(sid)
     client = redis_mod.from_url(REDIS_URL)
-    rows = client.xrange(f"checkpoint:events:{sid}")
+    rows = client.xrange(f"checkpoint:events:{sid}") or []
     seqs = []
     for _, fields in rows:
-        data = fields.get("data") or fields.get(b"data")
+        if fields is None:
+            continue
+        raw = fields.get("data") or fields.get(b"data")
+        if raw is None:
+            continue
+        data = raw if isinstance(raw, str) else raw.decode("utf-8")
         try:
             seqs.append(json.loads(data)["seq"])
         except Exception as exc:  # noqa: BLE001 - 非 JSON 帧跳过（调试留痕）

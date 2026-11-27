@@ -87,22 +87,17 @@ class AttachmentEventEmitter:
 class RedisEventSink:
     """生产事件 sink：把 M05 事件写入 M04 的 RedisEventBus（A8 跨 worker 可消费）。
 
-    与测试替身同接口（emit/next_seq）；seq 用 Redis INCR 分配，
-    避免多 worker 各自从 1 开始造成 SSE 序号冲突。
-
-    Attributes:
-        _bus: M04 事件总线（生产为 RedisEventBus）。
-        _redis: Redis 客户端（会话级 seq 自增）。
-        _seq_prefix: Redis seq key 前缀。
+    与测试替身同接口（emit/next_seq）；seq 用统一 seq 域的 Redis INCR 分配
+    （2026-11-27 根治：旧独立前缀 ``wp:m05:eventseq:`` 是另一计数器，与主域
+    ``wp:eventseq:`` 撞号——注释虽称"与 M04 会话 seq 同域"实际并不同域）。
     """
 
     def __init__(self, bus: AgentEventBusPort, redis_url: str) -> None:
         """注入 M04 RedisEventBus 与 Redis URL。"""
-        self._bus = bus
-        import redis
+        from services.orchestrator.tasks.events import RedisSeqAllocator
 
-        self._redis = redis.from_url(redis_url)
-        self._seq_prefix = "wp:m05:eventseq:"
+        self._bus = bus
+        self._allocator = RedisSeqAllocator(redis_url)
 
     def emit(self, event: JsonObject) -> None:
         """把事件字典转成 AgentEvent 写入总线（best-effort 由 emitter 保证）。"""
@@ -127,8 +122,7 @@ class RedisEventSink:
     def next_seq(self, session_id: str = "") -> int:
         """Redis 原子自增分配**会话级**单调 seq（R-2：与 M04 会话 seq 同域）。
 
-        M04 的 seq 是每会话 max+1；M05 若用全局计数器会写出比会话最大值小的
-        seq，SSE 按 `seq > last_event_id` 续传时事件丢失。故必须 per-session。
+        统一域 ``wp:eventseq:{session_id}``（RedisSeqAllocator，0-based）；
+        per-session 计数保证 SSE 按 ``seq > last_event_id`` 续传不丢事件。
         """
-        key = f"{self._seq_prefix}{session_id or 'global'}"
-        return int(self._redis.incr(key))
+        return self._allocator.next(session_id or "global")
