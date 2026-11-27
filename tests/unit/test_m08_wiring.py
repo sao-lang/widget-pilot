@@ -119,6 +119,7 @@ def test_full_chain_passes_in_fixed_stage_order() -> None:
         "CAPABILITY_ASSERT",
         "INTERACTION_ASSERT",
         "DEVICE_API_ASSERT",
+        "DEVICE_IMPACT",
         "EVIDENCE_WRITE",
         "PASSED",
     )
@@ -231,6 +232,7 @@ def test_a16_stage_sequence_has_no_gaps() -> None:
         "CAPABILITY_ASSERT",
         "INTERACTION_ASSERT",
         "DEVICE_API_ASSERT",
+        "DEVICE_IMPACT",
         "EVIDENCE_WRITE",
         "PASSED",
     )

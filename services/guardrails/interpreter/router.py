@@ -1,6 +1,12 @@
-"""三层解释器路由（ADR-013（原 ADR-016 已合并））：规则 → 本地小模型 → 云端兜底。
+"""三层解释器路由（ADR-013/ADR-022）：规则 → 本地小模型 → 云端兜底。
 
 严格单向降级，禁止「云端失败再回编译」；本地层不算 LLM（U-3）。
+分流演进（ADR-022）：rule clarification 只对**拒绝类**短路——
+- 带 out_of_scope 证据：短路（拒绝类不进任何模型，I14）；
+- 其余 clarification（缺 grid / 长尾句式解析不出）：进本地 kNN，命中（≥阈值）
+  迁移槽位 → compiled，未命中返回 rule 原 clarification（追问/由调用方分流
+  LLM 兜底）。误命中防线：闲聊句无 grid token，GENERATION 迁移不出 grid 恒
+  fallback（local_model 的 token 边界校验 + D-6 不推断规格）。
 """
 from __future__ import annotations
 
@@ -26,10 +32,18 @@ class InterpreterRouter:
             if result.kind == "compiled" and result.confidence >= self.threshold:
                 return result
             if result.kind == "clarification":
-                # 可补槽位：追问优先，不浪费模型调用
+                # ADR-022 分流：只有拒绝类短路；其余交本地 kNN 兜底长尾句式。
+                if any(str(e).startswith("out_of_scope") for e in result.evidence):
+                    return result
+                if self._local is not None:
+                    local = self._local.interpret(description, attachments, fields)
+                    if local.kind == "compiled":
+                        return local
+                    # 未命中 → 保持 rule 追问（不落 cloud：缺槽位是反问场景，
+                    # 云端 LLM 兜底由调用方按 clarification 分流语义决定）。
                 return result
 
-        # 第 2 层：本地小模型（不出本机，不算 LLM）
+        # 第 2 层：本地小模型（不出本机，不算 LLM）；rule 未注入时直接进本层
         if self._local is not None:
             result = self._local.interpret(description, attachments, fields)
             if result.kind == "compiled":

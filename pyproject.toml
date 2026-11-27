@@ -29,6 +29,7 @@ dependencies = [
     "bcrypt>=4.0",          # M04：密码哈希备选（argon2 不可用时）
     # M05 对象存储用 httpx + SigV4 直连 MinIO（已在基础依赖），无 boto3
     "rapidocr-onnxruntime>=1.4.4",  # M05：content_extraction 区域化 OCR（§2.1）
+    "tokenizers>=0.20",  # ADR-022：本地 kNN 层 ONNX embedding 的 XLM-R 分词器
     "imageio-ffmpeg>=0.8.1",  # M05：视频关键帧（§2.1，自带静态二进制）
 ]
 

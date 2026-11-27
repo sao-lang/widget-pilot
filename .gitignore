@@ -39,3 +39,7 @@ Thumbs.db
 .conductor/archive/
 .conductor/execution-state.json
 .conductor/execution-state-*.json
+
+# ADR-022：本地模型权重不进 git（podman 只读卷挂载分发）
+infra/models/
+.local/

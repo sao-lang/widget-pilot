@@ -1,0 +1,61 @@
+# 本机全栈启动 runbook（无 Docker，podman + 本机进程）
+
+> 2026-11-27 实测口径。Docker 已卸载；`podman compose` 不可用（machine URI 故障），
+> 全栈联调用**本机原生进程**跑应用服务，podman 只跑 PG/Redis 沙箱。
+
+## 0. 前置
+
+- PG/Redis：`podman run` 起的 `wp-m09-pg`（127.0.0.1:5432，widgetpilot/widgetpilot_dev）与
+  `wp-m09-redis`（127.0.0.1:6379）。状态：`D:/apps/podman/podman.exe ps`。
+- 沙箱镜像 `wp-sandbox:dev` 已存在（`podman images`）。
+
+## 1. 对象存储 = SeaweedFS（MinIO 已归档，镜像全源拉不到）
+
+MinIO 开源服务端 2026 起归档（dl.min.io 返回 410 Gone），daocloud/quay/1ms 均不可得。
+替代：**SeaweedFS 4.55**（S3 网关，SigV4 兼容，项目 S3EvidenceStore 为 httpx+SigV4 直连，无 boto3）。
+
+```bash
+# 二进制经 gh-proxy 下载（~50MB）：
+# https://gh-proxy.com/https://github.com/seaweedfs/seaweedfs/releases/download/4.55/windows_amd64.zip
+/tmp/seaweedfs/weed.exe server \
+  -dir E:/vsc-workspace/widgetpilot/.local/seaweedfs-data \
+  -volume.max 0 -master.volumeSizeLimitMB 4096 \
+  -s3 -s3.config E:/vsc-workspace/widgetpilot/.local/s3.json \
+  -s3.port 9000 -ip 127.0.0.1
+```
+
+- 凭证（`infra/.local/s3.json` 已配，与 compose 默认一致）：`wpdev / wpdev-secret`，桶 `wp-dev` **PUT 自动创建**。
+- 回环验证：`S3_ENDPOINT=http://127.0.0.1:9000 S3_ACCESS_KEY=wpdev S3_SECRET_KEY=wpdev-secret S3_BUCKET=wp-dev .venv/Scripts/python.exe -c "from services.sandbox_runner.ports import S3EvidenceStore; s=S3EvidenceStore(); r=s.put('smoke/t.txt', b'x'); assert s.get(f\"{r.key}#sha256:{r.hash}\")==b'x'"`
+
+## 2. 公共环境变量（worker / control-plane 同用）
+
+```bash
+export DATABASE_URL="postgresql+asyncpg://widgetpilot:widgetpilot_dev@127.0.0.1:5432/widgetpilot"
+export REDIS_URL="redis://127.0.0.1:6379/0"
+export S3_ENDPOINT="http://127.0.0.1:9000" S3_ACCESS_KEY=wpdev S3_SECRET_KEY=wpdev-secret S3_BUCKET=wp-dev
+export JWT_SECRET=change-me-dev-only
+export WIDGETPILOT_MODEL_PROVIDERS=E:/vsc-workspace/widgetpilot/infra/deploy/model_providers.yaml
+export SILICONFLOW_API_KEY=<key 经 env 注入，不落盘>
+export NO_PROXY=api.siliconflow.cn          # 本机代理断流 api.siliconflow.cn
+export WIDGETPILOT_CONTAINER_CLI_PATH=D:/apps/podman/podman.exe
+export WIDGETPILOT_REWORK_LLM=on            # 有界返工（ADR-013 返工③）
+```
+
+## 3. 迁移 + 三服务
+
+```bash
+cd services/control_plane/migrations && DATABASE_URL="postgresql://widgetpilot:widgetpilot_dev@127.0.0.1:5432/widgetpilot" E:/vsc-workspace/widgetpilot/.venv/Scripts/python.exe -m alembic upgrade head
+# control-plane（healthz 探活）
+.venv/Scripts/python.exe -m uvicorn services.control_plane.api.main:app --host 127.0.0.1 --port 8000
+# orchestrator worker（真实模型网关 fail-fast：缺 key 直接退出属预期）
+.venv/Scripts/python.exe -m services.orchestrator.worker
+# 前端
+cd apps/web && pnpm dev   # :5173，/api 代理→127.0.0.1:8000
+```
+
+- 冒烟：`curl http://127.0.0.1:8000/healthz` → `{"status":"OK",...}`；注册 `POST /api/auth/register {email,password}`。
+
+## 4. 已知事项
+
+- intent 路由/沙箱代码在途改动时不要中途起 worker（半改状态）。
+- 集成测试带 S3 环境变量后，原 MinIO 阻断的 3 例已转绿（test_m08_sandbox_pg.py 6 passed）。

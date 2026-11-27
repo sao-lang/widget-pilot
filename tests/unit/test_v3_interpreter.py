@@ -123,20 +123,75 @@ def test_router_uses_rule_first_zero_model() -> None:
 
 
 def test_router_falls_to_local_when_rule_low_confidence() -> None:
+    """ADR-022：rule 缺 grid 的 clarification → 本地 kNN 命中迁移 → compiled。"""
     types = _import("services.guardrails.interpreter.types")
     Router = _import("services.guardrails.interpreter.router").InterpreterRouter
+    RuleInterpreter = _import("services.guardrails.interpreter.rule").RuleInterpreter
     LocalModelInterpreter = _import("services.guardrails.interpreter.local_model").LocalModelInterpreter
 
     class _FakeWeight:
-        def tag(self, text: str) -> dict:
-            # 值必须是描述中真实 token（review B2 取值域校验）
-            return {"grid": "2x2", "data": "日期", "host": "桌面", "confidence": 0.8}
+        """自包含 mock：embed + samples（测试不依赖真权重文件）。"""
+
+        def embed(self, text: str) -> list[float]:
+            # 「日期卡片」语境 → 样本同款向量；其余正交（低相似）
+            return [1.0, 0.0] if "日期" in text else [0.0, 1.0]
+
+        def samples(self) -> list[dict]:
+            return [{
+                "id": "T1", "text": "桌面上加个 2x2 的日期卡片",
+                "intent": "WIDGET_GENERATION",
+                "slots": {"grid": "2x2", "host": "桌面", "data": "日期"},
+            }]
 
     model = LocalModelInterpreter(weights=_FakeWeight())
-    router = Router(rule=None, local_model=model)
-    result = router.interpret("给我整一个能显示日期的小玩意，规格 2x2，桌面", (), {})
+    router = Router(rule=RuleInterpreter(), local_model=model)
+    # 「帮我整一个显示日期的小玩意，规格 2x2」：rule 缺 grid 追问 → kNN 命中
+    result = router.interpret("帮我整一个显示日期的小玩意，规格 2x2", (), {})
     assert result.layer_used == types.LayerUsed.LOCAL
     assert result.kind == "compiled"
+    assert result.instances[0].slots["grid"] == "2x2"
+    # host 未在描述中出现 → 丢槽不硬塞
+    assert "host" not in result.instances[0].slots
+
+
+def test_router_short_circuits_oos_clarification() -> None:
+    """ADR-022 分流：带 out_of_scope 证据的 clarification 不进本地层（I14）。"""
+    Router = _import("services.guardrails.interpreter.router").InterpreterRouter
+    RuleInterpreter = _import("services.guardrails.interpreter.rule").RuleInterpreter
+
+    class _NeverCalledLocal:
+        def interpret(self, *a, **k):
+            pytest.fail("越界 clarification 不应进本地层")
+
+    router = Router(rule=RuleInterpreter(), local_model=_NeverCalledLocal())
+    oos = router.interpret("帮我总结下这个文档然后放到一个 2x2 的卡片里", (), {})
+    assert oos.kind == "clarification"
+
+
+def test_router_keeps_rule_clarification_when_local_misses() -> None:
+    """ADR-022 分流：本地 kNN 未命中 → 返回 rule 原 clarification，不落 cloud。"""
+    types = _import("services.guardrails.interpreter.types")
+    Router = _import("services.guardrails.interpreter.router").InterpreterRouter
+    RuleInterpreter = _import("services.guardrails.interpreter.rule").RuleInterpreter
+    LocalModelInterpreter = _import("services.guardrails.interpreter.local_model").LocalModelInterpreter
+
+    class _MissWeight:
+        def embed(self, text: str) -> list[float]:
+            return [0.0, 1.0]  # 与样本正交 → 低于阈值
+
+        def samples(self) -> list[dict]:
+            return [{
+                "id": "T1", "text": "桌面上加个 2x2 的日期卡片",
+                "intent": "WIDGET_GENERATION", "slots": {"grid": "2x2"},
+            }]
+
+    router = Router(
+        rule=RuleInterpreter(),
+        local_model=LocalModelInterpreter(weights=_MissWeight()),
+    )
+    result = router.interpret("帮我在桌面做个显示日期的小组件", (), {})
+    assert result.kind == "clarification"
+    assert result.layer_used == types.LayerUsed.RULE
 
 
 def test_router_cloud_fallback_when_all_above_fail() -> None:
@@ -147,9 +202,32 @@ def test_router_cloud_fallback_when_all_above_fail() -> None:
         def interpret(self, *a, **k):
             return types.InterpretResult.fallback("stub-fail")
 
-    router = Router(rule=_AlwaysFail(), local_model=_AlwaysFail())
+    router = Router(rule=None, local_model=_AlwaysFail())
     result = router.interpret("帮我总结下这个文档然后放到一个 2x2 的卡片里", (), {})
     assert result.layer_used == types.LayerUsed.CLOUD
+
+
+def test_router_no_rule_goes_local_first() -> None:
+    """rule 未注入（测试/降级）→ 本地层直进（原三层链路保持）。"""
+    types = _import("services.guardrails.interpreter.types")
+    Router = _import("services.guardrails.interpreter.router").InterpreterRouter
+    LocalModelInterpreter = _import("services.guardrails.interpreter.local_model").LocalModelInterpreter
+
+    class _FakeWeight:
+        def embed(self, text: str) -> list[float]:
+            return [1.0, 0.0]
+
+        def samples(self) -> list[dict]:
+            return [{
+                "id": "T1", "text": "桌面上加个 2x2 的日期卡片",
+                "intent": "WIDGET_GENERATION",
+                "slots": {"grid": "2x2", "host": "桌面"},
+            }]
+
+    router = Router(rule=None, local_model=LocalModelInterpreter(weights=_FakeWeight()))
+    result = router.interpret("桌面规格 2x2 放卡片", (), {})
+    assert result.layer_used == types.LayerUsed.LOCAL
+    assert result.kind == "compiled"
 
 
 # ---------- 权重校验（podman 卷挂载路径） ----------
@@ -171,6 +249,38 @@ def test_manifest_sha256_mismatch_fails() -> None:
         loader.load_weights("/infra/models/slot-tagger/v1", expect_sha256="0" * 64)
 
 
+# ---------- ADR-022 真权重冒烟（权重文件在 infra/models/slot-tagger/v1） ----------
+
+def test_real_weights_load_passes_sha256() -> None:
+    """真权重到位时 manifest/sha256/样本数全链校验通过；未到位则跳过。"""
+    import os
+
+    root = os.path.join("infra", "models", "slot-tagger", "v1")
+    if not os.path.isfile(os.path.join(root, "model.onnx")):
+        pytest.skip("真权重未就位（环境阻断登记）")
+    loader = _import("services.guardrails.interpreter.weights")
+    manifest = loader.load_weights(root)
+    assert manifest.sample_count == len(loader.load_knn_samples(root))
+
+
+def test_real_onnx_knn_smoke() -> None:
+    """真 ONNX 推理冒烟：同义改写句命中迁移 grid；闲聊句 fallback。"""
+    import os
+
+    root = os.path.join("infra", "models", "slot-tagger", "v1")
+    if not os.path.isfile(os.path.join(root, "model.onnx")):
+        pytest.skip("真权重未就位（环境阻断登记）")
+    LocalModelInterpreter = _import("services.guardrails.interpreter.local_model").LocalModelInterpreter
+    model = LocalModelInterpreter(path=root)
+    hit = model.interpret("帮我整一个能显示天气的小玩意，2x2 的，放主屏", (), {})
+    assert hit.kind == "compiled"
+    assert hit.layer_used.value == "local"
+    assert hit.instances[0].slots["grid"] == "2x2"
+    assert hit.confidence >= 0.75
+    miss = model.interpret("今天天气怎么样", (), {})
+    assert miss.kind == "fallback"
+
+
 # ---------- 独立 review 回归（Round 1 Blocker/Should） ----------
 
 def test_data_slot_is_real_token_not_regex_pattern() -> None:
@@ -185,25 +295,76 @@ def test_data_slot_is_real_token_not_regex_pattern() -> None:
         assert data in desc, f"data 应是描述原文 token，实际={data!r}"
 
 
-def test_local_model_rejects_illegal_grid_and_out_of_scope_tag() -> None:
-    """review B2：非法 grid / 越界键 / 低置信 → fallback，不硬塞。"""
+def test_local_model_rejects_illegal_grid_and_low_similarity() -> None:
+    """ADR-022：非法 grid 槽位丢弃 / 低相似度 → fallback，不硬塞。"""
     types = _import("services.guardrails.interpreter.types")
     LocalModelInterpreter = _import("services.guardrails.interpreter.local_model").LocalModelInterpreter
 
-    class _BadGrid:
-        def tag(self, text): return {"grid": "999x999", "confidence": 0.9}
+    class _BadGridSample:
+        """grid 999x999 非法枚举 → 丢槽 → GENERATION 无 grid → fallback。"""
 
-    class _OOSTag:
-        def tag(self, text): return {"grid": "2x2", "intent": "OUT_OF_SCOPE", "confidence": 0.9}
+        def embed(self, text): return [1.0, 0.0]
 
-    class _LowConf:
-        def tag(self, text): return {"grid": "2x2", "confidence": 0.3}
+        def samples(self):
+            return [{
+                "id": "T1", "text": "桌面上加个 999x999 的日期卡片",
+                "intent": "WIDGET_GENERATION", "slots": {"grid": "999x999"},
+            }]
 
-    for weights in (_BadGrid(), _OOSTag(), _LowConf()):
+    class _LowSim:
+        def embed(self, text): return [0.0, 1.0]  # 与样本正交
+
+        def samples(self):
+            return [{
+                "id": "T1", "text": "桌面上加个 2x2 的日期卡片",
+                "intent": "WIDGET_GENERATION", "slots": {"grid": "2x2"},
+            }]
+
+    for weights in (_BadGridSample(), _LowSim()):
         r = LocalModelInterpreter(weights=weights).interpret(
-            "桌面上加个 2x2 的日期卡片，桌面", (), {})
+            "桌面上加个 999x999 的日期卡片", (), {})
         assert r.kind == "fallback"
         assert r.layer_used == types.LayerUsed.LOCAL
+
+
+def test_local_model_no_family_is_fallback() -> None:
+    """ADR-022：意图族无样本（WIDGET_CANCEL 族无 delete 样本）→ NO_FAMILY。"""
+    types = _import("services.guardrails.interpreter.types")
+    LocalModelInterpreter = _import("services.guardrails.interpreter.local_model").LocalModelInterpreter
+
+    class _EmptyCancel:
+        def embed(self, text): return [1.0, 0.0]
+
+        def samples(self):
+            return [{
+                "id": "T1", "text": "桌面上加个 2x2 的日期卡片",
+                "intent": "WIDGET_GENERATION", "slots": {"grid": "2x2"},
+            }]
+
+    r = LocalModelInterpreter(weights=_EmptyCancel()).interpret(
+        "把桌面上的旧卡片取消掉", (), {})
+    assert r.kind == "fallback"
+    assert r.reason == types.FallbackReason.NO_FAMILY
+
+
+def test_local_model_modify_without_grid_compiles() -> None:
+    """ADR-022：MODIFY 迁移无 grid 允许 compiled（rework 从目标 bundle 继承）。"""
+    LocalModelInterpreter = _import("services.guardrails.interpreter.local_model").LocalModelInterpreter
+
+    class _ModifyWeight:
+        def embed(self, text): return [1.0, 0.0]
+
+        def samples(self):
+            return [{
+                "id": "T2", "text": "把日历控件改成 4x4 的",
+                "intent": "WIDGET_MODIFY", "slots": {"grid": "4x4"},
+            }]
+
+    r = LocalModelInterpreter(weights=_ModifyWeight()).interpret(
+        "把日历控件改一下", (), {})
+    assert r.kind == "compiled"
+    assert r.instances[0].intent_id == "WIDGET_MODIFY"
+    assert "grid" not in r.instances[0].slots
 
 
 def test_alias_variants_single_instance() -> None:
@@ -262,17 +423,25 @@ def test_data_nearest_host_not_reused() -> None:
 
 
 def test_confidence_nonfinite_is_fallback() -> None:
-    """review S6：NaN / inf / bool 置信度 fail-closed，不绕过 U-4 阈值。"""
+    """review S6 沿革：非有限向量（NaN/-inf）fail-closed，不绕过阈值。"""
     LocalModelInterpreter = _import("services.guardrails.interpreter.local_model").LocalModelInterpreter
-    for conf in (float("nan"), float("inf"), True):
+    for value in (float("nan"), float("-inf")):
         class _W:
-            def __init__(self, value): self.value = value
+            def __init__(self, v): self.v = v
 
-            def tag(self, text): return {"grid": "2x2", "confidence": self.value}
+            def embed(self, text):
+                # 样本向量合法，查询向量非有限 → 查询归一化处 fail-closed
+                return [1.0, 0.0] if "样本" in text else [self.v, 1.0]
 
-        r = LocalModelInterpreter(weights=_W(conf)).interpret(
+            def samples(self):
+                return [{
+                    "id": "T1", "text": "样本文本 桌面上加个 2x2 的日期卡片",
+                    "intent": "WIDGET_GENERATION", "slots": {"grid": "2x2"},
+                }]
+
+        r = LocalModelInterpreter(weights=_W(value)).interpret(
             "桌面上加个 2x2 的日期卡片", (), {})
-        assert r.kind == "fallback", conf
+        assert r.kind == "fallback", value
 
 
 def test_rule_interpreter_integrates_attachment_tools() -> None:

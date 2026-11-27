@@ -22,6 +22,7 @@ class FallbackReason(StrEnum):
     LAYER_UNAVAILABLE = "LAYER_UNAVAILABLE"  # 本地权重缺失/损坏
     SCHEMA_MISMATCH = "SCHEMA_MISMATCH"  # 模型输出不合 schema
     LOW_CONFIDENCE = "LOW_CONFIDENCE"  # 低于阈值
+    NO_FAMILY = "NO_FAMILY"  # 意图族无样本（ADR-022：如 WIDGET_CANCEL 族）
     STUB_FAIL = "STUB_FAIL"  # mock/测试用
 
 
@@ -57,10 +58,16 @@ class InterpretResult:
 
 @dataclass(slots=True, frozen=True)
 class WeightsManifest:
-    """本地模型权重清单（podman 只读卷挂载下的诚信校验）。"""
+    """本地模型权重清单（podman 只读卷挂载下的诚信校验）。
+
+    ADR-022：sha256 主体仍是 model.onnx；tokenizer.json / samples.json 的
+    hash 为可选字段（提供即校验），sample_count 必须与 samples.json 实际条数一致。
+    """
 
     version: str
     sha256: str
     sample_count: int
+    tokenizer_sha256: str = ""
+    samples_sha256: str = ""
     intent_families: tuple[str, ...] = ()
     license: str = ""

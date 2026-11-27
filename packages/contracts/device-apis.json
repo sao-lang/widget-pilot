@@ -2,6 +2,20 @@
   "$schema": "device-apis v1 (ADR-010 §2.2 单一事实来源)",
   "version": "1.0",
   "source_note": "约束值参考 Android AppWidget/Glance 官方文档（2026-11-22 检索）：updatePeriodMillis≥30min、广播 10s ANR、Glance 建议每小时≤1次、RemoteViews 位图内存 6*w*h。",
+  "impact_thresholds_source_note": "设备影响检测阈值（ADR-023 D 阶段，2026-11-27）：sim_seconds=60 覆盖契约的每分钟窗口口径；frame_ms=1000 对齐小组件秒级更新粒度；cpu_budget_wall_ms=5000 取沙箱 15s 硬超时的 1/3；frame_budget_wall_ms=200 对齐 Android 输入分发预算量级；max_active_intervals=3/max_ticks_per_second=6 允许时钟类 widget 1 个 1s tick 并留 2 个并发计时器余量；max_device_api_calls_per_second=5 远低于 api_limits 最小间隔（15s）对应的合法频率；max_listener_duplicates=0 因原生 addEventListener 对同 (type,fn) 幂等、重复注册必为泄漏。",
+  "impact_thresholds": {
+    "sim_seconds": 60,
+    "frame_ms": 1000,
+    "raf_frame_ms": 16,
+    "mount_budget_wall_ms": 1000,
+    "cpu_budget_wall_ms": 5000,
+    "frame_budget_wall_ms": 200,
+    "max_active_intervals": 3,
+    "max_ticks_per_second": 6,
+    "max_timers_total": 32,
+    "max_listener_duplicates": 0,
+    "max_device_api_calls_per_second": 5
+  },
   "api_limits": {
     "device.getLocation": { "min_interval_ms": 30000, "doze_deferred": true },
     "device.getBattery": { "min_interval_ms": 60000, "doze_deferred": false },

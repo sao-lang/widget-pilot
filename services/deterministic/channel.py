@@ -23,6 +23,7 @@ from services.deterministic.compiler import (
     compile_spec,
     render_tsx,
 )
+from services.guardrails.interpreter.local_model import LocalModelInterpreter
 from services.guardrails.interpreter.router import InterpreterRouter
 from services.guardrails.interpreter.rule import RuleInterpreter
 from services.guardrails.interpreter.types import InterpretResult
@@ -107,9 +108,15 @@ def run_deterministic(
     session_query=None,
 ) -> ChannelResult:
     """一条描述 → 一个通道结果 dict；不调云端模型（llm_fallback 只标注）。"""
-    itp = interpreter or InterpreterRouter(rule=RuleInterpreter(
-        capability_load_fn=load_fn if load_fn is not None else None,
-    ))
+    itp = interpreter or InterpreterRouter(
+        rule=RuleInterpreter(
+            capability_load_fn=load_fn if load_fn is not None else None,
+        ),
+        # ADR-022：本地 kNN 层生产接线（rule 未命中可补槽位时兜底）。
+        # 权重缺失时 LocalModelInterpreter 内部 fail-safe（warning + LAYER_UNAVAILABLE），
+        # 不阻断确定性通道，不造假实现。
+        local_model=LocalModelInterpreter(),
+    )
     result = itp.interpret(description, attachments, {})
     branch = _branch_from(result)
 

@@ -47,6 +47,13 @@ from services.sandbox_runner.assertions import (
 )
 from services.sandbox_runner.compile import compile_tsx
 from services.sandbox_runner.evidence import verify_evidence_refs, write_evidence
+from services.sandbox_runner.impact import (
+    TELEMETRY_DEGRADED_CASE,
+    device_impact_enabled,
+    evaluate_device_impact,
+    load_impact_thresholds,
+    parse_device_impact_metrics,
+)
 from services.sandbox_runner.ports import (
     DockerCliRunner,
     DockerRunnerPort,
@@ -161,6 +168,15 @@ def run_sandbox(
             "thresholds": device_cfg.thresholds,
         },
     }
+    # ADR-023 D 阶段：设备影响检测默认 on（WIDGETPILOT_DEVICE_IMPACT=off 关闭）；
+    # 阈值随 payload 注入沙箱（单一事实来源 device-apis.json impact_thresholds），
+    # runner 只采集原始指标、不判阈值，判定收敛在 Python 侧 impact.py。
+    impact_on = device_impact_enabled()
+    if impact_on:
+        payload["device_impact"] = {
+            "enabled": True,
+            "thresholds": load_impact_thresholds(),
+        }
     payload_bytes = canonical_json(payload).encode("utf-8")
 
     try:
@@ -219,9 +235,33 @@ def run_sandbox(
             device_ok = _device_calls_safe(report.get("device_calls", ()))
             case_specs.append(("device_api_safe", device_ok))
 
+            # ADR-023 D 阶段：设备性能/续航影响检测（渲染异常/定时器密度/忙循环/
+            # 监听器泄漏/device API 频率）。遥测自身异常=环境降级记 case 不判失败；
+            # widget 行为超阈值=判失败（复用 SANDBOX_TEST_FAILED，不改契约形状）。
+            stages.append("DEVICE_IMPACT")
+            impact_ok = True
+            if impact_on:
+                impact_metrics = parse_device_impact_metrics(report.get("device_impact"))
+                if impact_metrics is None:
+                    case_specs.append((TELEMETRY_DEGRADED_CASE, True))
+                    logger.warning(
+                        "device impact telemetry degraded (missing/malformed); "
+                        "recorded as non-failing case %s",
+                        TELEMETRY_DEGRADED_CASE,
+                    )
+                else:
+                    impact_cases = evaluate_device_impact(
+                        impact_metrics,
+                        load_impact_thresholds(),
+                        _as_mapping_list(report.get("device_calls", ())),
+                        grid,
+                    )
+                    case_specs.extend(impact_cases)
+                    impact_ok = all(ok for _, ok in impact_cases)
+
             if not capability_ok:
                 reason = ReasonCode.CAPABILITY_DENIED
-            elif not (size_ok and runtime_ok and interactions_ok and device_ok):
+            elif not (size_ok and runtime_ok and interactions_ok and device_ok and impact_ok):
                 reason = ReasonCode.SANDBOX_TEST_FAILED
 
         log = str(report.get("logs", "")).encode("utf-8")
@@ -494,6 +534,13 @@ def _device_calls_safe(raw: object) -> bool:
         duration = max(0, _as_int(item.get("duration_ms")))
         calls.append(DeviceCall(api=api, t_ms=t, code=code, args=args, duration_ms=duration))
     return not detect_violations(tuple(calls))
+
+
+def _as_mapping_list(raw: object) -> list[Mapping[str, JsonValue]]:
+    """收窄 runner 上报的 dict 列表（非 dict 项丢弃；频率判定用）。"""
+    if not isinstance(raw, (list, tuple)):
+        return []
+    return [item for item in raw if isinstance(item, dict)]
 
 
 def _as_int(value: object) -> int:
