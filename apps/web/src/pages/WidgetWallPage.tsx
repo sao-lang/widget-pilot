@@ -89,6 +89,7 @@ interface BundleItem {
   hash: string;
   createdAt: string;
   manifest: Record<string, unknown>;
+  spec: Record<string, unknown>;
   versions: unknown[];
   raw: Record<string, unknown>;
 }
@@ -110,9 +111,34 @@ function toBundleItem(raw: unknown): BundleItem {
     hash: str(r.hash),
     createdAt: str(r.created_at),
     manifest,
+    spec: rec(r.spec),
     versions: arr(r.versions),
     raw: r,
   };
+}
+
+/** WidgetType（packages/contracts enums.py）→ 中文卡片标题。 */
+const WIDGET_TYPE_TEXT: Record<string, string> = {
+  calendar: "日历",
+  clock: "时钟",
+  alarm: "闹钟",
+  task: "任务",
+  custom: "自定义控件",
+};
+
+/**
+ * 卡片标题（2026-11-27 冒烟修复：恒「custom」→ 用户可读名）。
+ *
+ * ADR-004 去类型化后 spec.widget_type 恒 custom，故非 custom 类型映射中文名，
+ * custom 用 spec.intent（用户描述原文）截断作标题；spec 缺失回退 manifest。
+ */
+function widgetTitle(item: BundleItem): string {
+  const fromSpec = str(item.spec.widget_type);
+  const type = fromSpec !== "" ? fromSpec : str(item.manifest.widget_type);
+  if (type !== "" && type !== "custom") return WIDGET_TYPE_TEXT[type] ?? type;
+  const intent = (str(item.spec.intent) || str(item.manifest.intent)).trim();
+  if (intent !== "") return intent.length > 16 ? `${intent.slice(0, 16)}…` : intent;
+  return WIDGET_TYPE_TEXT[type] ?? "自定义控件";
 }
 
 function parsePreview(data: unknown): PreviewInfo {
@@ -375,7 +401,7 @@ function WidgetCard({ item, onOpenDetail }: WidgetCardProps) {
     <Card
       style={{ borderRadius: 12, padding: 0 }}
       bodyStyle={{ padding: 8 }}
-      title={str(item.manifest.widget_type, "widget")}
+      title={widgetTitle(item)}
     >
       <div ref={hostRef}>
         {!visible ? (

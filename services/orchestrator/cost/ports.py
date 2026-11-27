@@ -75,3 +75,11 @@ class CostLedgerPort(Protocol):
     def append(self, entry: CostEntry) -> None:
         """追加一条成本账目；同 run_id 幂等（不重复记账）。"""
         ...
+
+    def update_sandbox_minutes(self, run_id: str, sandbox_minutes: float) -> None:
+        """回灌某 run 的沙箱真耗时（ADR-013 §3.4：LLM 物化晚于终态落账）。
+
+        仅更新 sandbox_minutes 一列（token/迭代等在落账时已确定）；run_id
+        不存在时静默跳过（账行未落先回灌的乱序容忍）。
+        """
+        ...

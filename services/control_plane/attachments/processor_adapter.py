@@ -8,6 +8,8 @@ from services.control_plane.attachments.real_processors import (
     ProcessorResult,
     process_data_source,
     process_ocr,
+    process_style,
+    process_text_extract,
     process_video,
     process_visual,
 )
@@ -15,7 +17,7 @@ from services.control_plane.attachments.real_processors import (
 
 @dataclass(slots=True, frozen=True)
 class RealProcessor:
-    """按 role/kind 分派真实处理器（图片主色/OCR/关键帧/文本解析）。"""
+    """按 role/kind 分派真实处理器（图片主色/OCR/关键帧/文本摘录与解析）。"""
 
     def process(
         self, data: bytes, role: str, kind: str, source_ref: str
@@ -36,9 +38,21 @@ class RealProcessor:
         if role == "visual_reference":
             return process_visual(data, source_ref)
         if role == "content_extraction":
+            # 文本文件不走 OCR（rapidocr 只认图像字节），改纯文本摘录。
+            if kind == "text":
+                return process_text_extract(data)
             return process_ocr(data)
         if role == "data_source":
             return process_data_source(data)
+        if role == "style_reference":
+            # 图片风格参考真提主色（§3.2 step8）；文本无风格要素，保持空结构。
+            if kind == "image":
+                return process_style(data)
+            return ProcessorResult(
+                "StyleRefProcessor",
+                {"style_words": [], "palette": [], "radius_hint": 0},
+                0.5,
+            )
         return ProcessorResult(
             "StyleRefProcessor",
             {"style_words": [], "palette": [], "radius_hint": 0},

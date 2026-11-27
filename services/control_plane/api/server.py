@@ -1163,4 +1163,12 @@ def _session_view(row: SessionRow) -> JsonObject:
         "reason_code": row.reason_code,
         "evidence_ref": row.evidence_ref,
         "bundle_ref": row.bundle_ref,
+        # M13 会话列表「最后活动」依赖（2026-11-27 冒烟修复）：前端
+        # SessionSummary 按此二字段渲染时区时间与相对时间，缺失恒显示 "—"。
+        "created_at": (
+            row.created_at.isoformat() if row.created_at is not None else ""
+        ),
+        "updated_at": (
+            row.updated_at.isoformat() if row.updated_at is not None else ""
+        ),
     }

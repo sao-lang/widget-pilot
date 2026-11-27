@@ -152,7 +152,7 @@ def test_done_with_tsx_and_sink_completes_with_real_bundle() -> None:
 
     def sink(session_id, run_id, user_id, description, grid, tsx):
         sink_args.append((session_id, run_id, user_id, description, grid, tsx))
-        return "llm-real-b1"
+        return "llm-real-b1", 0
 
     def verifier(bundle_id: str, user_id: str) -> bool:
         return bundle_id == "llm-real-b1" and user_id == "u1"
@@ -193,7 +193,7 @@ def test_done_without_tsx_and_bundle_fails() -> None:
 
     dispatcher = _dispatcher(
         queue, deps, svc,
-        llm_artifact_sink=lambda *a: sink_calls.append(a) or "x",
+        llm_artifact_sink=lambda *a: sink_calls.append(a) or ("x", 0),
     )
     assert dispatcher.process_one() == 1
     assert sink_calls == []  # 无 tsx 不调 sink
@@ -210,6 +210,64 @@ def test_done_with_tsx_but_no_sink_fails_not_silent() -> None:
     session_row = store.get(row.id)
     assert session_row is not None and session_row.state is SessionState.FAILED
     assert session_row.bundle_ref != "import React"  # 自报内容绝不落 bundle_ref
+
+
+def test_done_with_tsx_sink_backfills_sandbox_minutes() -> None:
+    """ADR-013 §3.4：LLM 物化成功后把沙箱真耗时回灌成本账（分钟口径）。"""
+    store, svc, row, queue, deps, _model = _setup("做一个2x2白噪声助眠按钮", _DONE_ENVELOPE)
+
+    class _FakeLedger:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, float]] = []
+
+        def append(self, entry: object) -> None:  # pragma: no cover - 本测试不走 append
+            pass
+
+        def update_sandbox_minutes(self, run_id: str, sandbox_minutes: float) -> None:
+            self.calls.append((run_id, sandbox_minutes))
+
+    ledger = _FakeLedger()
+    deps.cost_ledger = ledger  # type: ignore[assignment] - 测试注入替身
+    dispatcher = _dispatcher(
+        queue, deps, svc,
+        llm_artifact_sink=lambda *a: ("llm-real-b2", 30_000),
+        artifact_verifier=lambda bundle_id, _uid: bundle_id == "llm-real-b2",
+    )
+    assert dispatcher.process_one() == 1
+    session_row = store.get(row.id)
+    assert session_row is not None and session_row.state is SessionState.COMPLETED
+    # 30_000ms = 0.5 分钟，与确定性分支同口径（elapsed_ms / 60_000）
+    assert len(ledger.calls) == 1
+    assert ledger.calls[0][1] == 0.5
+    if session_row.run_id:
+        assert ledger.calls[0][0] == session_row.run_id
+
+
+def test_done_with_tsx_sink_zero_elapsed_skips_backfill() -> None:
+    """elapsed_ms=0（缺省口径）不触发回灌，账本零写入。"""
+    store, svc, row, queue, deps, _model = _setup("做一个控件", _DONE_ENVELOPE)
+
+    class _FakeLedger:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, float]] = []
+
+        def append(self, entry: object) -> None:  # pragma: no cover
+            pass
+
+        def update_sandbox_minutes(self, run_id: str, sandbox_minutes: float) -> None:
+            self.calls.append((run_id, sandbox_minutes))
+
+    ledger = _FakeLedger()
+    deps.cost_ledger = ledger  # type: ignore[assignment] - 测试注入替身
+    dispatcher = _dispatcher(
+        queue, deps, svc,
+        llm_artifact_sink=lambda *a: ("llm-real-b3", 0),
+        artifact_verifier=lambda bundle_id, _uid: bundle_id == "llm-real-b3",
+    )
+    assert dispatcher.process_one() == 1
+    session_row = store.get(row.id)
+    assert session_row is not None and session_row.state is SessionState.COMPLETED
+    assert ledger.calls == []
 
 
 # ---------- 4) llm_artifact 工厂：fail-open / fail-fast / 最小 spec ----------

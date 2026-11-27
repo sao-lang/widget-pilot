@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, cast
 from packages.contracts.types import JsonObject
 from services.control_plane.attachments.constants import (
     MAX_KEYFRAMES,
+    MAX_TEXT_OUT,
     PROCESSOR_TIMEOUT_S,
 )
 
@@ -206,6 +207,57 @@ def process_video(data: bytes) -> ProcessorResult:
             {"frames": frames, "frame_count": len(frames), "regions": regions},
         ),
         1.0 if frames else 0.0,
+    )
+
+
+def process_text_extract(data: bytes) -> ProcessorResult:
+    """文本文件（txt/md/json）内容摘录：严格 UTF-8 解码 + 结构统计。
+
+    kind=text 走 content_extraction 时不再送 OCR（rapidocr 只认图像字节），
+    改为纯文本摘录；解码失败按 A17 抛 ValueError 走失败证据路径。
+    """
+    text = data.decode("utf-8", errors="strict")
+    return ProcessorResult(
+        "TextExtractProcessor",
+        cast(
+            JsonObject,
+            {
+                "text": text[:MAX_TEXT_OUT],
+                "char_count": len(text),
+                "line_count": text.count("\n") + 1,
+                "truncated": len(text) > MAX_TEXT_OUT,
+            },
+        ),
+        1.0,
+    )
+
+
+def process_style(data: bytes) -> ProcessorResult:
+    """风格参考：Pillow 只读解码 → Top-3 主色 + 尺寸（§3.2 step8 提主色）。
+
+    像素超上限抛 ValueError（不解码压缩炸弹）；非图片字节解码失败同样抛。
+    """
+    from PIL import Image
+
+    with Image.open(io.BytesIO(data)) as img:
+        width, height = img.size
+        if width > _PIXEL_CAP or height > _PIXEL_CAP:
+            raise ValueError("INPUT_INVALID: image pixel cap exceeded")
+        small = img.convert("RGB").copy()
+        small.thumbnail((64, 64))
+        palette = _dominant_colors(small)
+    return ProcessorResult(
+        "StyleRefProcessor",
+        cast(
+            JsonObject,
+            {
+                "style_words": [],
+                "palette": palette,
+                "radius_hint": 0,
+                "layout_hint": f"{width}x{height}",
+            },
+        ),
+        1.0,
     )
 
 

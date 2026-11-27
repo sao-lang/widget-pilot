@@ -8,7 +8,7 @@ SQL 由 SQLAlchemy ORM/方言表达，不依赖具体 DBAPI。
 
 from __future__ import annotations
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from services.control_plane.db import make_session_factory, session_scope
@@ -49,6 +49,22 @@ class PgCostLedger:
                 created_at=entry.created_at,
             )
             .on_conflict_do_nothing(index_elements=["run_id"])
+        )
+        with session_scope(self._factory) as session:
+            session.execute(stmt)
+
+    def update_sandbox_minutes(self, run_id: str, sandbox_minutes: float) -> None:
+        """回灌沙箱真耗时（ADR-013 §3.4）：LLM 物化发生在终态落账之后。
+
+        只更新 sandbox_minutes 一列；run_id 无账行时 rowcount=0 静默跳过。
+
+        Raises:
+            SQLAlchemyError: 连接或写入失败——成本证据不可丢，不吞异常不降级。
+        """
+        stmt = (
+            update(CostLedger)
+            .where(CostLedger.run_id == run_id)
+            .values(sandbox_minutes=sandbox_minutes)
         )
         with session_scope(self._factory) as session:
             session.execute(stmt)

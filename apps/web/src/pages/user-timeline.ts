@@ -49,16 +49,26 @@ function asRecord(value: unknown): Record<string, unknown> | null {
  * - error/interrupted/done → 终态条目（reasonCodeText 文案）；
  * - ask_user → 保留 raw 供澄清卡渲染；
  * - 未知 kind → 静默忽略（绝不渲染调试灰块）。
+ *
+ * Args:
+ *   events: 服务端事件流（seq 有序）。
+ *   sessionCompleted: 会话快照已是 COMPLETED 终态（2026-11-27 冒烟修复）——
+ *     终态后规划横幅「正在规划生成步骤…」必须消失（已被后续阶段取代），
+ *     且事件流缺 done 帧时补一条终态摘要，保证完成态在时间线可见。
  */
-export function userSteps(events: AgentEventLike[]): UserStep[] {
+export function userSteps(events: AgentEventLike[], sessionCompleted = false): UserStep[] {
   const out: UserStep[] = [];
   let repairCount = 0;
+  const planEntries: UserStep[] = [];
+  let sawTerminal = false;
   for (const event of events) {
     const payload = asRecord(event.payload);
     const key = `step-${event.seq}`;
     switch (event.kind) {
       case "plan": {
-        out.push({ key, tone: "info", title: "正在规划生成步骤…" });
+        const entry: UserStep = { key, tone: "info", title: "正在规划生成步骤…" };
+        planEntries.push(entry);
+        out.push(entry);
         break;
       }
       case "guard":
@@ -110,14 +120,17 @@ export function userSteps(events: AgentEventLike[]): UserStep[] {
         break;
       }
       case "interrupted": {
+        sawTerminal = true;
         out.push({ key, tone: "warn", title: "已暂停，可随时从断点继续" });
         break;
       }
       case "error": {
+        sawTerminal = true;
         out.push({ key, tone: "error", title: "生成未成功，可调整后重试" });
         break;
       }
       case "done": {
+        sawTerminal = true;
         out.push({ key, tone: "ok", title: "生成完成 🎉" });
         break;
       }
@@ -127,22 +140,43 @@ export function userSteps(events: AgentEventLike[]): UserStep[] {
         break;
     }
   }
-  return out;
+  const terminal = sawTerminal || sessionCompleted;
+  // 终态后规划横幅已被后续阶段取代：消失（done/error 摘要仍在时间线里）
+  const resolved = terminal
+    ? out.filter((step) => !planEntries.includes(step))
+    : out;
+  if (sessionCompleted && !sawTerminal) {
+    // 事件流缺 done 帧（如断线丢终态帧）：按快照终态补一条摘要
+    resolved.push({ key: "step-terminal-summary", tone: "ok", title: "生成完成 🎉" });
+  }
+  return resolved;
 }
 
 /**
  * 四步进度阶段推断（渲染进度指示器用）。
  *
  * 规则：终态 done → 3（完成）；error → 2（校验态，失败以色调区分）；
- * 有 sandbox/guard/validation → 2；有 plan/routing/code/spec → 1；
- * 其余（仅 reasoning/无事件）→ 0（理解中）。
+ * 有 artifact/sandbox/guard/validation → 2（artifact 意味着三门禁已全过——
+ * 2026-11-27 冒烟修复：LLM 物化路径只发 artifact 终态帧、不发 guard/sandbox
+ * 过程事件，缺失该映射会让「安全校验」一步永不打勾）；
+ * 有 plan/routing/code/spec → 1；其余（仅 reasoning/无事件）→ 0（理解中）。
+ *
+ * Args:
+ *   events: 服务端事件流（seq 有序）。
+ *   sessionCompleted: 会话快照已是 COMPLETED 终态 → 直接判完成（终态帧
+ *     丢失时 stepper 仍全勾，与快照状态一致）。
  */
-export function progressStage(events: AgentEventLike[]): ProgressStage {
+export function progressStage(
+  events: AgentEventLike[],
+  sessionCompleted = false,
+): ProgressStage {
+  if (sessionCompleted) return 3;
   let stage: ProgressStage = 0;
   for (const event of events) {
     switch (event.kind) {
       case "done":
         return 3;
+      case "artifact":
       case "sandbox":
       case "guard":
       case "validation":

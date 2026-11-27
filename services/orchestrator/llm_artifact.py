@@ -34,11 +34,12 @@ __all__ = ["LlmArtifactSinkFn", "build_llm_artifact_sink", "build_minimal_llm_sp
 
 logger = logging.getLogger(__name__)
 
-LlmArtifactSinkFn = Callable[[str, str, str, str, str | None, str], str | None]
-"""sink 签名：(session_id, run_id, user_id, description, grid, tsx) -> bundle_id | None。
+LlmArtifactSinkFn = Callable[[str, str, str, str, str | None, str], tuple[str, int] | None]
+"""sink 签名：(session_id, run_id, user_id, description, grid, tsx) -> (bundle_id, elapsed_ms) | None。
 
-返回真实 bundle_id 表示「模型 TSX 已过三门禁并成包」；None 表示门禁未过，
-调用方必须保持 FAILED，不得用模型自报字符串冒充产物。
+返回 ``(bundle_id, elapsed_ms)`` 表示「模型 TSX 已过三门禁并成包」，elapsed_ms 为
+validate_and_test 沙箱真耗时（与确定性通道 ADR-013 §3.4 同口径，供调用方回灌
+成本账）；None 表示门禁未过，调用方必须保持 FAILED，不得用模型自报字符串冒充产物。
 """
 
 _VALID_GRIDS: Final[frozenset[str]] = frozenset(
@@ -180,8 +181,13 @@ def build_llm_artifact_sink(
         description: str,
         grid: str | None,
         tsx: str,
-    ) -> str | None:
-        """把模型自报 TSX 物化为真实 bundle；未过门禁返回 None（绝不假绿）。"""
+    ) -> tuple[str, int] | None:
+        """把模型自报 TSX 物化为真实 bundle；未过门禁返回 None（绝不假绿）。
+
+        成功返回 ``(bundle_id, elapsed_ms)``：elapsed_ms 取最终放行那次
+        validate_and_test 的沙箱真耗时（与确定性通道 ADR-013 §3.4 同口径），
+        供 dispatcher 回灌成本账 sandbox_minutes。
+        """
         from services.control_plane.bundles.adapter import is_validation_passed
         from services.deterministic.rework import try_bound_rework
 
@@ -234,6 +240,9 @@ def build_llm_artifact_sink(
             user_id=user_id, session_id=session_id, run_id=run_id,
         )
         bundle_id = bundle.get("bundle_id")
-        return bundle_id if isinstance(bundle_id, str) and bundle_id else None
+        if not (isinstance(bundle_id, str) and bundle_id):
+            return None
+        # ADR-013 §3.4：沙箱真耗时随产物一并带回（返工重验取重验那次耗时）。
+        return bundle_id, int(validation.elapsed_ms)
 
     return sink

@@ -620,7 +620,7 @@ def register_capabilities(
         register(
             "tool.code.execute",
             Capability(
-                id="tool.code.execute", kind="tool", brief="在一次性容器执行代码（无沙箱隔离）",
+                id="tool.code.execute", kind="tool", brief="在一次性容器执行代码（network=none/512m 硬隔离）",
                 detail_ref="args.code", payload_ref="handler.code", surfaces=frozenset({"generation"}),
                 cost_hint=60, args_model=CodeArgs, handler=_make_code_handler(),
             ),

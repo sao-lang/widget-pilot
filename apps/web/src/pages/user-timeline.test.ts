@@ -86,6 +86,30 @@ test("进度阶段：无事件=0；plan=1；guard=2；done=3（优先返回）",
   assert.equal(progressStage([ev(0, "plan"), ev(9, "done")]), 3);
 });
 
+test("进度阶段：artifact 视为三门禁已过（stage=2）；快照 COMPLETED 直判完成", () => {
+  // 2026-11-27 冒烟修复：LLM 物化路径只发 artifact 终态帧，无 guard/sandbox 过程事件
+  assert.equal(progressStage([ev(0, "plan"), ev(1, "artifact", { bundle_id: "b1" })]), 2);
+  assert.equal(progressStage([ev(0, "plan")], true), 3);
+  assert.equal(progressStage([], true), 3);
+});
+
+test("终态后规划横幅消失：done/error 事件与快照 COMPLETED 两种口径", () => {
+  // done 事件在流里 → plan 条目被移除，done 摘要保留
+  const withDone = userSteps([
+    ev(1, "plan", {}),
+    ev(2, "guard", { passed: true }),
+    ev(3, "done", {}),
+  ]);
+  assert.deepEqual(titles(withDone), ["安全校验通过", "生成完成 🎉"]);
+  // 快照 COMPLETED 但事件流丢终态帧 → plan 消失 + 补终态摘要
+  const completedNoDone = userSteps([ev(1, "plan", {})], true);
+  assert.deepEqual(titles(completedNoDone), ["生成完成 🎉"]);
+  assert.equal(completedNoDone[0].tone, "ok");
+  // 运行中（无终态、快照非 COMPLETED）→ plan 横幅照常显示
+  const running = userSteps([ev(1, "plan", {})]);
+  assert.deepEqual(titles(running), ["正在规划生成步骤…"]);
+});
+
 test("状态徽章：8 态全中文、未知态空串", () => {
   assert.equal(stateBadgeText("RUNNING"), "生成中");
   assert.equal(stateBadgeText("AWAITING_INPUT"), "等待你补充");

@@ -699,8 +699,14 @@ export default function SessionPage({ sessionId }: { sessionId: string }) {
 
   /* ---- 派生用户视图（拷问核心：内部事件 → 用户语言） ---- */
 
-  const steps = useMemo(() => userSteps(view.events), [view.events]);
-  const stage = useMemo(() => progressStage(view.events), [view.events]);
+  const steps = useMemo(
+    () => userSteps(view.events, sessionState === "COMPLETED"),
+    [view.events, sessionState],
+  );
+  const stage = useMemo(
+    () => progressStage(view.events, sessionState === "COMPLETED"),
+    [view.events, sessionState],
+  );
   const running = sessionState === "RUNNING" || pendingRun;
   const failed = sessionState === "FAILED";
   const stateText = pendingRun ? "生成中" : stateBadgeText(sessionState);

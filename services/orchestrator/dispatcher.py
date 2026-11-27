@@ -659,7 +659,14 @@ class Dispatcher:
                     last_intent, state.spec.grid, tsx,
                 )
                 if materialized:
-                    bundle_ref = materialized
+                    bundle_ref, elapsed_ms = materialized
+                    # ADR-013 §3.4：LLM 物化分支补同款沙箱真耗时回灌——run() 的
+                    # 终态落账早于 sink 三门禁执行，成本账 sandbox_minutes 恒 0；
+                    # 这里按 run_id 回灌真耗时（账本列级 UPDATE，无账行时静默）。
+                    if elapsed_ms > 0 and self._deps.cost_ledger is not None:
+                        self._deps.cost_ledger.update_sandbox_minutes(
+                            state.run_id, elapsed_ms / 60_000.0
+                        )
             # ADR-019 D4/D5/#38：DONE 的 bundle_ref 必须是真实产物。M09 成包
             # （BundleService.assemble）本身以三门禁全过为前提，故"bundle 存在且
             # 属主"等价于"该产物已过三门禁"——不必在此重跑 validate_and_test
