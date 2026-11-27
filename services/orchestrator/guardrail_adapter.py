@@ -63,6 +63,34 @@ def _attachment_view(row: AttachmentRow, extracted_text: str = "") -> Attachment
     )
 
 
+def reresolve_role_with_message(
+    view: AttachmentView, row: AttachmentRow, description: str
+) -> AttachmentView:
+    """低置信/未判定附件用本轮用户描述重新解析 role（2026-11-27 S01-S07 根因修复）。
+
+    role 此前只在上传时判定（输入=上传 description），用户消息里的用途描述
+    （"当底图/做数据源/取第 2 秒画面"）从未参与——低置信附件被 semantic
+    step4 硬拒 INPUT_INVALID。对齐图 10「用户描述驱动 role」口径：消息描述
+    解析命中且置信不降即覆盖；仍不达标交由 semantic step4 按既定语义拒。
+    """
+    from services.control_plane.attachments.role_resolver import resolve_role
+    from services.guardrails.constants import ROLE_CLARIFY_THRESHOLD
+
+    if view.role is not None and view.role_confidence >= ROLE_CLARIFY_THRESHOLD:
+        return view
+    kind = row.kind.value if isinstance(row.kind, Enum) else str(row.kind)
+    decision = resolve_role(description, kind)
+    if decision.role is not None and decision.role_confidence >= view.role_confidence:
+        return AttachmentView(
+            attachment_id=view.attachment_id,
+            role=decision.role,
+            role_confidence=decision.role_confidence,
+            insight_ref=view.insight_ref,
+            extracted_text=view.extracted_text,
+        )
+    return view
+
+
 def _make_event_sink(
     client: redis.Redis,
     session_id: str,
@@ -225,7 +253,9 @@ def build_validator(
         for att_id in att_ids:
             row = attachment_get(str(att_id))
             if row is not None:
-                attachments.append(_attachment_view(row))
+                attachments.append(
+                    reresolve_role_with_message(_attachment_view(row), row, description)
+                )
 
         # L1 意图分类：check_input 的 intent 白名单只放行 WIDGET_GENERATION；
         # validate_chain step0 已用 is_out_of_scope 短路越界，能走到此处即放行方向。

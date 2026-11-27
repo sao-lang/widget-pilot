@@ -60,6 +60,24 @@ class GatewayReworkLLM:
         raw = json.loads(out.content or "{}")
         if not isinstance(raw, dict):
             raise TypeError("rework output is not a JSON object")
+        # 2026-11-27 场景化测试修复（S10/S11）：模型常把结果包在 {"spec": {...}}
+        # 信封里（与生成回路信封习惯一致）——不拆包会把 spec 键当顶层字段合并，
+        # WidgetSpec schema "Additional properties" 直接拒绝，返工永远失败。
+        if isinstance(raw.get("spec"), dict) and set(raw) <= {"spec"}:
+            raw = raw["spec"]
+        # capabilities 收窄（2026-11-27 场景化 S10）：模型输出的能力枚举超出
+        # WidgetSpec 白名单（如 'countdown'）→ schema 直接拒绝返工。常见别名
+        # 映射到合法枚举，其余剔除（声明与实际调用一致性由后续门禁复核）。
+        caps = raw.get("capabilities")
+        if isinstance(caps, list):
+            alias = {"countdown": "timer", "clock": "timer", "stopwatch": "timer",
+                     "storage": "local_storage", "dark_theme": "theme"}
+            raw["capabilities"] = [
+                alias.get(str(c), str(c))
+                for c in caps
+                if alias.get(str(c), str(c))
+                in ("date", "timer", "local_storage", "static_data", "theme", "locale")
+            ]
         # widget_id 不允许模型覆盖（可复现性由确定性编译保证）。
         candidate = dict(spec)
         candidate.update(raw)

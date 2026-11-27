@@ -65,6 +65,7 @@ def validate_semantic(
     grid: GridSpec | None,
     preferred_grids: list[str] | None = None,
     grid_confirmed: bool = False,
+    grid_optional: bool = False,
 ) -> SemanticResult:
     """语义层四步校验，返回首个失败原因。
 
@@ -77,6 +78,8 @@ def validate_semantic(
             规格已由 answered grid 确定；此时跳过 step2 描述充分性复检，
             否则用户仅答 "4x4" 会再次因描述不足被拒，触发澄清死循环。
             仅跳过描述充分性，role 明确性/规格冲突等其余判定照常执行。
+        grid_optional: 修改/继续类意图标记（2026-11-27 场景化测试 S13）——
+            规格由目标 spec 继承，用户描述无 grid 属合法形态，不判 SPEC_MISSING。
 
     Returns:
         SemanticResult；ok=False 时 reason_code 与具体建议非空。
@@ -108,32 +111,34 @@ def validate_semantic(
             )
 
     # step3：规格获取三级来源
+    # grid_optional（2026-11-27 场景化测试 S13）：修改/继续类意图的规格从目标
+    # spec 继承（rework merge），用户描述里没有 grid 是合法形态——不判
+    # SPEC_MISSING，否则修改请求永远到不了生成回路。
     resolution = resolve_grid(grid, description, preferred_grids)
-    if resolution.status is GridStatus.MISSING:
+    if resolution.status is GridStatus.MISSING and not grid_optional:
         return SemanticResult(
             ok=False,
             reason_code=ReasonCode.SPEC_MISSING,
             suggestions=("请选择或告知规格（如 4x4）",),
             spec_missing=SpecMissing(suggest_grid=resolution.suggest_grid),
         )
-    assert resolution.grid is not None  # selector/explicit_text 必带 grid
-
-    # step6：规格冲突前置（spec 生成前提示改选）
-    feature = _detect_feature(description)
-    suggestion = suggest_for(resolution.grid, feature)
-    if suggestion is not None:
-        return SemanticResult(
-            ok=False,
-            reason_code=ReasonCode.SPEC_CONFLICT,
-            suggestions=(
-                f"{resolution.grid.value} 无法承载{feature}，建议改选 {suggestion.value}",
-            ),
-            spec_conflict=SpecConflict(
-                grid=resolution.grid,
-                feature=feature,
-                suggest_grid=suggestion,
-            ),
-        )
+    if resolution.grid is not None:
+        # step6：规格冲突前置（spec 生成前提示改选）
+        feature = _detect_feature(description)
+        suggestion = suggest_for(resolution.grid, feature)
+        if suggestion is not None:
+            return SemanticResult(
+                ok=False,
+                reason_code=ReasonCode.SPEC_CONFLICT,
+                suggestions=(
+                    f"{resolution.grid.value} 无法承载{feature}，建议改选 {suggestion.value}",
+                ),
+                spec_conflict=SpecConflict(
+                    grid=resolution.grid,
+                    feature=feature,
+                    suggest_grid=suggestion,
+                ),
+            )
 
     return SemanticResult(
         ok=True,

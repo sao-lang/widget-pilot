@@ -322,6 +322,13 @@ def validate_chain(
     # 用户答 "4x4"/"四行四列" 本就是回答询问，不该再被描述长度/槽位判定拒绝。
     # R2-1：跳过的依据是该标记而非 grid 是否解析成功（role 澄清等纯文本回答也适用）；
     # R2-2：空 answer 由 API 层 min_length 拒绝，此处 description 非空且做注入扫描。
+    # grid_optional（2026-11-27 场景化测试 S13）：修改/继续意图的规格继承自
+    # 目标 spec，描述无 grid 合法——L1 规则判定（零模型）在此复用。
+    from services.guardrails.intent_cascade import _l1_rule_intent, is_modify_intent
+    from services.guardrails.types import IntentCategory as _IC
+
+    _l1 = _l1_rule_intent(description)
+    grid_optional = _l1 in (_IC.WIDGET_MODIFY, _IC.WIDGET_CONTINUE) or is_modify_intent(description)
     if clarified_grid is not None:
         semantic = validate_semantic(
             description,
@@ -329,6 +336,7 @@ def validate_chain(
             clarified_grid,
             preferred_grids,
             grid_confirmed=clarification_reply,
+            grid_optional=grid_optional,
         )
         if semantic.ok:
             semantic = replace(semantic, grid_source=GridSource.CLARIFIED)
@@ -339,6 +347,7 @@ def validate_chain(
             parsed_grid,
             preferred_grids,
             grid_confirmed=clarification_reply,
+            grid_optional=grid_optional,
         )
     if not semantic.ok:
         _emit(
