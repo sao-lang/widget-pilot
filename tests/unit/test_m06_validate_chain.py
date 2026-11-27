@@ -148,3 +148,21 @@ def test_prefetch_and_need_skill_events_are_gone() -> None:
     assert result.ok is True
     assert not hasattr(result, "recipe_ids")
     assert not any(e.kind == "skill" for e in events)
+
+
+def test_modify_intent_without_grid_passes_chain() -> None:
+    """S13 修复（2026-11-27）：修改意图无 grid → 放行 grid=None，不再 assert。
+
+    根因回归：validate_chain 曾在 grid_optional 放行后断言 effective_grid
+    非空，AssertionError 空串击穿 process_one（S13 error=""、会话卡 RUNNING）。
+    """
+    events: list[EventPayload] = []
+    result = _call(
+        "把我刚才的时钟改成 24 小时制，加上秒数显示",
+        intent="WIDGET_GENERATION",
+        event_sink=events.append,
+    )
+    assert result.ok is True
+    assert result.grid is None
+    routing = [e for e in events if e.kind == "routing"]
+    assert routing and cast(JsonObject, routing[0].payload)["grid"] == ""

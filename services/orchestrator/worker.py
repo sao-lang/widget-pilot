@@ -323,10 +323,24 @@ async def main() -> None:
     # M20（2026-11-26）：L3/L4 经 ModelGateway 注入（模型已配即注入，M06 §2.3 级联纪律）；
     # L2 embedder 仅在 yaml 配置了 embedding 端点时注入，否则 DefaultEmbedder
     # 确定性兜底（设计允许的生产兜底，非测试桩）。
+    # role 纠偏端口（2026-11-27 S01-S09 根因修复）：消息描述重解析命中后
+    # 回写 role 并重跑处理器补产 insight（M05 A8/A9 纠偏链路）。
+    from services.control_plane.attachments.events import RedisEventSink
+    from services.control_plane.attachments.processor_adapter import RealProcessor
+    from services.control_plane.attachments.service import AttachmentService
+    from services.control_plane.attachments.tenant_guard import SessionTenantGuard
     from services.control_plane.sessions.pg_history import PgEventHistoryStore
     from services.guardrails.gateway_ports import (
         GatewayIntentClassifier,
         GatewayIntentGateway,
+    )
+
+    attachment_service = AttachmentService(
+        objects=S3ObjectStore(),
+        attachments=attachment_store,
+        tenant=SessionTenantGuard(PgSessionStore(dsn)),
+        processor=RealProcessor(),
+        event_sink=RedisEventSink(deps.event_bus, redis_url),
     )
 
     validator = build_validator(
@@ -338,6 +352,7 @@ async def main() -> None:
         ),
         classifier=GatewayIntentClassifier(deps.model),
         gateway=GatewayIntentGateway(deps.model),
+        role_patch_port=attachment_service.patch_roles,
     )
     # ADR-006/009/010：多任务/多轮真实 PG 存储端口（生产必注入，无内存桩）。
     # ADR-011：角色层已移除，子任务直接走 run() 单 agent 内核。

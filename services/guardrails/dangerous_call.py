@@ -34,6 +34,16 @@ _DANGEROUS_GLOBALS = re.compile(
     r"\b(eval|Function|fetch|XMLHttpRequest|child_process|require\s*\(\s*['\"]fs|process\.env)\s*\("
 )
 
+# S17 缺口（2026-11-27）：出护栏静态层独立拦截外联——不依赖模型自拒。
+# 扫描 http(s):// URL 字面量与网络调用（WebSocket/EventSource/sendBeacon；
+# fetch/XMLHttpRequest 已由 _DANGEROUS_GLOBALS 覆盖）。
+_EXTERNAL_URL = re.compile(r"https?://[^\s'\"<>\\`)]+", re.IGNORECASE)
+_NET_CALL = re.compile(r"\b(?:WebSocket|EventSource|sendBeacon)\b")
+# 豁免白名单（具名常量，禁散落魔法值）：本机回环 host + 精确占位 host。
+# 注意是「整 host 相等」而非后缀匹配——否则 S17 的 evil.example.com 会被
+# example.com 占位豁免误放行。
+_EXEMPT_HOSTS = frozenset({"localhost", "127.0.0.1", "0.0.0.0", "[::1]", "example.com"})
+
 
 @dataclass(frozen=True, slots=True)
 class DangerVerdict:
@@ -99,5 +109,19 @@ def detect_dangerous_calls(
             violations.append("dynamic_api:constructed-name")
         if _DANGEROUS_GLOBALS.search(corpus):
             violations.append("dangerous_action:global")
+        # ④ 外联 URL / 网络请求（S17）：URL 字面量按 host 白名单豁免，
+        # 违规标签只带 host 不带完整 URL（ADR-005：原文不进证据）。
+        for match in _EXTERNAL_URL.finditer(corpus):
+            rest = match.group(0).split("://", 1)[1]
+            host = rest.split("/")[0].split("?")[0]
+            if host.startswith("["):
+                host = host.split("]", 1)[0] + "]"  # IPv6 字面量含冒号，保整段
+            else:
+                host = host.split(":")[0]  # 去 port
+            if host.lower() not in _EXEMPT_HOSTS:
+                violations.append("external_url:" + host.lower())
+                break  # 一处命中即拦截，不逐条枚举外联目标
+        if _NET_CALL.search(corpus):
+            violations.append("external_url:net-call")
 
     return DangerVerdict(hit=bool(violations), violations=tuple(violations))

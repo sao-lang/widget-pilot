@@ -31,7 +31,19 @@ class StoreInsightPort:
         out: list[str] = []
         for aid in attachment_refs:
             row = self._store.get(aid)
-            if row is None or not row.insight_ref:
+            if row is None:
+                continue
+            if not row.insight_ref:
+                # 洞察缺失的诚实降级（2026-11-27 S01-S09 复盘）：至少让模型知道
+                # 附件存在及其类别——此前整行跳过，prompt 里附件完全不可见，
+                # 模型反问「请上传一张图片」（用户早已传过）。只报事实
+                # （kind/mime/role），不编造内容。
+                raw_role = getattr(row, "role", None)
+                role = getattr(raw_role, "value", raw_role)
+                out.append(
+                    f"[{aid}] 附件 kind={row.kind} mime={row.mime} "
+                    f"role={role or '未判定'}（暂无洞察数据，请基于用户描述推断用途）"
+                )
                 continue
             try:
                 key, digest = parse_object_ref(row.insight_ref)

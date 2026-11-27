@@ -186,6 +186,7 @@ def build_validator(
     gateway: IntentGateway | None = None,
     preferred_grids_get: Callable[[str], list[str]] | None = None,
     history: AgentEventHistoryPort | None = None,
+    role_patch_port: Callable[[str, str, str, str], object] | None = None,
 ) -> Callable[[str, TaskFields], ValidationResult]:
     """装配生产校验链入口，供 Dispatcher 注入（A1）。
 
@@ -200,6 +201,11 @@ def build_validator(
         gateway: L4 端口（M07 提供；None 走默认结构化兜底）。
         preferred_grids_get: M07 偏好读取回调（B1）：按 user_id 返回高置信
             ``preferred_grids``；None 时不注入偏好（部署形态，无内存降级）。
+        role_patch_port: 消息描述重解析命中后的 role 纠偏端口（A8/A9）：
+            ``(user_id, session_id, attachment_id, role)``。附件上传时 role
+            歧义不产洞察（B2 定稿），若用户消息里说清了用途（如「当底图」），
+            须回写 role 并重跑处理器补产 insight——否则附件信息永远进不了
+            生成上下文（S01-S09 全灭根因，2026-11-27）。None 时不纠偏。
 
     Returns:
         符合 ValidatorFn 签名的闭包：``(description, fields) -> ValidationResult``。
@@ -253,9 +259,31 @@ def build_validator(
         for att_id in att_ids:
             row = attachment_get(str(att_id))
             if row is not None:
-                attachments.append(
-                    reresolve_role_with_message(_attachment_view(row), row, description)
+                view = reresolve_role_with_message(
+                    _attachment_view(row), row, description
                 )
+                # role 纠偏回写（S01-S09 根因修复）：上传时 role 歧义 → 无洞察；
+                # 消息描述解析出明确 role 且行上没有 insight 时，补跑处理器
+                # 产洞察，否则附件洞察槽永远为空、模型看不到附件（复现证据：
+                # S06 模型反问「请上传一张图片」）。纠偏失败不阻断放行——
+                # validation 语义不受影响，洞察缺失由下游诚实降级。
+                if (
+                    role_patch_port is not None
+                    and view.role is not None
+                    and not row.insight_ref
+                ):
+                    try:
+                        role_patch_port(
+                            str(fields.get("user_id", "")),
+                            session_id,
+                            str(row.id),
+                            str(view.role),
+                        )
+                    except Exception as exc:  # noqa: BLE001 - 纠偏是补数据，非门禁
+                        logger.warning(
+                            "attachment role patch failed (%s): %s", row.id, exc
+                        )
+                attachments.append(view)
 
         # L1 意图分类：check_input 的 intent 白名单只放行 WIDGET_GENERATION；
         # validate_chain step0 已用 is_out_of_scope 短路越界，能走到此处即放行方向。

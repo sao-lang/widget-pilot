@@ -388,8 +388,11 @@ def validate_chain(
 
     # ADR-003：技能预取已删除（纯按需加载）。规程 id 由 registry.level0() 全量列给模型，
     # 经 LOAD_CAPABILITY 自主选择，不再随 ValidationResult 下发 recipe_ids。
+    # grid_optional（2026-11-27 S13 修复）：修改/继续意图的规格继承自目标 spec，
+    # 语义层 grid_optional 放行时 grid=None 是合法结论（test_scenario_fixes_20261127
+    # 已锚定）——不得 assert（S13 error="" 根因：AssertionError 空串击穿
+    # process_one，会话永久卡 RUNNING）。
     effective_grid = semantic.grid or parsed_grid
-    assert effective_grid is not None  # 语义层通过时 grid 必已确定
     # 契约字段保留但值恒 custom（ADR-004 去类型化收尾）：
     # 任何从描述推断具体 widget 类型的逻辑都已移除，类型不参与放行/升级。
     widget = WidgetType.CUSTOM
@@ -403,7 +406,9 @@ def validate_chain(
         "routing",
         {
             "widget_type": widget.value,
-            "grid": effective_grid.value,
+            # grid_optional 放行时 effective_grid 可为 None：事件 payload 落空串
+            # （routing 只做可观测留证，规格由下游 rework 目标 spec 继承）。
+            "grid": effective_grid.value if effective_grid is not None else "",
             "model_tier": effective_tier.value,
             "threshold_hit": False,
             "intent_normalized": intent,

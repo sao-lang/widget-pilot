@@ -19,7 +19,7 @@ import logging
 import os
 from collections.abc import Callable
 from dataclasses import replace
-from typing import Final, cast
+from typing import TYPE_CHECKING, Final, cast
 from uuid import uuid4
 
 import redis
@@ -49,10 +49,14 @@ from services.orchestrator.reasoning import ReasoningStage
 from services.orchestrator.reasoning_events import ReasoningSink
 from services.orchestrator.tasks.ports import (
     PlanLLM,
+    PlanningFacts,
     TaskStorePort,
     TaskTurnStorePort,
 )
 from services.orchestrator.tasks.states import TaskState
+
+if TYPE_CHECKING:
+    from services.orchestrator.tasks.fanout import FanoutResult
 
 logger = logging.getLogger(__name__)
 """dispatcher 模块日志器（事实摘要写失败只告警不阻断主流程）。"""
@@ -125,6 +129,11 @@ TASK_QUEUE_KEY: Final[str] = "orchestrator:tasks"
 """生产任务队列 Stream key（control-plane 入队 / orchestrator 消费共用）。"""
 _NO_BUNDLE_REASON: Final[str] = "NO_VERIFIED_BUNDLE"
 """DONE 无可信产物时的失败原因码（M08 未接入前不假绿）。"""
+
+_TERMINAL_SESSION_STATES: Final[frozenset[SessionState]] = frozenset(
+    {SessionState.COMPLETED, SessionState.FAILED, SessionState.CANCELLED}
+)
+"""终态会话集合（与 sessions.service._TERMINAL_STATES 同口径；消费侧防御校验用）。"""
 
 
 type TaskValue = str | list[str] | None
@@ -634,6 +643,19 @@ class Dispatcher:
                 )
 
                 payload = clarification_payload_var.get()
+                # LLM ask_user 路径（run() 内 ASK_USER pause）：通道 payload 为空，
+                # 反问文本在 spec.question——同样带出（反问要带精准信息设计，
+                # 2026-11-27 S06 复盘：AWAITING evidence_ref=None 是空洞挂起）。
+                if not payload and state.spec.question:
+                    payload = json.dumps(
+                        {
+                            "reason": ReasonCode.CLARIFICATION_REQUIRED.value,
+                            "question": state.spec.question,
+                            "choices": [],
+                            "missing_slots": [],
+                        },
+                        ensure_ascii=False,
+                    )
                 payload_obj = json.loads(payload) if payload else {}
                 reason = (
                     str(payload_obj.get("reason"))
@@ -760,19 +782,68 @@ class Dispatcher:
             )
         return result  # 已回写终态/挂起，调用方据此跳过 run()
 
+    def _plan_with_cost(
+        self, session_id: str, user_id: str, run_id: str,
+        facts: PlanningFacts, plan_llm: PlanLLM,
+    ) -> FanoutResult | None:
+        """P1：调规划器并落规划调用的成本账行；失败告警留证后返回 None（如实回落）。
+
+        - 成功：cost_ledger 追加 generation_path="plan" 一行（run_id={parent}-plan，
+          与 N=1 回落时 run() 的父 run_id 账行不撞唯一约束），token 取真实用量
+          （GatewayPlanLLM.plan_tokens_used；mock 端口无该属性时按 0 如实落账）。
+        - 异常：logger.warning + occurrence 留证（branch=plan-failed），返回 None
+          由调用方回落单任务直路——回落是设计允许的 N=1 兜底，但必须留证。
+        """
+        from services.orchestrator.cost.ports import CostEntry
+        from services.orchestrator.memory.repro import (
+            ReproInputs,
+            compute_repro_fingerprint,
+        )
+        from services.orchestrator.tasks.fanout import run_fanout_planning
+
+        try:
+            result = run_fanout_planning(facts, plan_llm)
+        except Exception as exc:  # noqa: BLE001 - 规划失败如实回落 N=1（不静默、不假绿）
+            logger.warning(
+                "plan llm failed; honest fallback to single-task run(): "
+                "session=%s run=%s err=%s", session_id, run_id, exc,
+            )
+            if self._occurrence_sink is not None:
+                try:
+                    self._occurrence_sink(session_id, run_id, "llm-only", "plan-failed")
+                except Exception as sink_exc:  # noqa: BLE001 - 留证失败不影响回落主链
+                    logger.warning("plan-failed occurrence sink error: %s", sink_exc)
+            return None
+        ledger = self._deps.cost_ledger
+        if ledger is not None:
+            from packages.contracts.enums import ModelTier
+
+            ledger.append(CostEntry(
+                run_id=f"{run_id}-plan",
+                session_id=session_id,
+                user_id=user_id,
+                model_tier=ModelTier.STANDARD.value,
+                tokens=int(getattr(plan_llm, "plan_tokens_used", 0) or 0),
+                iterations=0,
+                tool_calls=0,
+                sandbox_minutes=0.0,
+                repro_fingerprint=compute_repro_fingerprint(ReproInputs()),
+                generation_path="plan",
+                created_at=self._deps.clock.now(),
+            ))
+        return result
+
     def _plan_and_fanout(
         self, session_id: str, run_id: str, user_id: str, task: Task
     ) -> bool:
         """ADR-006 V1→规划→V2→fan-out；返回 True 表示已处理（调用方跳过 run()）。
 
         N=1 或单 widget 信号 → 走现有 run()（返回 False，零回归）；
-        N>1 → 落 generation_task + 入队子任务；歧义/校验失败 → AWAITING_INPUT。
+        N>1 → 落 generation_task + 入队子任务；歧义/校验失败 → AWAITING_INPUT；
+        规划调用失败 → logger.warning 留证后如实回落 N=1（返回 False，不静默）。
         生产无 plan_llm/task_store 时多任务请求 fail-fast（不静默降级规则规划）。
         """
-        from services.orchestrator.tasks.fanout import (
-            needs_planning,
-            run_fanout_planning,
-        )
+        from services.orchestrator.tasks.fanout import needs_planning
         from services.orchestrator.tasks.planner import extract_facts
 
         description = _task_str(task.get(_FIELD_DESC))
@@ -805,7 +876,11 @@ class Dispatcher:
                 )
             except ValueError:
                 pass
-        result = run_fanout_planning(facts, self._plan_llm)
+        result = self._plan_with_cost(session_id, user_id, run_id, facts, self._plan_llm)
+        if result is None:
+            # P1：规划调用失败不静默——logger.warning 留痕 + occurrence 留证后
+            # 如实回落 N=1 直路（ADR-006 设计允许的兜底），绝不吞任务也不假绿。
+            return False
         if result.errors or result.ambiguous_reason:
             reason = result.reason_code or ReasonCode.CLARIFICATION_REQUIRED.value
             # S5（review）：V2 硬拒绝码（幻觉附件 id / 注入 / 契约不符）与 V1 同口径
@@ -982,7 +1057,17 @@ class Dispatcher:
         emit_fan_in(emitter, verdict, session_id)
         if verdict.state == "COMPLETED":
             bundles = [r.result_ref for r in results if r.state is TaskState.DONE]
-            self._sessions.complete(session_id, bundles[0] if bundles else "")
+            # sessions.complete 仅接受 RUNNING（§5.2）；AWAITING 会话（如子任务
+            # 澄清挂起后用户尚未回答）不强行改写——子任务已全部终态，澄清重入
+            # 的 write_back 负责收口，此处只留证避免重投时重复发事件。
+            if row.state is SessionState.RUNNING:
+                self._sessions.complete(session_id, bundles[0] if bundles else "")
+            else:
+                logger.warning(
+                    "fan-in all children terminal but session awaiting; "
+                    "leave terminal write to clarification flow: session=%s parent=%s",
+                    session_id, parent_run_id,
+                )
         else:
             self._sessions.fail(
                 session_id,
@@ -1040,6 +1125,26 @@ class Dispatcher:
             (session_id, run_id, f"trace-{uuid4().hex[:12]}")
         )
         try:
+            # 消费侧防御性校验（2026-11-27 S 矩阵 ERROR 根治）：残留/重投任务
+            # 不得改写已终态或挂起中的会话——终态会话的任务（含子任务，fan-in
+            # 已聚合）、AWAITING_INPUT 会话的非澄清重入普通任务一律 ACK 丢弃
+            # （不 ACK 会被 XAUTOCLAIM 无限重投）。澄清重入（clarification_reply=1）、
+            # 恢复（resume=1）与扇出子任务（带 task_index，ADR-006：子任务按
+            # 自身语义执行，fan-in 在全部子任务终态后聚合）放行。
+            session_row = self._sessions.get(session_id)
+            is_child_task = _task_str(task.get(_FIELD_TASK_INDEX)) != ""
+            if session_row.state in _TERMINAL_SESSION_STATES or (
+                session_row.state is SessionState.AWAITING_INPUT
+                and not is_child_task
+                and not needs_clarification_answer(task)
+            ):
+                logger.warning(
+                    "stale task dropped: session=%s state=%s run=%s desc=%.40s",
+                    session_id, session_row.state.value, run_id,
+                    _task_str(task.get(_FIELD_DESC)),
+                )
+                self._queue.ack(task)
+                return 1
             # A1：校验链先过（ADR-006 V1 安全门禁：规划任务也先过，命中不进模型）。
             validation = self._check_guardrail(session_id, run_id, user_id, task)
             task_id_now = _task_str(task.get(_FIELD_TASK_ID)) or None
@@ -1050,14 +1155,31 @@ class Dispatcher:
                     session_id, run_id, "意图校验未通过，已按门禁处置",
                     ReasoningStage.INTENT, task_id=task_id_now, branch_id=branch_now,
                 )
+                # ACK 修复（2026-11-27）：try 内 return 会跳过 else 子句的 ack——
+                # 任务残留 PEL 被 XAUTOCLAIM 重投后二次回写撞状态机
+                # （"only RUNNING can await input" / "cannot fail terminal session"），
+                # 须在此显式 ACK（下方 fanout 早退同理）。
+                self._queue.ack(task)
                 return 1  # 硬拒绝/挂起已回写，不进规划也不进模型
             self._harness_reason(
                 session_id, run_id, "意图校验通过，开始执行",
                 ReasoningStage.INTENT, task_id=task_id_now, branch_id=branch_now,
             )
-            if task.get(_FIELD_PLANNING) == "1" and self._plan_and_fanout(
+            # ADR-006：planning 门。生产 HTTP 层（server.py）已按 needs_planning
+            # 打标；P1（2026-11-27）：装配层/场景驱动入队不带该字段时，由
+            # dispatcher 用同一确定性函数补判定——否则扇出链路在真实驱动下
+            # 永不触发。子任务显式带 planning=0（fan-out 时写入），不会重判递归。
+            planning_flag = _task_str(task.get(_FIELD_PLANNING))
+            if planning_flag == "":
+                from services.orchestrator.tasks.fanout import needs_planning
+
+                planning_flag = (
+                    "1" if needs_planning(_task_str(task.get(_FIELD_DESC))) else "0"
+                )
+            if planning_flag == "1" and self._plan_and_fanout(
                 session_id, run_id, user_id, task
             ):
+                self._queue.ack(task)  # 同上：try 内 return 跳过 else-ack，须显式 ACK
                 return 1  # N>1 已扇出 / 歧义已挂起（父任务 ACK）
 
             if validation is None or validation.ok:

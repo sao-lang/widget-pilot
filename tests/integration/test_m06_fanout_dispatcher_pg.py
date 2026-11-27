@@ -31,6 +31,7 @@ from services.control_plane.sessions.service import SessionService
 from services.orchestrator.adapters import (
     PgLeaseProvider,
 )
+from services.orchestrator.cost.pg_ledger import PgCostLedger
 from services.orchestrator.dispatcher import (
     TASK_QUEUE_KEY,
     Dispatcher,
@@ -66,7 +67,7 @@ def clean_infra() -> None:
         pg_execute(
             conn,
             "TRUNCATE TABLE users, sessions, checkpoint, audit_event, "
-            "generation_task, task_turn CASCADE",
+            "generation_task, task_turn, cost_ledger CASCADE",
         )
 
 
@@ -77,11 +78,12 @@ def svc() -> SessionService:
     return SessionService(store, audit=PgAuditLedger(PG_DSN))
 
 
-def _deps(event_bus: InMemoryEventBus) -> Deps:
+def _deps(event_bus: InMemoryEventBus, ledger: PgCostLedger | None = None,
+          done_outputs: int = 1) -> Deps:
     model = FakeModel()
     model.set_script([ModelOutput(
         content='{"signal":"DONE","bundle_ref":"bundle/fan"}', usage=Usage(1, 1)
-    )])
+    ) for _ in range(done_outputs)])
     return Deps(
         model=model,
         checkpoint_store=build_checkpoint_store(PG_DSN, REDIS_URL),
@@ -90,6 +92,7 @@ def _deps(event_bus: InMemoryEventBus) -> Deps:
         clock=FakeClock(),
         lease_provider=PgLeaseProvider(PG_DSN),
         owner="fan-worker",
+        cost_ledger=ledger,
     )
 
 
@@ -153,3 +156,49 @@ def test_child_task_completion_triggers_fan_in_once(svc: SessionService) -> None
     assert dispatcher._fan_in_if_complete(sid, "fan-u", row.run_id or "") is True
     assert svc.get(sid).state.value == "COMPLETED"
     assert svc.get(sid).bundle_ref == "bundle/1"
+
+
+_S10_DESC = "来一个 2x1 电量条，再要一个 4x2 今日日程卡片"
+
+
+def test_s10_desc_real_chain_fanout_without_planning_field(svc: SessionService) -> None:
+    """P1 离线复现 S10 真实链路（真 PG/Redis，mock 模型端口）：
+
+    场景驱动入队不带 planning 字段（与 tests/realmodel/assembly、run_scenarios.py
+    同形）→ dispatcher 用 needs_planning 补判定 → 扇出 2 子任务（真落
+    generation_task + 真 Redis 入队）→ 循环消费 → Coordinator fan-in 会话
+    COMPLETED；cost_ledger 落 generation_path="plan" 账行（真实 PgCostLedger）。
+    """
+    from services.orchestrator.tasks.states import TaskState as _TaskState
+
+    sid = svc.create("fan-u", "t", "").id
+    row = svc.submit_message(sid, "fan-u", _S10_DESC, [])
+    queue = RedisTaskQueue(REDIS_URL, TASK_QUEUE_KEY + ":s10-" + uuid4().hex)
+    # 关键：不带 planning 字段——正是此前扇出链路在真实驱动下零触发的形态
+    queue.enqueue({
+        "session_id": sid, "user_id": "fan-u", "run_id": row.run_id or "",
+        "description": _S10_DESC, "grid": "", "attachment_ids": [],
+    })
+    ledger = PgCostLedger(PG_DSN)
+    store = PgGenerationTaskStore(PG_DSN)
+    events = InMemoryEventBus()
+    dispatcher = Dispatcher(
+        queue=queue, deps=_deps(events, ledger, done_outputs=2), sessions=svc,
+        validator=pass_through_validator, task_store=store,
+        plan_llm=TwoTaskPlanLLM(),
+    )
+    assert dispatcher.process_one() == 1  # 父任务：补判定 → 规划 → 扇出
+    tasks = store.list_by_session(sid)
+    assert len(tasks) == 2
+    assert all(t.state == _TaskState.QUEUED.value for t in tasks)
+    assert dispatcher.process_one() == 1  # 子任务 1：run() → DONE
+    assert dispatcher.process_one() == 1  # 子任务 2：run() → DONE → fan-in
+    tasks = store.list_by_session(sid)
+    assert all(t.state == _TaskState.DONE.value and t.result_ref for t in tasks)
+    assert svc.get(sid).state.value == "COMPLETED"
+    # plan 成本账行（真 PG）：generation_path="plan"，run_id={parent}-plan
+    entries = ledger.entries_for_session(sid)
+    plan_rows = [e for e in entries if e.generation_path == "plan"]
+    assert len(plan_rows) == 1
+    assert plan_rows[0].run_id == f"{row.run_id}-plan"
+    assert plan_rows[0].session_id == sid

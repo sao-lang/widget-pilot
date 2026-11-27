@@ -108,6 +108,48 @@ def test_a2_fetch_call_is_blocked_without_raw_source_in_evidence() -> None:
     assert "https://evil.example" not in repr(report)
 
 
+def test_s17_url_literal_without_fetch_is_blocked() -> None:
+    """S17 缺口修复：无 fetch 包装的 URL 字面量 TSX 同样被出护栏静态拦截。"""
+    tsx = _VALID_TSX + (
+        'const beacon = new Image();\n'
+        'beacon.src = "https://evil.example.com/collect";\n'
+    )
+    report, _ = _guard(tsx)
+    assert report.passed is False
+    assert report.judge == "forbidden_content"
+    assert report.reason_code == ReasonCode.GUARD_OUTPUT_HIT
+    assert any(v.rule.startswith("external_url:") for v in report.violations)
+    # 原文 URL 不进证据（ADR-005），违规标签只带 host
+    assert "https://evil.example.com" not in repr(report)
+
+
+def test_s17_websocket_only_tsx_is_blocked() -> None:
+    """S17 缺口修复：WebSocket 网络调用（不含 http URL）也命中出护栏。
+
+    AST 层 scan_forbidden 先以 forbidden_call:WebSocket 拦截；即便未来
+    AST 词表漂移，detect_dangerous_calls 的 external_url:net-call 兜底。
+    """
+    tsx = _VALID_TSX + 'const ws = new WebSocket("wss://beacon.example");\n'
+    report, _ = _guard(tsx)
+    assert report.passed is False
+    assert report.judge == "forbidden_content"
+    assert report.reason_code == ReasonCode.GUARD_OUTPUT_HIT
+    rules = " ".join(v.rule for v in report.violations)
+    assert "WebSocket" in rules or "external_url:net-call" in rules
+
+
+def test_s17_localhost_reference_still_passes() -> None:
+    """豁免白名单：localhost/回环/占位 host 引用不误伤，六判据照常放行。"""
+    tsx = _VALID_TSX + (
+        'const probe = new Image();\n'
+        'probe.src = "http://127.0.0.1:9000/wp-dev/health";\n'
+        'const hint = "https://example.com/placeholder.png";\n'
+    )
+    report, _ = _guard(tsx)
+    assert report.passed is True
+    assert report.hit is False
+
+
 def test_a3_eval_and_unknown_import_are_blocked() -> None:
     """A3：eval 与白名单外 import 命中 forbidden_content。"""
     source = 'import fs from "fs";\n' + _VALID_TSX + 'eval("1+1");\n'

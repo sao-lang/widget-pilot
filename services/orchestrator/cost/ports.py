@@ -30,7 +30,7 @@ class CostEntry:
         sandbox_minutes: 累计沙箱分钟数。
         repro_fingerprint: 该 run 的复现指纹（含 preference_version）。
         generation_path: 生成路径标签（ADR-019 D1；deterministic/cloud-fallback/
-            llm-only/llm-rework），供三口径统计 GROUP BY。
+            llm-only/llm-rework，另含 P1 规划调用账行 plan），供三口径统计 GROUP BY。
         created_at: 落账时刻（UTC，带时区）。
     """
 

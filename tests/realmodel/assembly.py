@@ -87,6 +87,22 @@ def build_e2e() -> dict:
     )
     m11 = M11Runtime(PG_DSN)
 
+    def _build_attachment_service():
+        """与 run_scenarios.make_att_svc 同构的 AttachmentService（role 纠偏用）。"""
+        from services.control_plane.attachments.events import RedisEventSink
+        from services.control_plane.attachments.processor_adapter import RealProcessor
+        from services.control_plane.attachments.s3_store import S3ObjectStore
+        from services.control_plane.attachments.service import AttachmentService
+        from services.control_plane.attachments.tenant_guard import SessionTenantGuard
+
+        return AttachmentService(
+            objects=S3ObjectStore(),
+            attachments=attachment_store,
+            tenant=SessionTenantGuard(PgSessionStore(PG_DSN)),
+            processor=RealProcessor(),
+            event_sink=RedisEventSink(deps.event_bus, REDIS_URL),
+        )
+
     def _preferred_grids_get(user_id: str) -> list[str]:
         return high_confidence_grids(preference_store.get(user_id))
 
@@ -141,6 +157,9 @@ def build_e2e() -> dict:
         embedder=GatewayEmbedder(embedding_cfg) if embedding_cfg is not None else None,
         classifier=GatewayIntentClassifier(deps.model),
         gateway=GatewayIntentGateway(deps.model),
+        # role 纠偏端口（2026-11-27 S01-S09 根因修复）：消息描述重解析命中后
+        # 回写 role 并补产 insight，与 worker.py 生产装配同口径。
+        role_patch_port=_build_attachment_service().patch_roles,
     )
     bundle_store = PgBundleStore(PG_DSN)
     occurrence_store = PgGenerationOccurrenceStore(PG_DSN)
