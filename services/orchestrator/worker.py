@@ -235,12 +235,6 @@ async def main() -> None:
         PgCorpusStore(dsn), PgAuditLedger(dsn), S3CorpusObjectStore(),
         embedding=retrieval_embedding,
         rerank=retrieval_reranker,
-        vector_available=False,  # O8：消费点未接线，诚实保持 degraded（不谎报向量可用）
-    )
-    retrieval_service = RetrievalService(
-        PgCorpusStore(dsn), PgAuditLedger(dsn), S3CorpusObjectStore(),
-        embedding=retrieval_embedding,
-        rerank=retrieval_reranker,
         vector_available=embedding_cfg is not None,
     )
     # M11（B10）：治理运行面真装配（不依赖模型的部分：kill switch/成本分账/告警/审计/终态 span）。
@@ -365,26 +359,20 @@ async def main() -> None:
     task_store = PgGenerationTaskStore(dsn)
     task_turn_store = PgTaskTurnStore(dsn)
 
-    # P1：确定性通道钩子（零云端 LLM）。依赖不齐（S3/JWT_SECRET）时 build 返回 None
-    # → Dispatcher 未注入 → 走原 run() 链路，fail-open 不阻断生产。
+    # P1：意图识别信息准备通道钩子（零云端 LLM）。缺依赖（PG）时 build 返回 None
+    # → Dispatcher 未注入 → 走纯 run() 链路，fail-open 不阻断生产。
     from services.orchestrator.deterministic_runner import build_deterministic_runner
 
-    deterministic_runner = build_deterministic_runner(
-        dsn=dsn, redis_url=redis_url,
-        jwt_secret=os.getenv("JWT_SECRET"),
-        container_cli_path=os.getenv("WIDGETPILOT_CONTAINER_CLI_PATH", ""),
-        model_gateway=deps.model,  # 返工③唯一真实模型接线点（env=on 时才构造端口）
-    )
+    deterministic_runner = build_deterministic_runner(dsn=dsn)
 
-    # ADR-021：LLM 兜底路径产物物化 sink（模型 DONE 信封 spec.tsx → 三门禁 →
-    # 真成包）。依赖不齐（JWT/S3）时 build 返回 None → Dispatcher 未注入 →
-    # DONE 无真实产物维持 FAILED，fail-open 与确定性通道同纪律。
+    # ADR-021：主 LLM 产物物化 sink（模型 DONE 信封 spec.tsx → 占位符替换 →
+    # 三门禁 → 真成包/修改版本链）。依赖不齐（JWT/S3）时 build 返回 None →
+    # Dispatcher 未注入 → DONE 无真实产物维持 FAILED，fail-open 同纪律。
     from services.orchestrator.llm_artifact import build_llm_artifact_sink
 
     llm_artifact_sink = build_llm_artifact_sink(
         dsn=dsn, redis_url=redis_url,
         jwt_secret=os.getenv("JWT_SECRET"),
-        model_gateway=deps.model,  # WIDGETPILOT_REWORK_LLM=on 时的返工③接线点
     )
 
     # #42：确定性命中分支跳过 run()（内部发 checkpoint/cost/done），补发终态

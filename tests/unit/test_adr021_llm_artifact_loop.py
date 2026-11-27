@@ -5,12 +5,10 @@
 - 系统契约槽改为显式 JSON 信封输出契约（slots 装配断言同步更新）；
 - dispatcher DONE+tsx → llm_artifact_sink 物化 → 真实 bundle 才 complete，
   物化失败 / 无 tsx / 无 sink 一律 FAILED（不假绿、不静默）；
-- llm_artifact 工厂缺配置 fail-open、返工门控 fail-fast、最小 spec 过真 schema。
+- llm_artifact 工厂缺配置 fail-open、最小 spec 过真 schema、图片占位符可信替换。
 fake 只在测试侧显式构造，不进生产源码。
 """
 from __future__ import annotations
-
-import pytest
 
 from packages.agent_core.context.slots import SYSTEM_CONTRACT_TEXT, assemble
 from packages.agent_core.injection import Deps
@@ -150,7 +148,7 @@ def test_done_with_tsx_and_sink_completes_with_real_bundle() -> None:
     store, svc, row, queue, deps, _model = _setup("做一个2x2白噪声助眠按钮", _DONE_ENVELOPE)
     sink_args: list[tuple] = []
 
-    def sink(session_id, run_id, user_id, description, grid, tsx):
+    def sink(session_id, run_id, user_id, description, grid, tsx, prepared=None):
         sink_args.append((session_id, run_id, user_id, description, grid, tsx))
         return "llm-real-b1", 0
 
@@ -284,41 +282,16 @@ def test_build_llm_artifact_sink_without_jwt_secret_returns_none() -> None:
     ) is None
 
 
-def test_build_deterministic_runner_without_jwt_secret_returns_none() -> None:
-    """公共装配抽取后的回归护栏：确定性通道工厂缺 jwt_secret 仍 fail-open。"""
-    from services.orchestrator.deterministic_runner import build_deterministic_runner
-
-    assert build_deterministic_runner(
-        dsn="postgresql://x", redis_url="redis://x", jwt_secret=None,
-    ) is None
-
-
-def test_build_llm_artifact_sink_rework_on_without_gateway_fails_fast(monkeypatch) -> None:
-    """WIDGETPILOT_REWORK_LLM=on 且缺 gateway → fail-fast（需 S3 env 使管线装配成功）。"""
-    from services.orchestrator.llm_artifact import build_llm_artifact_sink
-
-    monkeypatch.setenv("WIDGETPILOT_REWORK_LLM", "on")
-    monkeypatch.setenv("S3_ENDPOINT", "http://minio.invalid")
-    monkeypatch.setenv("S3_ACCESS_KEY", "ak")
-    monkeypatch.setenv("S3_SECRET_KEY", "sk")
-    monkeypatch.setenv("S3_BUCKET", "b")
-    with pytest.raises(RuntimeError, match="WIDGETPILOT_REWORK_LLM"):
-        build_llm_artifact_sink(
-            dsn="postgresql://x", redis_url="redis://x", jwt_secret="s",
-            model_gateway=None,
-        )
-
-
 def test_build_minimal_llm_spec_passes_real_schema_and_contract() -> None:
     """最小 spec 过 assert_valid_spec，且与 build_manifest/TSX 过真 check_contract。"""
-    from services.deterministic.compiler import assert_valid_spec, build_manifest
+    from services.deterministic.spec_contract import assert_valid_spec, build_manifest
     from services.guardrails.contract_check import check_contract
     from services.guardrails.static_scan import parse_tsx
     from services.orchestrator.llm_artifact import build_minimal_llm_spec
 
     spec = build_minimal_llm_spec("做一个2x2白噪声助眠按钮", "2x2", _SIMPLE_TSX)
     assert_valid_spec(spec)  # 真 JSON Schema 校验
-    manifest = build_manifest(spec, recipe_id="llm-fallback")
+    manifest = build_manifest(spec, recipe_id="llm-primary")
     report = check_contract(spec, manifest, parse_tsx(_SIMPLE_TSX))
     assert report.passed, report.violations
 
@@ -343,3 +316,26 @@ def test_build_minimal_llm_spec_falls_back_grid_when_invalid() -> None:
     assert build_minimal_llm_spec("d", "9x9", _SIMPLE_TSX)["grid"] == "2x2"
     assert build_minimal_llm_spec("d", None, _SIMPLE_TSX)["grid"] == "2x2"
     assert build_minimal_llm_spec("d", "4x4", _SIMPLE_TSX)["grid"] == "4x4"
+
+
+# ---------- 5) 图片素材占位符可信替换（ADR-024 v2 N3 图片类） ----------
+
+def test_substitute_image_assets_replaces_known_tokens() -> None:
+    """已知占位符 → data URL；未知占位符 → 移除（不留死占位符）。"""
+    from services.orchestrator.llm_artifact import substitute_image_assets
+
+    tsx = 'const a = "{{IMG:banner}}"; const b = "{{IMG:missing}}";'
+    out = substitute_image_assets(tsx, {"banner": "data:image/png;base64,AAAA"})
+    assert 'data:image/png;base64,AAAA' in out
+    assert "{{IMG:" not in out
+    # 无素材上下文：占位符一律清空
+    assert substitute_image_assets(tsx, None) == 'const a = ""; const b = "";'
+
+
+def test_substitute_image_assets_rejects_malformed_tokens() -> None:
+    """非协议形状的 {{IMG:...}}（含非法字符）不被替换（防注入面扩散）。"""
+    from services.orchestrator.llm_artifact import substitute_image_assets
+
+    tsx = 'const x = "{{IMG:bad name}}";'
+    out = substitute_image_assets(tsx, {"bad name": "data:image/png;base64,AAAA"})
+    assert out == tsx  # 名字含空格不匹配协议正则，原样保留

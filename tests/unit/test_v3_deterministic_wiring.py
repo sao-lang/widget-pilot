@@ -1,12 +1,9 @@
-"""P1 生产接线 RED 测试（确定性通道 → dispatcher 分流）。
+"""生产接线测试（信息准备通道 → dispatcher 分流，ADR-024 v2）。
 
-验证 Dispatcher 在 validation.ok 后、run() 前按确定性通道结果分流：
-- compiled：不进 run()（model.calls==0），会话 COMPLETED + bundle_ref 落库，后置义务不丢
-- llm_fallback：继续 run()
+验证 Dispatcher 在 validation.ok 后、run() 前按通道结果分流：
+- prepared：interp_context 拼进 Input 交 run()（主 LLM 生成），路径留证 llm-prepared
 - rejected/clarification：会话 FAILED / AWAITING_INPUT，不进 run()
 - 开关 off 或未注入：与现状逐字一致
-
-先写、先跑 RED（Dispatcher 不接受 deterministic_runner 参数），再实现转 GREEN。
 """
 from __future__ import annotations
 
@@ -81,33 +78,43 @@ def _dispatcher(queue, deps, svc, runner=None, **kwargs):
     )
 
 
-def test_compiled_hit_skips_run_and_writes_bundle() -> None:
-    """compiled 命中：不进 run()（零模型），会话 COMPLETED 且 bundle_ref 落库。"""
+def test_prepared_context_reaches_run_prompt() -> None:
+    """prepared：interp_context 渲染进 Input → run() prompt 含意图解析槽。"""
     store, svc, row, queue, deps, model = _setup()
     calls: list[str] = []
 
     def runner(inp, session_id, run_id) -> dict:
         calls.append("runner")
-        return {"branch": "compiled", "bundle": {"bundle_id": "det-b1"},
-                "generation_path": "deterministic", "model_calls": 0}
+        return {
+            "branch": "prepared",
+            "interp_context": {
+                "intent_id": "WIDGET_GENERATION",
+                "instances": [{"instance_id": "h:0", "grid": "4x2",
+                               "data": "待办", "host": "桌面", "slots": {}}],
+                "attachment_results": [],
+                "image_assets": {},
+                "target": None,
+            },
+            "generation_path": "llm-prepared",
+        }
 
     dispatcher = _dispatcher(queue, deps, svc, runner)
     assert dispatcher.process_one() == 1
     assert calls == ["runner"]
-    assert len(model.calls) == 0  # 零云端 LLM
-    row_after = store.get(row.id)
-    assert row_after is not None and row_after.state is SessionState.COMPLETED
-    assert row_after.bundle_ref == "det-b1"
-    assert queue.acked == 1  # 后置义务：ACK 不丢
+    assert len(model.calls) == 1  # 主 LLM 生成（单一生成链路）
+    # prompt 首条系统消息链包含意图解析槽
+    system_texts = [m.content for m in model.calls[0]["messages"] if m.role == "system"]
+    assert any("意图解析" in t and "grid=4x2" in t for t in system_texts)
+    assert store.get(row.id).state is SessionState.COMPLETED  # type: ignore[union-attr]
 
 
-def test_llm_fallback_continues_run() -> None:
-    """llm_fallback：继续原 run()，模型被调用，会话 COMPLETED。"""
+def test_llm_fallback_without_context_continues_run() -> None:
+    """纯 fallback（无 interp_context）：继续 run()，模型被调用，会话 COMPLETED。"""
     store, svc, row, queue, deps, model = _setup()
 
     def runner(inp, session_id, run_id) -> dict:
-        return {"branch": "llm_fallback", "generation_path": "cloud-fallback",
-                "bundle": None, "model_calls": 0}
+        return {"branch": "llm_fallback", "generation_path": "llm-only",
+                "interp_context": None}
 
     dispatcher = _dispatcher(queue, deps, svc, runner)
     assert dispatcher.process_one() == 1
@@ -120,8 +127,8 @@ def test_rejected_writes_failed_without_run() -> None:
     store, svc, row, queue, deps, model = _setup()
 
     def runner(inp, session_id, run_id) -> dict:
-        return {"branch": "rejected", "reason": "OUT_OF_SCOPE",
-                "bundle": None, "model_calls": 0}
+        return {"branch": "rejected", "reason": "INTENT_OUT_OF_SCOPE",
+                "generation_path": "deterministic"}
 
     dispatcher = _dispatcher(queue, deps, svc, runner)
     assert dispatcher.process_one() == 1
@@ -132,19 +139,24 @@ def test_rejected_writes_failed_without_run() -> None:
 
 def test_switch_off_skips_runner(monkeypatch) -> None:
     """WIDGETPILOT_DETERMINISTIC=off：钩子不调用，行为与现状一致（走 run）。"""
-    monkeypatch.setenv("WIDGETPILOT_DETERMINISTIC", "off")
-    store, svc, row, queue, deps, model = _setup()
-    calls: list[str] = []
+    import os
 
-    def runner(inp, session_id, run_id) -> dict:
-        calls.append("runner")
-        return {"branch": "compiled", "bundle": {"bundle_id": "det-b1"}}
+    os.environ["WIDGETPILOT_DETERMINISTIC"] = "off"
+    try:
+        store, svc, row, queue, deps, model = _setup()
+        calls: list[str] = []
 
-    dispatcher = _dispatcher(queue, deps, svc, runner)
-    assert dispatcher.process_one() == 1
-    assert calls == []  # 开关 off，钩子零调用
-    assert len(model.calls) == 1  # 原链路
-    assert store.get(row.id).state is SessionState.COMPLETED  # type: ignore[union-attr]
+        def runner(inp, session_id, run_id) -> dict:
+            calls.append("runner")
+            return {"branch": "prepared", "interp_context": None}
+
+        dispatcher = _dispatcher(queue, deps, svc, runner)
+        assert dispatcher.process_one() == 1
+        assert calls == []  # 开关 off，钩子零调用
+        assert len(model.calls) == 1  # 原链路
+        assert store.get(row.id).state is SessionState.COMPLETED  # type: ignore[union-attr]
+    finally:
+        os.environ.pop("WIDGETPILOT_DETERMINISTIC", None)
 
 
 def test_clarification_writes_awaiting_without_run() -> None:
@@ -153,7 +165,7 @@ def test_clarification_writes_awaiting_without_run() -> None:
 
     def runner(inp, session_id, run_id) -> dict:
         return {"branch": "clarification", "reason": "SPEC_MISSING:grid",
-                "missing_slots": ["grid"], "bundle": None, "model_calls": 0}
+                "missing_slots": ["grid"], "generation_path": "deterministic"}
 
     dispatcher = _dispatcher(queue, deps, svc, runner)
     assert dispatcher.process_one() == 1
@@ -173,17 +185,10 @@ def test_no_runner_keeps_legacy_path() -> None:
 # ---------- Fix loop（独立 review Round 1 B1-B4）----------
 
 def test_B1_real_rejected_reason_never_crashes_terminal() -> None:
-    """B1：真实 channel 的 rejected（reason 为空）不得崩 FAILED 终态。"""
+    """B1：真实通道 rejected（reason 为空）不得崩 FAILED 终态。"""
     from services.deterministic.channel import run_deterministic
-    from services.sandbox_runner.ports import CommandResult
-    from tests.support.m08 import FakeDockerRunner, FakeSourceStore, MemoryEvidenceStore
 
-    real = run_deterministic(
-        "今天天气怎么样", attachments=(), bundle_service=None,  # rejected 不消费 assemble
-        evidence_store=MemoryEvidenceStore(), source_store=FakeSourceStore({}),
-        docker_runner=FakeDockerRunner(result=CommandResult(stdout="{}", stderr="", exit_code=0)),
-        user_id="u1", session_id="sess", run_id="r1",
-    )
+    real = run_deterministic("今天天气怎么样", user_id="u1", session_id="sess")
     assert real["branch"] == "rejected"
     assert real["reason"]  # 通道已兜底非空 reason_code
 
@@ -200,84 +205,37 @@ def test_B1_real_rejected_reason_never_crashes_terminal() -> None:
     assert queue.acked == 1
 
 
-def test_B2_production_like_hash_checked_source_reaches_assemble() -> None:
-    """B2：get 强制校验 #sha256 ref 的 store 下，compiled 必须真成包。"""
-    import hashlib
+def test_B2_prepared_context_reaches_sink_for_materialization() -> None:
+    """B2：prepared 的 interp_context 必须原样传给物化 sink（占位符/版本链数据源）。"""
+    _store, svc, _row, queue, deps, model = _setup()
+    model.set_script([ModelOutput(content=(
+        '{"signal":"DONE","tsx":"import React from \\"react\\";\\n'
+        'export default function Widget() { return <div/>; }","grid":"2x2"}'
+    ))])
+    sink_args: list[JsonObject | None] = []
+    ctx: JsonObject = {
+        "intent_id": "WIDGET_GENERATION",
+        "instances": [],
+        "attachment_results": [],
+        "image_assets": {"banner": "data:image/png;base64,AAAA"},
+        "target": None,
+    }
 
-    from services.deterministic.channel import run_deterministic
-    from services.guardrails.output_ports import make_object_ref
-    from services.sandbox_runner.ports import CommandResult
-    from tests.support.m08 import FakeDockerRunner, MemoryEvidenceStore, sandbox_report
+    def runner(inp, session_id, run_id) -> dict:
+        return {"branch": "prepared", "interp_context": ctx,
+                "generation_path": "llm-prepared"}
 
-    def _ok_sandbox_report():
-        return sandbox_report(
-            bridge_events=[],
-            render={"grid": "4x2", "width_px": 320, "height_px": 160,
-                    "max_child_width_px": 300, "max_child_height_px": 150, "errors": []},
-        )
+    def sink(session_id, run_id, user_id, description, grid, tsx, prepared=None):
+        sink_args.append(prepared)
+        return "real-b1", 0
 
-    class _HashCheckedSource:
-        """生产同构：get 要求带 hash ref 且校验，裸 key 会 KeyError。"""
-
-        def __init__(self) -> None:
-            self.objects: dict[str, bytes] = {}
-
-        def put(self, key: str, data: bytes):
-            from services.sandbox_runner.ports import ObjectRef
-
-            ref = make_object_ref(key, data)
-            self.objects[ref] = data
-            return ObjectRef(key=key, hash=hashlib.sha256(data).hexdigest(), size=len(data))
-
-        def get(self, ref: str) -> bytes:
-            expected = ref.split("#sha256:", 1)[1]
-            data = self.objects[ref]
-            if hashlib.sha256(data).hexdigest() != expected:
-                raise ValueError("hash mismatch")
-            return data
-
-    from services.control_plane.bundles.service import BundleService
-    from tests.support.bundles import (
-        InMemoryBundleStore,
-        RecordingArtifactAdoption,
-        RecordingCorpusLink,
-        RecordingEventSink,
-        RecordingPreferenceRevocation,
+    dispatcher = _dispatcher(
+        queue, deps, svc, runner, llm_artifact_sink=sink,
+        artifact_verifier=lambda bundle_id, _uid: bundle_id == "real-b1",
     )
-    from tests.support.control_plane import AuditLedger
-
-    source = _HashCheckedSource()
-    svc = BundleService(
-        store=InMemoryBundleStore(), audit=AuditLedger(), events=RecordingEventSink(),
-        corpus=RecordingCorpusLink(), preference_revocation=RecordingPreferenceRevocation(),
-        adoption=RecordingArtifactAdoption(), confirm_secret="test-confirm-secret",
-    )
-    result = run_deterministic(
-        "主屏幕放一个 4x2 的任务清单，显示待办", attachments=(),
-        bundle_service=svc, evidence_store=MemoryEvidenceStore(), source_store=source,
-        docker_runner=FakeDockerRunner(result=CommandResult(
-            stdout=__import__("json").dumps(_ok_sandbox_report()), stderr="", exit_code=0)),
-        user_id="u1", session_id="b2-prod-like", run_id="b2-run",
-    )
-    assert result["branch"] == "compiled", result.get("reason")
-    assert result["bundle"] is not None  # assemble 真被调用
-    assert result["bundle"]["bundle_id"]
-
-
-def test_B3_gate_failed_never_falls_back_to_cloud_run() -> None:
-    """B3：通道 failed（门禁未过）→ FAILED 终态，绝不进 run() 云端。"""
-    store, svc, row, queue, deps, model = _setup()
-
-    def runner(inp, session_id, run_id):
-        return {"branch": "failed", "reason": "GUARD_OUTPUT_HIT",
-                "evidence_ref": "evidence/real/failed#sha256:" + "9" * 64,
-                "generation_path": "deterministic", "bundle": None}
-
-    dispatcher = _dispatcher(queue, deps, svc, runner)
     assert dispatcher.process_one() == 1
-    assert len(model.calls) == 0  # 门禁失败绝不调云端
-    assert store.get(row.id).state is SessionState.FAILED  # type: ignore[union-attr]
-    assert store.get(row.id).evidence_ref == "evidence/real/failed#sha256:" + "9" * 64  # type: ignore[union-attr]
+    assert len(model.calls) == 1
+    assert sink_args == [ctx]  # 上下文原样透传（不截断不改写）
 
 
 def test_B4_clarification_grid_answer_reaches_channel() -> None:
@@ -300,9 +258,9 @@ def test_B4_clarification_grid_answer_reaches_channel() -> None:
         assert result.instances[0].slots["grid"] == "4x4"
 
 
-# ---------- P1 清理 #37：命中分支成本账 ----------
+# ---------- P1 清理 #37：确定性分支成本账 ----------
 
-def test_compiled_hit_calls_cost_sink() -> None:
+def test_rejected_hit_calls_cost_sink() -> None:
     """命中确定性分支跳过 run() 时仍须落成本账（零成本但留痕）。"""
     _store, svc, _row, queue, deps, _model = _setup()
     cost_calls: list[str] = []
@@ -311,16 +269,16 @@ def test_compiled_hit_calls_cost_sink() -> None:
         cost_calls.append(state.run_id)
 
     def runner(inp, session_id, run_id):
-        return {"branch": "compiled", "bundle": {"bundle_id": "det-b1"},
-                "generation_path": "deterministic", "model_calls": 0}
+        return {"branch": "rejected", "reason": "INTENT_OUT_OF_SCOPE",
+                "generation_path": "deterministic"}
 
     dispatcher = _dispatcher(queue, deps, svc, runner, cost_sink=cost_sink)
     assert dispatcher.process_one() == 1
-    assert cost_calls, "命中 compiled 分支未落成本账"
+    assert cost_calls, "命中 rejected 分支未落成本账"
 
 
-def test_llm_fallback_cost_sink_not_double_called() -> None:
-    """llm_fallback 走 run() 内部落账一次，dispatcher 不得再调第二次。"""
+def test_prepared_cost_sink_not_double_called() -> None:
+    """prepared 走 run() 内部落账一次，dispatcher 不得再调第二次。"""
     _store, svc, _row, queue, deps, _model = _setup()
     cost_calls: list[str] = []
 
@@ -328,8 +286,8 @@ def test_llm_fallback_cost_sink_not_double_called() -> None:
         cost_calls.append(state.run_id)
 
     def runner(inp, session_id, run_id):
-        return {"branch": "llm_fallback", "generation_path": "cloud-fallback",
-                "bundle": None}
+        return {"branch": "prepared", "interp_context": None,
+                "generation_path": "llm-prepared"}
 
     dispatcher = _dispatcher(queue, deps, svc, runner, cost_sink=cost_sink)
     assert dispatcher.process_one() == 1
@@ -338,8 +296,8 @@ def test_llm_fallback_cost_sink_not_double_called() -> None:
 
 # ---------- P1 清理 #42：命中分支终态事件 ----------
 
-def test_compiled_hit_emits_terminal_event() -> None:
-    """命中 compiled 分支须发终态事件（前端 SSE 据此关闭 loading）。"""
+def test_rejected_hit_emits_terminal_event() -> None:
+    """命中 rejected 分支须发终态事件（前端 SSE 据此关闭 loading）。"""
     _store, svc, _row, queue, deps, _model = _setup()
     emitted: list[str] = []
 
@@ -347,12 +305,12 @@ def test_compiled_hit_emits_terminal_event() -> None:
         emitted.append(state.terminal.kind.value if state.terminal else "no-terminal")
 
     def runner(inp, session_id, run_id):
-        return {"branch": "compiled", "bundle": {"bundle_id": "det-b1"},
+        return {"branch": "rejected", "reason": "INTENT_OUT_OF_SCOPE",
                 "generation_path": "deterministic"}
 
     dispatcher = _dispatcher(queue, deps, svc, runner, terminal_event_emitter=emitter)
     assert dispatcher.process_one() == 1
-    assert emitted == ["DONE"], f"命中 compiled 未发终态事件: {emitted}"
+    assert emitted == ["FAILED"], f"命中 rejected 未发终态事件: {emitted}"
 
 
 def test_clarification_hit_emits_event() -> None:
@@ -365,7 +323,7 @@ def test_clarification_hit_emits_event() -> None:
 
     def runner(inp, session_id, run_id):
         return {"branch": "clarification", "reason": "SPEC_MISSING:grid",
-                "bundle": None, "generation_path": "deterministic"}
+                "generation_path": "deterministic"}
 
     dispatcher = _dispatcher(queue, deps, svc, runner, terminal_event_emitter=emitter)
     assert dispatcher.process_one() == 1
@@ -374,30 +332,15 @@ def test_clarification_hit_emits_event() -> None:
 
 # ---------- P1 清理 #37：reason_code 归一 ----------
 
-def test_reason_code_normalized_for_failed_branch() -> None:
-    """通道自由字符串 GATE_FAILED 归一到 ReasonCode，不落非枚举值。"""
+def test_reason_code_normalized_for_rejected_branch() -> None:
+    """通道自由字符串归一到 ReasonCode，不落非枚举值。"""
     from packages.contracts.enums import ReasonCode
     from services.orchestrator.dispatcher import _normalize_reason
 
-    assert _normalize_reason("GATE_FAILED", "failed") == ReasonCode.GUARD_OUTPUT_HIT.value
-    assert _normalize_reason("COMPILE_FAILED", "failed") == ReasonCode.COMPILE_FAILED.value
+    # rejected 分支：未知自由串一律归一越界（rejected 唯一来源是解释器越界）
+    assert _normalize_reason("GATE_FAILED", "rejected") == ReasonCode.INTENT_OUT_OF_SCOPE.value
     assert _normalize_reason("", "rejected") == ReasonCode.INTENT_OUT_OF_SCOPE.value
-    assert _normalize_reason("", "failed") == ReasonCode.GUARD_OUTPUT_HIT.value
-
-
-def test_failed_branch_writes_enum_reason() -> None:
-    """端到端：通道 GATE_FAILED → 会话落库 reason_code 是枚举值。"""
-    from packages.contracts.enums import ReasonCode
-
-    store, svc, row, queue, deps, _model = _setup()
-
-    def runner(inp, session_id, run_id):
-        return {"branch": "failed", "reason": "GATE_FAILED",
-                "bundle": None, "generation_path": "deterministic"}
-
-    dispatcher = _dispatcher(queue, deps, svc, runner)
-    assert dispatcher.process_one() == 1
-    assert store.get(row.id).reason_code == ReasonCode.GUARD_OUTPUT_HIT.value  # type: ignore[union-attr]
+    assert _normalize_reason("OUT_OF_SCOPE_X", "rejected") == ReasonCode.INTENT_OUT_OF_SCOPE.value
 
 
 # ---------- P1 收尾 ADR-019 D4/D5/#38：LLM 产物存在性校验 ----------
@@ -438,8 +381,8 @@ def test_llm_verified_bundle_completes_session() -> None:
 
 # ---------- ADR-019 D2/D3：generation_path 埋点与 occurrence ----------
 
-def test_deterministic_hit_records_path_and_occurrence() -> None:
-    """命中 compiled：path 进 contextvar + occurrence sink 收到 (session,run,path,branch)。"""
+def test_prepared_records_path_and_occurrence() -> None:
+    """prepared：path 进 contextvar + occurrence sink 收到 (session,run,path,branch)。"""
     from services.orchestrator.request_context import generation_path_var
 
     _store, svc, row, queue, deps, _model = _setup()
@@ -447,8 +390,8 @@ def test_deterministic_hit_records_path_and_occurrence() -> None:
     seen_paths: list[str] = []
 
     def runner(inp, session_id, run_id):
-        return {"branch": "compiled", "bundle": {"bundle_id": "det-b1"},
-                "generation_path": "deterministic"}
+        return {"branch": "prepared", "interp_context": {"intent_id": "WIDGET_GENERATION"},
+                "generation_path": "llm-prepared"}
 
     def sink(state) -> None:
         seen_paths.append(generation_path_var.get())
@@ -459,16 +402,16 @@ def test_deterministic_hit_records_path_and_occurrence() -> None:
         cost_sink=sink,
     )
     assert dispatcher.process_one() == 1
-    assert seen_paths == ["deterministic"]  # cost_sink 在请求内读到真实值
+    assert seen_paths == ["llm-prepared"]  # run() 内 cost_sink 读到真实值
     assert generation_path_var.get() == "llm-only"  # 请求结束已复位，不串号
     assert len(occurrences) == 1
     sid, rid, path, branch = occurrences[0]
     assert sid == row.id and rid  # run_id 由 task 分配，非空即可
-    assert (path, branch) == ("deterministic", "compiled")
+    assert (path, branch) == ("llm-prepared", "prepared")
 
 
-def test_llm_fallback_records_cloud_fallback() -> None:
-    """llm_fallback：path=cloud-fallback 进 contextvar + occurrence 留证。"""
+def test_fallback_records_llm_only() -> None:
+    """纯 fallback：path=llm-only 进 contextvar + occurrence 留证。"""
     from services.orchestrator.request_context import generation_path_var
 
     _store, svc, _row, queue, deps, _model = _setup()
@@ -476,8 +419,8 @@ def test_llm_fallback_records_cloud_fallback() -> None:
     seen_paths: list[str] = []
 
     def runner(inp, session_id, run_id):
-        return {"branch": "llm_fallback", "generation_path": "cloud-fallback",
-                "bundle": None}
+        return {"branch": "llm_fallback", "generation_path": "llm-only",
+                "interp_context": None}
 
     def sink(state) -> None:
         seen_paths.append(generation_path_var.get())
@@ -488,9 +431,9 @@ def test_llm_fallback_records_cloud_fallback() -> None:
         cost_sink=sink,
     )
     assert dispatcher.process_one() == 1
-    assert "cloud-fallback" in seen_paths  # run() 内 cost_sink 读到真实值
+    assert "llm-only" in seen_paths  # run() 内 cost_sink 读到真实值
     assert generation_path_var.get() == "llm-only"  # 复位
-    assert occurrences[0][2] == "cloud-fallback"
+    assert occurrences[0][2] == "llm-only"
 
 
 # ---------- P2 复审 B2：目标反问精准信息不丢 ----------
@@ -522,46 +465,3 @@ def test_target_choices_reach_session_evidence() -> None:
     assert payload["reason"] == "TARGET_AMBIGUOUS"
     assert payload["question_kind"] == "target"
     assert payload["choices"][0]["bundle_id"] == "b1"
-
-
-# ---------- P0 N>1：dispatcher 命中多 bundle 不丢 ----------
-
-def test_deterministic_multi_bundles_complete_with_first() -> None:
-    """N 个 bundle 都成包入库，session.bundle_ref 指向首个（单值契约兼容）。"""
-    from packages.contracts.enums import SessionState
-
-    _store, svc, row, queue, deps, _model = _setup()
-    bundles = [
-        {"bundle_id": "multi-b1"}, {"bundle_id": "multi-b2"},
-    ]
-
-    def runner(inp, session_id, run_id):
-        return {"branch": "compiled", "bundle": bundles[0], "bundles": bundles,
-                "generation_path": "deterministic"}
-
-    dispatcher = _dispatcher(queue, deps, svc, runner)
-    assert dispatcher.process_one() == 1
-    session_row = svc.get(row.id)
-    assert session_row.state is SessionState.COMPLETED
-    assert session_row.bundle_ref == "multi-b1"
-
-
-# ---------- P0 返工④：沙箱耗时回灌成本账 ----------
-
-def test_deterministic_cost_sink_gets_real_sandbox_minutes() -> None:
-    """命中分支把 validate_and_test 真耗时写进 budget_used（成本账不再恒 0）。"""
-    seen: list[dict] = []
-
-    _store, svc, _row, queue, deps, _model = _setup()
-
-    def runner(inp, session_id, run_id):
-        return {"branch": "compiled", "bundle": {"bundle_id": "b1"},
-                "bundles": [{"bundle_id": "b1"}], "generation_path": "deterministic",
-                "elapsed_ms": 30_000}
-
-    def sink(state) -> None:
-        seen.append(dict(state.budget_used))
-
-    dispatcher = _dispatcher(queue, deps, svc, runner, cost_sink=sink)
-    assert dispatcher.process_one() == 1
-    assert seen and seen[0]["sandbox_minutes"] == 0.5

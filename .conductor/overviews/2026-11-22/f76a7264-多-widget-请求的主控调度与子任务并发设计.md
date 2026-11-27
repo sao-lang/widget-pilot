@@ -1,3 +1,11 @@
+## L0 · 2026-11-28 0-LLM v2 混合生成管线（sid f76a7264 续写）
+- 场景6 设计驱动重构 / code / full；route.py 判据=用户点名+architecture/cross_module/design_decision/public_interface/user_thorough；器官链 plan→brainstorm→impact→tdd→git→review→memory，省掉 subagent（未命中≥2独立派发信号，怀疑者审计另用只读 Explore）/ledger（无隐含清单，后续 finding 台账按需重建）。
+- S0 预检：preflight rc=1（18 项全局 CLI 未装，项目实际用 .venv/pnpm 本地工具，已降级）；env_probe rc=0（docker=null，真实测试目录 tests/integration+tests/realmodel，需真实环境）。
+- 规格已确认：docs/0 llm链路效果直达-v2.md（用户 2026-11-28 拍板），N1–N7 为需求源；硅基流动 key 仅以 SILICONFLOW_API_KEY 环境变量注入，不落盘。
+- 覆盖矩阵必建（多模块/多场景/FR≥7+子项）；先落 ADR-024（0-LLM 底稿 + LLM 主观修饰 + 重过四门禁），再改码。
+- 怀疑者审计范围：intent_cascade/interpreter/capability_planner、deterministic compiler/render/embed_assets、attachment registry/capabilities、rework/dispatcher/channel/prompt slots、前端上传/question 事件；逐模块列 设计与代码差异 → 修复 → 重测。
+- 验收证据口径：verify.py 真跑 + source_purity --strict + wiring_gate（行为接线）+ review_gate Blocker=0 + 40 场景基线不回归 + 新场景真跑；禁止文本假绿。
+
 ## 进度单一事实源（2026-11-25 19:30）
 
 - **权威文档**：`docs/确定性widget生成通道-六阶段计划进度.md`——P0–P6 每阶段做完/没做完/范围外逐条列，带文件:行号证据。所有进度问题以该文档为准，本 overview 以下各节为历史留痕。

@@ -83,15 +83,14 @@ def _l1_rule_intent(text: str) -> IntentCategory | None:
 def is_modify_intent(text: str) -> bool:
     """修改/调整类意图判定（2026-11-27 场景化 S13）：描述指向"改已有 widget"。
 
-    独立于 _l1_rule_intent（后者只裁生成/越界）：修改请求的规格继承自目标
-    spec，validate_chain 据此放宽 grid 缺省（grid_optional）。联合条件——
-    「把/将 + 对象 + 改动动词」或改动动词 + 宾语；纯生成动词不命中。
+    ADR-024 N4：词表单一事实源收敛到 services/guardrails/constants.py 的
+    MODIFY_INTENT_PATTERNS（与解释器 _intent_category 共用），本函数只委托。
+    修改请求的规格继承自目标 spec，validate_chain 据此放宽 grid 缺省
+    （grid_optional）。纯生成动词不命中。
     """
-    return bool(re.search(
-        r"(?:把|将).{0,24}(?:改成|改为|换成|加上|加个|去掉|删掉|移除)"
-        r"|(?:改成|改为|换成|去掉|删掉|移除).{0,12}(?:的|显示|样式|颜色|内容)",
-        text,
-    ))
+    from services.guardrails.constants import is_modify_intent as _unified
+
+    return _unified(text)
 
 
 def is_out_of_scope(text: str) -> bool:

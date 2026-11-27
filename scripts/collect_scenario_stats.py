@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """场景测试统计采集脚本（真实环境终版 40 场景）。
 
 数据源：
@@ -14,8 +13,7 @@ import asyncio
 import json
 import os
 import re
-import sys
-from collections import Counter, defaultdict
+from collections import Counter
 from pathlib import Path
 
 import asyncpg
@@ -466,7 +464,7 @@ def build_markdown(records, logdata, db, summary):
         A(f"- **validator 判定**：{val_txt}")
         fo_rel = FANOUT_OF.get(sid)
         if fo_rel:
-            A(f"- **扇出子任务 validator**：" + "；".join(
+            A("- **扇出子任务 validator**：" + "；".join(
                 f"「{d}」{'放行' if ok else f'拒绝 {reason}'}" for d, ok, reason in fo_rel))
         A(f"- **终态 / reason_code**：`{r['final_state']}` / {r.get('reason_code')}")
         A(f"- **终态触发点**：**{tr[0]}**——{tr[1]}")
@@ -478,7 +476,7 @@ def build_markdown(records, logdata, db, summary):
               + (f"；clarify_count={r.get('clarify_count')}" if r.get("clarify_count") is not None else "")
               + ("；interrupted/resumed=true" if r.get("resumed") else ""))
         else:
-            A(f"- **指标**：无（异常路径未采集，见 error）")
+            A("- **指标**：无（异常路径未采集，见 error）")
         if r.get("question"):
             A(f"- **澄清问题（已采集）**：{r['question']}")
         elif sid in AWAIT_NO_Q:
@@ -540,8 +538,8 @@ def _emit_metrics(L, records, logdata, db, summary):
             iters[c["iterations"]] += 1
     A("| 指标 | 数值 | 说明 |")
     A("|---|---|---|")
-    A(f"| REPAIR 事件分布 | 0 次 REPAIR / 1 次 bound rework rejected | run() 内 DecisionKind.REPAIR（run.py:470）本轮未触发；S14 成包链 rework 被 schema 校验拒绝一次（rework.py:90，log:55） |")
-    A(f"| 沙箱（bundle 级）一次过率 | 12/12（100%） | 本轮 12 个 GENERATED bundle 的 static_check passed=true 且 sandbox_test compile/render 两 case 全过（DB widget_bundle 实查）；零拦截、零返工 |")
+    A("| REPAIR 事件分布 | 0 次 REPAIR / 1 次 bound rework rejected | run() 内 DecisionKind.REPAIR（run.py:470）本轮未触发；S14 成包链 rework 被 schema 校验拒绝一次（rework.py:90，log:55） |")
+    A("| 沙箱（bundle 级）一次过率 | 12/12（100%） | 本轮 12 个 GENERATED bundle 的 static_check passed=true 且 sandbox_test compile/render 两 case 全过（DB widget_bundle 实查）；零拦截、零返工 |")
     A("| 沙箱拦截率 | 0/12 | 无产物被沙箱/static 判据拒绝；三次 NO_VERIFIED_BUNDLE（S14/S16/S34）发生在成包链物化阶段，非沙箱 case 拒绝 |")
     A("| 轨迹步数（iterations） | " + ", ".join(f"iter={k}:{v} 次" for k, v in sorted(iters.items())) + " | 43 次模型调用全部 iterations≤1（plan 规划调用 iterations=0） |")
     A("| seq 连续率 | 39/39（100%） | 39 个有事件的场景 DB agent_event_history seq 全部从 0 起连续无断裂（脚本逐场景核验）；S15 无事件 |")
@@ -572,7 +570,7 @@ def _emit_metrics(L, records, logdata, db, summary):
     A(f"| 单场景均值 | {summary['total_tokens_jsonl']/40:,.0f} tokens | 含 23 个零成本挂起场景；有账行场景均值 {sum(gen_scenes)/len(gen_scenes):,.0f} tokens（{len(gen_scenes)} 个场景） |")
     A("| 分档分布 | standard 43/43（100%） | 全部 standard 档；CHEAP/FRONTIER 0 次 |")
     A("| sandbox_minutes | 不可测（账本列被复位） | bundle 级 compile/render case 全过留证于 widget_bundle.sandbox_test；账本 sandbox_minutes 列本轮不可直查（LLM 路径恒 0 的官方缺口仍在，M08 B4/M11 G2） |")
-    A(f"| BUDGET_EXHAUSTED | 0 次 | 四维硬上限未触顶 |")
+    A("| BUDGET_EXHAUSTED | 0 次 | 四维硬上限未触顶 |")
     A("")
     A("### 3.5 延迟分布（39 个有 duration 场景，S15 异常路径无值）")
     A("")

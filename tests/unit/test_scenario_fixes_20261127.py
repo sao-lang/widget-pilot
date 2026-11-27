@@ -8,7 +8,6 @@
   对已上传附件视而不见。
 - validate_semantic grid_optional：修改类意图描述无 grid → 放行（grid=None）。
 - validate_chain 全链 grid_optional：不再 assert 空异常（S13 error="" 根因）。
-- GatewayReworkLLM {"spec": {...}} 信封拆包：返工不再被 schema Additional
   properties 拒绝（S10/S11 返工永远失败根因）。
 - dispatcher ask_user 挂起带出精准反问：LLM 路径 question 进 evidence_ref
   （S06 复盘：AWAITING 空洞挂起违反"反问要带精准信息"设计）。
@@ -59,7 +58,7 @@ def test_semantic_grid_optional_allows_missing_grid() -> None:
 # ---- role 纠偏回写补产洞察（S01-S09 根因：模型反问"请上传图片"）----
 
 
-def _image_row(*, insight_ref: str) -> "AttachmentRow":
+def _image_row(*, insight_ref: str) -> AttachmentRow:
     """构造 role 歧义的真实 AttachmentRow（kind=image、无 role、无洞察）。"""
     from services.control_plane.attachments.stores import AttachmentRow
 
@@ -232,44 +231,6 @@ def test_write_back_ask_user_carries_question_in_evidence() -> None:
     payload = json.loads(evidence)
     assert payload["question"] == "请确认底图用哪张"
     assert payload["missing_slots"] == []
-
-
-def test_rework_unwraps_spec_envelope() -> None:
-    import json
-
-    from packages.agent_core.types import ModelOutput, Usage
-    from services.orchestrator.rework.model_ports import GatewayReworkLLM
-
-    base = {
-        "spec_version": "1.0", "grid": "2x2", "widget_type": "custom",
-        "intent": "x", "capabilities": ["static_data"], "widget_id": "w-x",
-    }
-
-    class _Gw:
-        def complete(self, _messages, tier, _stream):
-            payload = json.dumps({"spec": {**base, "grid": "4x4"}}, ensure_ascii=False)
-            return ModelOutput(content=payload, usage=Usage(input_tokens=1, output_tokens=1), tier="standard")
-
-    candidate = GatewayReworkLLM(_Gw()).rework(base, ("GUARD_OUTPUT_HIT",), "desc")
-    assert candidate["grid"] == "4x4"
-    assert "spec" not in candidate
-    assert candidate["widget_id"] == base.get("widget_id") or candidate["widget_id"]
-
-
-def test_rework_plain_output_still_merges() -> None:
-    import json
-
-    from packages.agent_core.types import ModelOutput, Usage
-    from services.orchestrator.rework.model_ports import GatewayReworkLLM
-
-    base = {"spec_version": "1.0", "grid": "2x2", "widget_type": "custom", "intent": "x", "widget_id": "w-y"}
-
-    class _Gw:
-        def complete(self, _messages, tier, _stream):
-            return ModelOutput(content=json.dumps({"grid": "2x1"}), usage=Usage(input_tokens=1, output_tokens=1), tier="standard")
-
-    candidate = GatewayReworkLLM(_Gw()).rework(base, ("GUARD_OUTPUT_HIT",), "desc")
-    assert candidate["grid"] == "2x1"
 
 
 def _unused_cast_guard() -> None:

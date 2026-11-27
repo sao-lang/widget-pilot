@@ -243,7 +243,7 @@ def run(session_id: str, run_id: str, user_input: Input | str, deps: Deps, cost_
         suggested_tier = user_input.model_tier
         evidence_ref = user_input.evidence_ref
         clarification_answer = user_input.clarification_answer
-        # v1.6：从 Input 收四个真实数据端口；无端口时 SlotConfig 全 None → 装配省略对应槽。
+        # v1.6：从 Input 收真实数据端口；无端口时 SlotConfig 全 None → 装配省略对应槽。
         context_ports = SlotConfig(
             capability_catalog=catalog,
             preference_port=user_input.preference_port,
@@ -254,6 +254,7 @@ def run(session_id: str, run_id: str, user_input: Input | str, deps: Deps, cost_
             widget_type=user_input.widget_type or "",
             attachment_refs=tuple(user_input.attachments),
             fact_summary=user_input.fact_summary,
+            interp_context=user_input.interp_context,
         )
     else:
         text, grid = user_input, None
@@ -283,6 +284,7 @@ def run(session_id: str, run_id: str, user_input: Input | str, deps: Deps, cost_
             context_ports.procedure_port,
             context_ports.retrieval_port,
             context_ports.attachment_port,
+            bool(context_ports.interp_context),
         )
     )
     if catalog or has_data_ports:

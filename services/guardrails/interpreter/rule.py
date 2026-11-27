@@ -19,6 +19,7 @@ from services.guardrails.constants import (
     INTENT_GUARD_PATTERNS,
     WIDGET_ANCHOR_PATTERNS,
     WIDGET_GENERATION_PATTERNS,
+    is_modify_intent,
 )
 from services.guardrails.interpreter.types import InterpretResult, LayerUsed, SlotFill
 
@@ -91,18 +92,15 @@ _LOCAL_DATA = re.compile(
 )
 
 # S1（review）：控件产物名词（排除纯位置词桌面/主屏/锁屏），修改族正向门要求
-# 至少命中一个，避免"取消 2x2 桌面的订单"被误编译。
+# 至少命中一个，避免"取消 2x2 桌面的订单"被误编译。v2：补「日期」（S15 类
+# 「取消刚才的日期显示」要能路由进确定性取消分支）。
 _WIDGET_OBJECT = re.compile(
-    r"日历|时钟|闹钟|待办|任务|清单|天气|卡片|组件|小组件|挂件|面板|Widget|widget"
+    r"日历|时钟|闹钟|待办|任务|清单|天气|日期|卡片|组件|小组件|挂件|面板|Widget|widget"
 )
 
-# P2：修改/继续/取消意图词族（解释器局部，不写回公共词表避免改变 L1 统计）。
-# 顺序敏感：取消 > 继续 > 修改 > 默认生成（「取消生成」不能被「生成」抢先）。
-# 裸「改」单字会误伤「改善/改良」，故要求明确后缀或完整动词（review N1′）。
-# ADR-022 实测留痕：曾试扩长尾动词（改用/去掉/弄大/换个…）救 66 样本库 5 条
-# modify 缺口，但泛动词从句误判导致 31-48 个既有测试失败（「去掉空行」类从句
-# 翻转主句意图），违背"不破坏现有测试语义"约束——已回退，缺口如实登记。
-_LOCAL_INTENT_MODIFY = re.compile(r"改成|改为|改一下|改下|改掉|修改|更换|换成|调整|重做")
+# P2：修改/继续/取消意图词族。修改词表已统一收敛到 constants.MODIFY_INTENT_PATTERNS
+# （ADR-024 N4 单一事实源，与 validate_chain.is_modify_intent 共用）；继续/取消仍为
+# 解释器局部词族。顺序敏感：取消 > 继续 > 修改 > 默认生成（「取消生成」不能被「生成」抢先）。
 _LOCAL_INTENT_CONTINUE = re.compile(r"继续|接着|接着做|续做")
 _LOCAL_INTENT_CANCEL = re.compile(r"取消|撤销|不做了|停掉|终止")
 
@@ -188,7 +186,7 @@ def _intent_category(description: str) -> str:
     main_sentences = [s for s in sentences if is_main(s)]
     ordered = sorted(sentences, key=lambda s: (not is_main(s), sentences.index(s)))
     for sentence in ordered:
-        if _LOCAL_INTENT_MODIFY.search(sentence):
+        if is_modify_intent(sentence):
             return "WIDGET_MODIFY"
         if _LOCAL_INTENT_CONTINUE.search(sentence):
             return "WIDGET_CONTINUE"
@@ -204,7 +202,7 @@ def _intent_category(description: str) -> str:
         return "WIDGET_CANCEL"
     if _LOCAL_INTENT_CONTINUE.search(description):
         return "WIDGET_CONTINUE"
-    if _LOCAL_INTENT_MODIFY.search(description):
+    if is_modify_intent(description):
         return "WIDGET_MODIFY"
     return "WIDGET_GENERATION"
 
@@ -250,7 +248,9 @@ class RuleInterpreter:
             chain = plan_attachment(description, attachments)
             result = execute_chain(chain, load_fn=self.capability_load_fn)
             if result.ok:
+                chain_outputs: list[str] = []
                 for text in result.outputs:
+                    chain_outputs.append(text)
                     try:
                         payload = json.loads(text)
                         if isinstance(payload, dict):
@@ -264,6 +264,10 @@ class RuleInterpreter:
                                     attachment_slots[key] = body[key]
                     except (ValueError, TypeError):
                         attachment_slots.setdefault("attachment_output", text)
+                # 原始工具输出保留进槽位（ADR-024 v2）：信息准备通道把它们渲染进
+                # prompt 交主 LLM（编译器已下线，槽位不再被封闭模板消费）。
+                if chain_outputs:
+                    attachment_slots["chain_outputs"] = chain_outputs
                 if not result.outputs and attachments:
                     att_missing = ("attachment",)
         elif self.attachment_tools is not None:
@@ -298,25 +302,28 @@ class RuleInterpreter:
             return InterpretResult(kind="clarification", question_kind="intent",
                                    missing_slots=("intent",), layer_used=LayerUsed.RULE,
                                    evidence=("out_of_scope@rule",))
-        # P2 #36：修改/继续/取消意图不带生成动词（"把第二个日历改成 4x4"），
-        # 但仍需宿主锚点；放宽正向门只让这三类意图族通过，普通疑问仍拒。
+        # P2 #36 / ADR-024 N4：修改/继续/取消意图不带生成动词（"把第二个日历改成
+        # 4x4"），放行门放宽为「宿主锚点或控件产物名词至少其一」（防纯闲聊/订单类
+        # 误放行），且不再强制 grid——修改的规格继承自目标 bundle（channel 定位后
+        # 交主 LLM），取消不需要 grid。普通疑问/生成请求仍按原门。
         intent_id = _intent_category(description)
-        # S1（review）：CANCEL 不进 compiled（不编译、不成包）；MODIFY/CONTINUE
-        # 还需显式控件产物名词，避免"取消 2x2 桌面的订单"这类非控件请求被放行。
         modify_family = intent_id in ("WIDGET_MODIFY", "WIDGET_CONTINUE")
+        cancel_intent = intent_id == "WIDGET_CANCEL"
         has_widget_object = bool(_WIDGET_OBJECT.search(description))
-        has_generation_verb = any(
+        if modify_family or cancel_intent:
+            # 必须指向控件产物名词（S1 防线保留）："取消桌面的订单"/"调整会议安排"
+            # 这类非控件请求不放行；grid 不再强制（规格继承目标 bundle）。
+            if not has_widget_object:
+                return InterpretResult(kind="clarification", question_kind="intent",
+                                       missing_slots=("intent",), layer_used=LayerUsed.RULE)
+        elif not anchors or not any(
             re.search(p, description, re.IGNORECASE) for p in WIDGET_GENERATION_PATTERNS
-        )
-        if not anchors or not (
-            has_generation_verb
-            or (modify_family and bool(grids) and has_widget_object)
         ):
             return InterpretResult(kind="clarification", question_kind="intent",
                                    missing_slots=("intent",), layer_used=LayerUsed.RULE)
 
-        # 缺 grid：统一追问，不降级模型
-        if not grids:
+        # 缺 grid：统一追问，不降级模型；修改/取消族除外（规格继承目标 bundle）。
+        if not grids and not (modify_family or cancel_intent):
             return InterpretResult(kind="clarification", question_kind="slot",
                                    missing_slots=("grid",), layer_used=LayerUsed.RULE)
 
@@ -328,7 +335,7 @@ class RuleInterpreter:
         # 修改意图下描述里常同时出现旧规格与新规格（「4x4…换成2x2」），
         # 多 grid 不代表多 widget，只取最后的 grid 作为目标规格。
         effective_grids = grids[-1:] if intent_id in ("WIDGET_MODIFY", "WIDGET_CONTINUE") and len(grids) > 1 else grids
-        assert effective_grids, "grids 已在上方缺 grid 分支短路，此处必非空"
+        # 修改/取消族可无 grid（规格继承目标 bundle），此时 grid 置空串。
         n = max(len(effective_grids), 1)
         if count_value:
             count_digits = {"一": 1, "二": 2, "两": 2, "三": 3, "四": 4,
@@ -341,8 +348,13 @@ class RuleInterpreter:
         host_positions = _hosts(description)  # (pos, word) 用于 data 最近邻
         instances: list[SlotFill] = []
         for i in range(n):
-            grid = effective_grids[i][1] if i < len(effective_grids) else effective_grids[-1][1]
-            host = anchors[i] if i < len(anchors) else anchors[-1]
+            grid = (
+                effective_grids[i][1] if i < len(effective_grids)
+                else (effective_grids[-1][1] if effective_grids else "")
+            )
+            host = (
+                anchors[i] if i < len(anchors) else (anchors[-1] if anchors else "")
+            )
             # data 按最近宿主归属（review S4）；不足时留空，不复用尾部 token
             hp = next((p for p, w in host_positions if w == host and p >= 0), -1)
             data = ""
@@ -355,13 +367,16 @@ class RuleInterpreter:
             slots: dict[str, object] = {"grid": grid, "data": data, "host": host}
             slots.update(explicit)  # ADR-020 D3：显式槽位（count/style/...）
             slots.update(attachment_slots)  # 附件解析产物进槽位（rows/derived_refs 等）
+            grid_evidence = (
+                f"grid@{effective_grids[i][0] if i < len(effective_grids) else (effective_grids[-1][0] if effective_grids else -1)}:{grid}"
+                if grid else "grid@inherit-target"
+            )
             instances.append(SlotFill(
                 intent_id=intent_id,
                 instance_id=f"h:{i}",
                 slots=slots,
                 missing_slots=att_missing,
-                evidence=(f"grid@{effective_grids[i][0] if i < len(effective_grids) else effective_grids[-1][0]}:{grid}",)
-                         + att_evidence,
+                evidence=(grid_evidence,) + att_evidence,
                 confidence=1.0,
             ))
         return InterpretResult(kind="compiled", instances=tuple(instances),

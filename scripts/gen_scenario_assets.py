@@ -1,13 +1,11 @@
-# -*- coding: utf-8 -*-
 """场景化测试附件生成器：四类附件各带"特殊用途"形态 + 深水区扩展资产，输出到 .local/scenario-assets/。"""
 import csv
 import json
-import os
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
 import imageio_ffmpeg
 import numpy as np
+from PIL import Image, ImageDraw, ImageFont
 
 OUT = Path(".local/scenario-assets")
 OUT.mkdir(parents=True, exist_ok=True)

@@ -1,6 +1,9 @@
 """P0 附件生成侧：attachment id → 富对象（工具链可执行）。"""
 from __future__ import annotations
 
+from typing import cast
+
+from packages.agent_core.types import JsonObject
 from services.control_plane.attachments.stores import AttachmentRow
 from services.orchestrator.attachment_refs import resolve_attachments
 
@@ -37,51 +40,65 @@ def test_resolve_attachments_skips_missing() -> None:
     assert [item.id for item in resolved] == ["a1"]
 
 
-def test_embed_assets_injects_image_data_url() -> None:
-    """derived_refs 的图片 ref → base64 data URL 写进 spec（沙箱无网络可渲染）。"""
-    import base64
+def test_image_assets_from_resolved_attachments_feed_interp_context() -> None:
+    """resolve_attachments 产出的富对象 → 信息准备通道图片素材（占位符协议）。"""
+    from dataclasses import dataclass
 
-    from services.deterministic.compiler import compile_spec, embed_assets
-    from services.guardrails.interpreter.types import SlotFill
-
-    fill = SlotFill(
-        intent_id="widget.generic", instance_id="h:0",
-        slots={"grid": "4x2", "data": "待办", "host": "桌面",
-               "derived_refs": {"frame_at": "derived/a/frame.webp#sha256:" + "b" * 64}},
+    from services.deterministic.channel import (
+        collect_image_assets,
+        render_interp_context,
     )
-    spec = compile_spec(fill)
+
+    @dataclass(frozen=True)
+    class _Att:
+        id: str
+        kind: str
+        mime: str
+        source_ref: str
+
+    _PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 20  # 小图
 
     class _Reader:
         def get(self, ref: str) -> bytes:
-            assert ref.startswith("derived/a/frame.webp#sha256:")
-            return b"\x89PNG\r\n\x1a\n" + b"x" * 20  # 小图
+            assert ref.startswith("att/u1/s/")
+            return _PNG
 
-    embed_assets(spec, fill.slots["derived_refs"], _Reader())
-    slots_list = spec["layout_slots"]
-    assert isinstance(slots_list, list)
-    slot = slots_list[0]
-    assert isinstance(slot, dict)
-    url = slot["image_data_url"]
-    assert isinstance(url, str) and url.startswith("data:image/png;base64,")
-    assert base64.b64decode(url.split(",", 1)[1]).startswith(b"\x89PNG")
+    att = _Att("a1", "image", "image/png", f"att/u1/s/pic.png#sha256:{'a' * 64}")
+    assets = collect_image_assets((att,), None, _Reader())
+    assert "a1" in assets
+    assert assets["a1"].startswith("data:image/png;base64,")
+    text = render_interp_context(cast(JsonObject, {
+        "intent_id": "", "instances": [],
+        "attachment_results": [], "image_assets": assets,
+        "target": None,
+    }))
+    assert "{{IMG:a1}}" in text
 
 
-def test_embed_assets_skips_oversize_and_non_image() -> None:
-    """超大图与非图片派生（csv）不注入，保持纯文本不炸产物。"""
-    from services.deterministic.compiler import compile_spec, embed_assets
-    from services.guardrails.interpreter.types import SlotFill
+def test_image_assets_skip_oversize_and_non_image() -> None:
+    """超大图与非图片附件不进素材表（诚实降级，不炸 prompt/sink）。"""
+    from dataclasses import dataclass
 
-    fill = SlotFill(intent_id="widget.generic", instance_id="h:0",
-                    slots={"grid": "4x2", "data": "待办", "host": "桌面"})
-    spec = compile_spec(fill)
+    from services.deterministic.channel import collect_image_assets
+
+    @dataclass(frozen=True)
+    class _Att:
+        id: str
+        kind: str
+        mime: str
+        source_ref: str
 
     class _Reader:
-        def get(self, ref: str) -> bytes:
-            return b"x" * 200_000
+        def __init__(self, blobs: dict[str, bytes]) -> None:
+            self.blobs = blobs
 
-    embed_assets(spec, {"frame_at": "derived/a/frame.webp#sha256:" + "b" * 64,
-                        "rows": "derived/a/rows.json#sha256:" + "c" * 64}, _Reader())
-    slots_list2 = spec["layout_slots"]
-    assert isinstance(slots_list2, list)
-    slot2 = slots_list2[0]
-    assert isinstance(slot2, dict) and "image_data_url" not in slot2
+        def get(self, ref: str) -> bytes:
+            return self.blobs[ref.partition("#sha256:")[0]]
+
+    big = _Att("big", "image", "image/png", f"att/u1/s/big.png#sha256:{'b' * 64}")
+    csv_att = _Att("data", "text", "text/csv", f"att/u1/s/rows.csv#sha256:{'c' * 64}")
+    assets = collect_image_assets(
+        (big, csv_att), None,
+        _Reader({"att/u1/s/big.png": b"x" * 200_000}),
+    )
+    assert assets == {}

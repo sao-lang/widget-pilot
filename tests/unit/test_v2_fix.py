@@ -71,11 +71,19 @@ def test_continue_word_in_data_source_not_flip_modify() -> None:
     )
 
 
-def test_pure_cancel_not_compiled() -> None:
-    """纯取消不应 compiled 成新 bundle。"""
+def test_pure_cancel_routes_to_cancel_branch() -> None:
+    """纯取消 → WIDGET_CANCEL compiled，channel 走确定性取消反问（不成新包）。"""
+    from services.deterministic.channel import run_deterministic
+
     desc = "先停一下，取消掉刚才那个天气卡片的生成任务，别的先不做"
     r = RuleInterpreter().interpret(desc)
-    assert r.kind != "compiled", "纯取消被编译，应走取消分支"
+    assert r.instances and r.instances[0].intent_id == "WIDGET_CANCEL", (
+        f"取消意图未识别：{r.kind}"
+    )
+    result = run_deterministic(desc, user_id="u1", session_id="sess")
+    assert result["branch"] == "clarification"
+    assert result["question_kind"] == "cancel"
+    assert result["interp_context"] is None
 
 
 # ── 缺陷7：摘要裸词误伤 ────────────────────────────────────────
@@ -96,49 +104,16 @@ def test_new_grid_specs_accepted() -> None:
         assert "grid" not in r.missing_slots, f"{g} 被判缺 grid"
 
 
-# ── 缺陷5：style 进 spec ───────────────────────────────────────
-def test_style_palette_reaches_spec() -> None:
-    """颜色 token 应进 WidgetSpec.style.palette。"""
-    from services.deterministic.compiler import compile_spec
-    from services.guardrails.interpreter.types import SlotFill
-
-    fill = SlotFill(
-        intent_id="WIDGET_GENERATION", instance_id="h:0",
-        slots={"grid": "2x2", "data": "天气", "host": "桌面", "style": "科技蓝"},
-    )
-    spec = compile_spec(fill)
-    style = spec.get("style")
-    assert isinstance(style, dict) and style.get("palette"), (
-        f"style.palette 未填充：{style!r}"
-    )
-
-
 # ── 缺陷6：session_query 分支 ──────────────────────────────────
 def test_session_query_branch() -> None:
-    """'查一下本会话生成了哪些widget'应走查询分支，不编译新 widget。"""
+    """'查一下本会话生成了哪些widget'应走查询分支，不生成新 widget。"""
     from services.deterministic.channel import run_deterministic
 
-    result = run_deterministic(
-        "查一下这个会话里生成了哪些widget",
-        bundle_service=object(), evidence_store=object(), source_store=object(),
-        docker_runner=object(),
-    )
+    result = run_deterministic("查一下这个会话里生成了哪些widget", user_id="u1", session_id="sess")
     assert isinstance(result, dict)
-    assert result.get("branch") != "compiled", (
-        f"查询请求不应编译成新 widget，实际 {result.get('branch')}"
+    assert result.get("branch") == "clarification", (
+        f"查询请求不应生成新 widget，实际 {result.get('branch')}"
     )
-
-
-# ── Round1 复审补强 ────────────────────────────────────────────
-def test_new_grid_specs_end_to_end_compile() -> None:
-    """新规格须真过 assert_valid_spec，不能只停在解释器（B1 假绿）。"""
-    from services.deterministic.compiler import assert_valid_spec, compile_spec
-    for g in ("2x3", "3x2", "4x3", "5x3"):
-        fill = __import__("services.guardrails.interpreter.types", fromlist=["SlotFill"]).SlotFill(
-            intent_id="WIDGET_GENERATION", instance_id="h:0",
-            slots={"grid": g, "data": "天气", "host": "桌面"},
-        )
-        assert assert_valid_spec(compile_spec(fill)) is None, f"{g} 未过真 schema 校验"
 
 
 def test_count_ignores_demonstratives_and_structure() -> None:
@@ -158,23 +133,6 @@ def test_summary_with_quantifier_rejected() -> None:
 def test_cancel_clause_after_main_generation_not_flip() -> None:
     """「先取消旧的，再做个2x2天气卡片」主句是生成，不翻 CANCEL。"""
     assert _intent_category("先取消旧的，再做个2x2天气卡片") == "WIDGET_GENERATION"
-
-
-# ── Round2 复审补强 ────────────────────────────────────────────
-def test_new_grid_specs_pass_contract_gate() -> None:
-    """新规格必须过 render_tsx + check_contract（B1 假绿根因）。"""
-    from services.deterministic.compiler import (
-        assert_tsx_contract_ok,
-        compile_spec,
-        render_tsx,
-    )
-    from services.guardrails.interpreter.types import SlotFill
-    for g in ("2x3", "3x2", "4x3", "5x3"):
-        spec = compile_spec(SlotFill(
-            intent_id="WIDGET_GENERATION", instance_id="h:0",
-            slots={"grid": g, "data": "天气", "host": "桌面"},
-        ))
-        assert_tsx_contract_ok(spec, render_tsx(spec))
 
 
 def test_cancel_word_in_generation_sentence_not_flip() -> None:

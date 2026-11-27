@@ -26,7 +26,8 @@ __all__ = [
 ]
 
 DEFAULT_GENERATION_PATH = "llm-only"
-"""值域：deterministic / cloud-fallback / llm-only / llm-rework / plan（P1 规划调用账行）。"""
+"""值域：deterministic（确定性终态）/ llm-prepared（信息准备+主 LLM 生成，单一生成
+链路）/ llm-only（纯 LLM，无信息准备）/ plan（P1 规划调用账行）。"""
 
 generation_path_var: ContextVar[str] = ContextVar(
     "widgetpilot_generation_path", default=DEFAULT_GENERATION_PATH

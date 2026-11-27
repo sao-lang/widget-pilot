@@ -1,0 +1,259 @@
+{
+  "version": "1.1",
+  "goal": "按 docs/0 llm链路效果直达-v2.md 开工：怀疑者审计→覆盖矩阵→ADR-024→TDD 实施 N7/N6/N4/N5（并登记 N1/N2/N3 处置）→全门禁→真实模型回归",
+  "source": "user_request",
+  "mode": "conductor",
+  "template": "conductor.6-design-driven-refactor",
+  "confidence": 0.9,
+  "assumptions": [
+    "用户已拍板 docs/0 llm链路效果直达-v2.md，规格即该文档 N1–N7 与 §四验收基线",
+    "SILICONFLOW_API_KEY 由环境变量注入，禁止写入文件",
+    "项目测试用 .venv/Scripts/python.exe 与 pnpm 本地工具；preflight 的全局 CLI 缺失为已知降级",
+    "真实 API 回归前必须确认无生产 worker 抢任务"
+  ],
+  "tasks": [
+    {
+      "id": "T0",
+      "goal": "怀疑者审计：逐模块列出设计与代码差异"
+    },
+    {
+      "id": "T1",
+      "goal": "N7 提示词风险 + N6 主观/外部素材降级判定"
+    },
+    {
+      "id": "T2",
+      "goal": "N4 修改意图统一词表并路由进 channel resolve_target 重成包"
+    },
+    {
+      "id": "T3",
+      "goal": "N5 混合生成管线（一级整体/二级分段/三级修改/二次修改直 LLM）"
+    },
+    {
+      "id": "T4",
+      "goal": "N1/N2/N3 逐项处置：能在本轮接通的接通，剩余登记"
+    },
+    {
+      "id": "T5",
+      "goal": "全门禁 + 独立复审 + 真实 API 场景回归"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "n_audit",
+      "kind": "research",
+      "label": "怀疑者逐模块审计",
+      "serves_task": "T0",
+      "action": "并行派 4 个只读 Explore 审计 interpreter/intent_cascade/capability_planner、deterministic compiler/render/embed_assets、attachment registry/capabilities、rework/dispatcher/channel/prompt slots/前端，逐条写设计预期 vs 代码现状（文件:行号）到 overview .details.md",
+      "command": "4×Explore(只读) + Write(.details.md)",
+      "command_type": "judgment",
+      "exit_criteria": "覆盖 N1–N7 全部模块的差异清单，每条带源码文件:行号",
+      "exit_check": {
+        "kind": "file_content",
+        "expect": ".details.md 含 N1–N7 逐模块差异与文件:行号"
+      },
+      "route_ref": "brainstorm/S2-investigate",
+      "atomic": true
+    },
+    {
+      "id": "n_spec",
+      "kind": "action",
+      "label": "覆盖矩阵 + ADR-024 + change-contract",
+      "serves_task": "T1",
+      "action": "写 N1–N7 需求覆盖矩阵（原话→决策→FR→验收），跑 coverage_check.py；在 docs/设计决策总集.md 落 ADR-024；写 change-contract 到 .conductor/contracts/v2-hybrid.json",
+      "command": "python organs/conductor-brainstorm/scripts/coverage_check.py --matrix .conductor/contracts/v2-coverage.md",
+      "command_type": "command",
+      "exit_criteria": "coverage_check rc=0，ADR-024 与 change-contract 文件落盘",
+      "exit_check": {
+        "kind": "exit_code",
+        "expect": "0"
+      },
+      "route_ref": "brainstorm/S2-coverage",
+      "atomic": true
+    },
+    {
+      "id": "n_red",
+      "kind": "tool",
+      "label": "TDD RED：v2 行为失败测试",
+      "serves_task": "T1",
+      "action": "写 tests/unit/test_v2_hybrid.py：审美词降级、N4 modify 路由、N5 一级/二级/三级装饰与二次直 LLM、附件派生成分映射失败用例",
+      "command": ".venv/Scripts/python.exe -m pytest tests/unit/test_v2_hybrid.py -q",
+      "command_type": "command",
+      "exit_criteria": "RED：因实现缺失而失败",
+      "exit_check": {
+        "kind": "exit_code",
+        "expect": "nonzero"
+      },
+      "route_ref": "tdd/RED",
+      "atomic": true
+    },
+    {
+      "id": "n_green",
+      "kind": "tool",
+      "label": "TDD GREEN：实现 N7/N6/N4/N5/N2/N3/N1 本轮范围",
+      "serves_task": "T3",
+      "action": "按 change-contract 实现：system 风险条款、主观/外部素材降级、modify 词表与 channel 路由、0-LLM 底稿+LLM 修饰+重过门禁、视频/数据成分映射可接通部分、N1 可清尾项",
+      "command": ".venv/Scripts/python.exe -m pytest tests/unit/test_v2_hybrid.py -q",
+      "command_type": "command",
+      "exit_criteria": "GREEN：所有新增测试通过",
+      "exit_check": {
+        "kind": "exit_code",
+        "expect": "0"
+      },
+      "route_ref": "tdd/GREEN",
+      "atomic": true
+    },
+    {
+      "id": "n_verify",
+      "kind": "tool",
+      "label": "全量门禁：verify/purity/契约/wiring",
+      "serves_task": "T5",
+      "action": "跑全量 pytest、ruff/pyright、contracts:check、source_purity --strict、wiring_gate（接线矩阵）",
+      "command": ".venv/Scripts/python.exe -m pytest -q && pnpm contracts:check && python organs/conductor-review/scripts/source_purity.py check --strict && python organs/conductor-review/scripts/wiring_gate.py check --matrix .conductor/contracts/v2-wiring.json --path services --tests tests --cwd . --evidence-out .conductor/contracts/v2-wiring-evidence.json",
+      "command_type": "command",
+      "exit_criteria": "全部退出码 0",
+      "exit_check": {
+        "kind": "exit_code",
+        "expect": "0"
+      },
+      "route_ref": "tdd/EVIDENCE",
+      "atomic": true
+    },
+    {
+      "id": "n_review",
+      "kind": "action",
+      "label": "独立子代理复审 + Blocker 清零",
+      "serves_task": "T5",
+      "action": "派全新上下文子代理做七维+接线四问复审，写报告到 overview .review.md，逐条修 Blocker 后复跑门禁",
+      "command": "Agent(general-purpose 只读复审) + Write(.review.md)",
+      "command_type": "judgment",
+      "exit_criteria": "review_gate Blocker=0 且有具体文件:行号证据",
+      "exit_check": {
+        "kind": "file_content",
+        "expect": ".review.md 记录 Blocker=0 及证据"
+      },
+      "route_ref": "review/GATE",
+      "atomic": true
+    },
+    {
+      "id": "n_realmodel",
+      "kind": "tool",
+      "label": "真实 API 场景回归",
+      "serves_task": "T5",
+      "action": "确认无生产 worker 后以 SILICONFLOW_API_KEY 环境变量跑 40 场景基线中受影响场景 + v2 新增场景真跑",
+      "command": "SILICONFLOW_API_KEY=$SILICONFLOW_API_KEY NO_PROXY=api.siliconflow.cn .venv/Scripts/python.exe scripts/run_scenarios.py --filter v2",
+      "command_type": "command",
+      "exit_criteria": "新增场景真跑出 bundle_ref，基线无回归",
+      "exit_check": {
+        "kind": "exit_code",
+        "expect": "0"
+      },
+      "route_ref": "tdd/EVIDENCE",
+      "atomic": true
+    },
+    {
+      "id": "n_gate",
+      "kind": "gate",
+      "label": "收尾门禁",
+      "serves_task": "T5",
+      "action": "核对规格勾销、失败测试先行、verify/purity/wiring/realmodel 证据、文档同步、removal_check",
+      "command": "逐项核对证据",
+      "command_type": "gate_check",
+      "exit_criteria": "所有硬门禁满足，无遗留 Blocker",
+      "exit_check": {
+        "kind": "judgment",
+        "expect": "全部满足"
+      },
+      "atomic": true
+    },
+    {
+      "id": "n_done",
+      "kind": "action",
+      "label": "overview/memory 沉淀",
+      "serves_task": "T5",
+      "action": "把本轮结果写入 overview L0 与 .workbuddy/memory 当日日志",
+      "command": "Edit(overview L0) + Edit(memory/2026-11-28.md)",
+      "command_type": "file_write",
+      "exit_criteria": "两处文件有本轮结果",
+      "exit_check": {
+        "kind": "file_content",
+        "expect": "memory/2026-11-28.md 含 v2 开工记录"
+      },
+      "atomic": true
+    }
+  ],
+  "edges": [
+    {
+      "from": "n_audit",
+      "to": "n_spec",
+      "type": "seq"
+    },
+    {
+      "from": "n_spec",
+      "to": "n_red",
+      "type": "seq"
+    },
+    {
+      "from": "n_red",
+      "to": "n_green",
+      "type": "seq"
+    },
+    {
+      "from": "n_green",
+      "to": "n_verify",
+      "type": "seq"
+    },
+    {
+      "from": "n_verify",
+      "to": "n_review",
+      "type": "seq"
+    },
+    {
+      "from": "n_review",
+      "to": "n_realmodel",
+      "type": "seq"
+    },
+    {
+      "from": "n_realmodel",
+      "to": "n_gate",
+      "type": "seq"
+    },
+    {
+      "from": "n_gate",
+      "to": "n_done",
+      "type": "seq"
+    }
+  ],
+  "budget": {
+    "max_steps": 30,
+    "max_retries": 2,
+    "noop_limit": 3
+  },
+  "meta": {
+    "created": "2026-11-28",
+    "tier": "full",
+    "context_refs": [
+      "docs/0 llm链路效果直达-v2.md",
+      "f76a7264-多-widget-请求的主控调度与子任务并发设计.md"
+    ]
+  },
+  "paths": [
+    {
+      "id": "P1",
+      "label": "怀疑者逐模块审计 / 覆盖矩阵 + ADR-024 + change- / TDD RED：v2 行为失败测试 / TDD GREEN：实现 N7/N6/N4/N5",
+      "guard": "默认路线（无分支条件）",
+      "steps": [
+        "n_audit",
+        "n_spec",
+        "n_red",
+        "n_green",
+        "n_verify",
+        "n_review",
+        "n_realmodel",
+        "n_gate",
+        "n_done"
+      ],
+      "terminal": "n_done",
+      "is_happy": true
+    }
+  ]
+}

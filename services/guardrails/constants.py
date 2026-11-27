@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from packages.contracts.enums import GridSpec
 
 # 意图白名单：只放行控件生成（§6.3 INTENT_ALLOWLIST）
@@ -13,7 +15,7 @@ SEMANTIC_ROUTE_THRESHOLD = 0.75
 INTENT_SAMPLES_VERSION = "v2.1"
 # L1 语义族词表版本（ADR-004）：进入 change_gate 指纹，扩表必须触发回归门禁
 # v3（2026-11-27）：补 6 族越界词表（N9-N12 + N3 翻译扩展）+ 宿主锚点加「按钮」
-INTENT_VOCAB_VERSION = "v3"
+INTENT_VOCAB_VERSION = "v4"
 
 # L3 小模型分类单次 token 上限（§6.3）
 MAX_CLARIFY_TOKENS = 512
@@ -30,6 +32,21 @@ VALIDATE_TIMEOUT_MS = 500
 
 # 误拦截率窗口默认天数（§3.4 E 统计口径）
 FPR_WINDOW_DAYS = 30
+
+# 修改/调整意图词表（单一事实源，ADR-024 N4）：解释器 _intent_category 与
+# validate_chain 的 is_modify_intent 共用本表。保留 ADR-022 教训约束——
+# 增删动词必须带「把/将」结构或明确宾语后缀，防泛动词从句翻转主句意图。
+MODIFY_INTENT_PATTERNS: tuple[str, ...] = (
+    r"改成|改为|改一下|改下|改掉|修改|更换|换成|调整|重做",
+    r"(?:把|将).{0,24}(?:加上|加个|去掉|删掉|移除)",
+    r"(?:去掉|删掉|移除).{0,12}(?:的|显示|样式|颜色|内容)",
+)
+
+
+def is_modify_intent(text: str) -> bool:
+    """修改/调整类意图判定（词表唯一入口，两处消费方必须走本函数）。"""
+    return any(re.search(p, text) for p in MODIFY_INTENT_PATTERNS)
+
 
 # 描述线索词表 → GridSpec（§3.4 G explicit_text，规则词表影子期校准）
 GRID_HINT_PATTERNS: tuple[tuple[str, GridSpec], ...] = (

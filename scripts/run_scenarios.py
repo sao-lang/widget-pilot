@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """场景化全链路测试驱动：用户视角场景矩阵 → 生产装配真实执行 → JSONL 结果。
 
 用法：env 同 realmodel 套件后
@@ -85,12 +84,13 @@ def main() -> None:
         for name, data, kind, mime in files:
             row = svc.upload(user_id="u-real", session_id=sid, data=data,
                              kind=kind, mime=mime, description=f"场景测试附件 {name}")
-            ids.append(str(row["attachment_id"]) if isinstance(row, dict) and row.get("attachment_id") else str(getattr(row, "attachment_id")))
+            ids.append(str(row["attachment_id"]) if isinstance(row, dict) and row.get("attachment_id") else str(row.attachment_id))
         return ids
 
     def collect_events(sid: str) -> tuple[list[int], list[str], str]:
         """事件流采集：seq 列表、kind 列表、首个 ask_user 的 question 文本。"""
         import redis as redis_mod
+
         from tests.realmodel.conftest import REDIS_URL
         client = redis_mod.from_url(REDIS_URL)
         rows = client.xrange(f"checkpoint:events:{sid}") or []
@@ -117,8 +117,7 @@ def main() -> None:
         interrupt_first：提交后立刻走 SessionService.interrupt→resume（POST 语义），
         再入队消费，记录可恢复性与终态。
         """
-        import redis as redis_mod
-        from tests.realmodel.conftest import REDIS_URL
+
         row = sessions.submit_message(sid, "u-real", text, att_ids)
         run_id = row.run_id or ""
         flow: dict = {}
@@ -178,7 +177,10 @@ def main() -> None:
         }
 
     def cost_of(sid: str) -> dict:
-        import asyncio, asyncpg
+        import asyncio
+
+        import asyncpg
+
         from tests.realmodel.conftest import PG_DSN
         async def q():
             conn = await asyncpg.connect(PG_DSN)
@@ -211,6 +213,7 @@ def main() -> None:
     def new_session(title: str, grid: str | None = None) -> str:
         _pg_con.run("DELETE FROM checkpoint")
         import redis as redis_mod
+
         from tests.realmodel.conftest import REDIS_URL
         redis_mod.from_url(REDIS_URL).delete("orchestrator:tasks")
         return sessions.create("u-real", title, grid).id

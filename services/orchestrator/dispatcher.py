@@ -525,13 +525,19 @@ class Dispatcher:
 
     def _try_deterministic(
         self, session_id: str, run_id: str, run_input: Input
-    ) -> State | None:
-        """P1：确定性通道分流。返回 State=命中（用其走完后置义务）；None=继续 run()。
+    ) -> tuple[State | None, JsonObject | None]:
+        """意图识别信息准备通道分流（ADR-024 v2）。
+
+        返回 ``(state, interp_context)``：
+        - state 非 None：确定性命中（rejected/clarification），用其走完后置义务；
+        - state None + interp_context 非 None：信息准备完成，调用方把它拼接进
+          prompt 交主 LLM 生成（run()），物化时把 interp_context 传给 sink；
+        - state None + interp_context None：走纯 run() 链路。
 
         只在 validation.ok 之后被调用；同一安全校验不重复（通道不跑进护栏）。
-        开关 off / 未注入 runner / 通道异常 → None（fail-open 回原 LLM 链路，
-        不吞任务、不造假绿）。命中分支的 ack/fan-in/task_store 更新由调用方
-        process_one 的公共后置路径承担，本方法不旁路丢义务。
+        开关 off / 未注入 runner / 通道异常 → (None, None)（fail-open，不吞任务、
+        不造假绿）。命中分支的 ack/fan-in/task_store 更新由调用方 process_one 的
+        公共后置路径承担，本方法不旁路丢义务。
         """
         from services.orchestrator.request_context import generation_path_var
 
@@ -543,10 +549,10 @@ class Dispatcher:
 
         if self._deterministic_runner is None:
             record("llm-only", "no-runner")
-            return None
+            return None, None
         if os.getenv(_ENV_DETERMINISTIC, "on").strip().lower() == "off":
             record("llm-only", "disabled")
-            return None
+            return None, None
         try:
             result = self._deterministic_runner(run_input, session_id, run_id)
             branch = str(result.get("branch", ""))
@@ -554,24 +560,9 @@ class Dispatcher:
             path = str(result.get("generation_path", "deterministic"))
             logger.info("deterministic branch=%s path=%s session=%s run=%s",
                         branch, path, session_id, run_id)
-            if branch == "compiled":
+            if branch == "rejected":
                 record(path, branch)
-                bundle = result.get("bundle")
-                bundle_id = bundle.get("bundle_id") if isinstance(bundle, dict) else None
-                if not isinstance(bundle_id, str) or not bundle_id:
-                    logger.warning("deterministic compiled without bundle_ref, fall back to run()")
-                    return None
-                # ADR-013 §3.4：沙箱真耗时回灌预算，成本账不再恒 0。
-                elapsed_ms = result.get("elapsed_ms")
-                if isinstance(elapsed_ms, int) and elapsed_ms > 0:
-                    base = replace(base, budget_used={
-                        **base.budget_used,
-                        "sandbox_minutes": elapsed_ms / 60_000.0,
-                    })
-                return base.terminate(Decision(DecisionKind.DONE), bundle_ref=bundle_id)
-            if branch in ("rejected", "failed"):
-                record(path, branch)
-                # 门禁失败/越界均为确定性失败：显式 FAILED 终态，绝不静默回落云端。
+                # 越界为确定性失败：显式 FAILED 终态，绝不静默回落云端。
                 reason = _normalize_reason(str(result.get("reason") or ""), branch)
                 evidence = str(result.get("evidence_ref") or "").strip() or (
                     f"deterministic/{session_id}/{run_id}/{branch}"
@@ -579,7 +570,7 @@ class Dispatcher:
                 return base.terminate(
                     Decision(DecisionKind.FAILED, reason_code=reason),
                     evidence_ref=evidence,
-                )
+                ), None
             if branch == "clarification":
                 record(path, branch)
                 # B2（review）：把精准反问信息带出 ChannelResult → SessionRow。
@@ -607,14 +598,30 @@ class Dispatcher:
                     },
                     ensure_ascii=False, default=str,
                 ))
-                return base.pause(reason)
-            # llm_fallback / 未知 → 云端降级；path 由通道标注（cloud-fallback）。
-            record(path, branch or "llm_fallback")
-            return None
+                return base.pause(reason), None
+            if branch == "prepared" or (
+                branch == "llm_fallback" and result.get("interp_context") is not None
+            ):
+                # 信息准备完成：交主 LLM 生成（run()），不产代码、不进沙箱。
+                interp = result.get("interp_context")
+                record(
+                    "llm-prepared" if isinstance(interp, dict) else "llm-only",
+                    branch,
+                )
+                if isinstance(interp, dict):
+                    return None, interp
+                return None, None
+            # 其余（解释器 fallback 无上下文 / 未知分支）→ 纯 LLM 链路。
+            record("llm-only", branch or "llm_fallback")
+            return None, None
         except Exception as exc:  # noqa: BLE001 - 通道故障 fail-open 到 LLM，不阻断任务
-            logger.warning("deterministic runner/terminal failed, fall back to run(): %s", exc)
-            record("llm-only", "error")
-            return None
+            # fail-open 分流（ADR-024 §6.2-2）：按异常类型分桶留证，区分
+            # "解释器/规划器 bug"与"真长尾句式"，确定性覆盖侵蚀可观测。
+            err_class = type(exc).__name__
+            logger.warning("deterministic runner failed (%s), fall back to run(): %s",
+                           err_class, exc)
+            record("llm-only", f"error:{err_class}")
+            return None, None
 
     def _write_back(
         self,
@@ -623,6 +630,7 @@ class Dispatcher:
         *,
         last_intent: str = "",
         widget_type: str = "custom",
+        interp_context: JsonObject | None = None,
     ) -> None:
         """把 run() 终态映射回 SessionService（§5.2 状态迁移集中一处）。
 
@@ -632,6 +640,8 @@ class Dispatcher:
             state: run() 返回的最终 State。
             last_intent: 本轮用户描述（ADR-009 FactSummary 用）。
             widget_type: 本轮归一化控件类型（FactSummary 用）。
+            interp_context: 信息准备通道产出（ADR-024 v2）；物化 sink 据此做
+                图片占位符替换与修改目标版本链成包，None 即普通 assemble。
         """
         if state.terminal is None:
             # 无终态但进入挂起（ask_user / AWAIT_INPUT）→ 等用户输入
@@ -678,7 +688,7 @@ class Dispatcher:
             if not bundle_ref and tsx and self._llm_artifact_sink is not None:
                 materialized = self._llm_artifact_sink(
                     session_id, state.run_id, user_id,
-                    last_intent, state.spec.grid, tsx,
+                    last_intent, state.spec.grid, tsx, interp_context,
                 )
                 if materialized:
                     bundle_ref, elapsed_ms = materialized
@@ -1254,12 +1264,20 @@ class Dispatcher:
                     self._task_store.update_state(
                         task_id, TaskState.RUNNING.value, run_id=run_id
                     )
-                # P1：确定性通道优先（validation.ok 后一次分流，安全校验不重复）。
-                # 命中 compiled/rejected/clarification → State 走同一后置义务链；
-                # llm_fallback / 开关 off / 通道异常 → None → 原 run() 链路。
-                state = self._try_deterministic(session_id, run_id, run_input)
+                # P1：意图识别信息准备通道优先（validation.ok 后一次分流，安全
+                # 校验不重复）。命中 rejected/clarification → State 走同一后置
+                # 义务链；prepared → interp_context 拼进 prompt 交主 LLM；
+                # 纯 fallback / 开关 off / 通道异常 → (None, None) → 原 run() 链路。
+                state, interp_context = self._try_deterministic(session_id, run_id, run_input)
                 deterministic_hit = state is not None
                 if state is None:
+                    if interp_context is not None:
+                        from services.deterministic.channel import render_interp_context
+
+                        run_input = replace(
+                            run_input,
+                            interp_context=render_interp_context(interp_context),
+                        )
                     # ADR-011：子任务直接走 run() 单 agent 内核（角色层已移除）。
                     state = run(
                         session_id, run_id, run_input, self._deps,
@@ -1313,7 +1331,7 @@ class Dispatcher:
                             materialized = self._llm_artifact_sink(
                                 session_id, state.run_id, user_id,
                                 _task_str(task.get(_FIELD_DESC)) or state.spec.intent,
-                                state.spec.grid, tsx,
+                                state.spec.grid, tsx, interp_context,
                             )
                             if materialized:
                                 child_bundle, elapsed_ms = materialized
@@ -1351,6 +1369,7 @@ class Dispatcher:
                             validation.widget_type.value
                             if validation and validation.widget_type else "custom"
                         ),
+                        interp_context=interp_context,
                     )
                     # #42：确定性命中跳过 run()（内部发 checkpoint/cost/done），
                     # 须补发终态/澄清事件，否则前端 SSE 收不到完成通知。仅非子任务
