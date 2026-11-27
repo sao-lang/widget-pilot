@@ -361,6 +361,17 @@ async def main() -> None:
         model_gateway=deps.model,  # 返工③唯一真实模型接线点（env=on 时才构造端口）
     )
 
+    # ADR-021：LLM 兜底路径产物物化 sink（模型 DONE 信封 spec.tsx → 三门禁 →
+    # 真成包）。依赖不齐（JWT/S3）时 build 返回 None → Dispatcher 未注入 →
+    # DONE 无真实产物维持 FAILED，fail-open 与确定性通道同纪律。
+    from services.orchestrator.llm_artifact import build_llm_artifact_sink
+
+    llm_artifact_sink = build_llm_artifact_sink(
+        dsn=dsn, redis_url=redis_url,
+        jwt_secret=os.getenv("JWT_SECRET"),
+        model_gateway=deps.model,  # WIDGETPILOT_REWORK_LLM=on 时的返工③接线点
+    )
+
     # #42：确定性命中分支跳过 run()（内部发 checkpoint/cost/done），补发终态
     # 事件供前端 SSE 消费（工厂逻辑可单测，见 dispatcher_events.py）。
     # ADR-019 D4/D5/#38：DONE 的 bundle_ref 必须是真实产物。M09 成包以三门禁
@@ -400,6 +411,7 @@ async def main() -> None:
         artifact_verifier=_verify_bundle,
         occurrence_sink=_occurrence_store.append,
         reasoning_sink_factory=_reasoning_sink_factory,
+        llm_artifact_sink=llm_artifact_sink,
     )
 
     print(

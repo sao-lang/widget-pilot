@@ -16,8 +16,11 @@ import logging
 import os
 
 from packages.agent_core.injection import ModelGateway
+from packages.agent_core.tools.invoke import load as load_capability
 from packages.agent_core.types import Input
+from services.control_plane.attachments.pg_stores import PgAttachmentStore
 from services.deterministic.channel import run_deterministic
+from services.orchestrator.bundle_pipeline import build_bundle_pipeline
 
 __all__ = ["build_deterministic_runner", "merge_clarification_into_description"]
 
@@ -48,8 +51,10 @@ def build_deterministic_runner(
     env ``WIDGETPILOT_REWORK_LLM=on`` 时才构造 GatewayReworkLLM；off/缺 gateway
     一律不注入端口（零 model.complete，fail-closed）。
     """
-    if not jwt_secret:
-        logger.warning("确定性通道未启用：缺 JWT_SECRET（BundleService confirm_secret 必填）")
+    # ADR-021：BundleService/S3/Docker 真实装配统一抽到 bundle_pipeline 工厂，
+    # 与 build_llm_artifact_sink 共用同一套（缺 JWT/依赖/S3 → None，fail-open）。
+    pipeline = build_bundle_pipeline(dsn=dsn, redis_url=redis_url, jwt_secret=jwt_secret)
+    if pipeline is None:
         return None
     # 返工③ env 门控：off 默认零模型；on 且缺 gateway → fail-fast（不静默降级）。
     rework_llm = os.getenv("WIDGETPILOT_REWORK_LLM", "off").strip().lower()
@@ -64,50 +69,6 @@ def build_deterministic_runner(
         rework_port = GatewayReworkLLM(model_gateway)
     elif rework_llm != "off":
         raise RuntimeError(f"WIDGETPILOT_REWORK_LLM 值非法：{rework_llm!r}（仅 on/off）")
-    try:
-        from packages.agent_core.tools.invoke import load as load_capability
-        from services.control_plane.attachments.pg_stores import PgAttachmentStore
-        from services.control_plane.audit.pg_ledger import PgAuditLedger
-        from services.control_plane.bundles.adoption import M07ArtifactAdoption
-        from services.control_plane.bundles.corpus_link import AuditBackedCorpusLink
-        from services.control_plane.bundles.m04_events import M04ArtifactSink
-        from services.control_plane.bundles.pg_store import PgBundleStore
-        from services.control_plane.bundles.service import BundleService
-        from services.orchestrator.adapters import (
-            RedisEventBus,
-            make_event_decoder,
-        )
-        from services.orchestrator.memory.pg_stores import (
-            PgPreferenceStore,
-            PgProcedureStore,
-        )
-        from services.orchestrator.tasks.events import RedisSeqAllocator
-        from services.sandbox_runner.ports import DockerCliRunner, S3EvidenceStore
-    except ImportError as exc:  # 依赖模块缺失 → 不启用
-        logger.warning("确定性通道未启用：依赖模块缺失 %s", exc)
-        return None
-
-    try:
-        evidence = S3EvidenceStore()  # 缺 S3_* env 时 from_env fail-fast
-    except Exception as exc:  # noqa: BLE001 - S3 缺失属环境阻断，fail-open 到 LLM
-        logger.warning("确定性通道未启用：S3 配置缺失 %s", exc)
-        return None
-
-    from services.orchestrator.deps import _DEFAULT_SSE_WINDOW
-
-    bus = RedisEventBus(redis_url, _DEFAULT_SSE_WINDOW, make_event_decoder())
-    audit = PgAuditLedger(dsn)
-    pref_store = PgPreferenceStore(dsn)
-    bundle_service = BundleService(
-        store=PgBundleStore(dsn),
-        audit=audit,
-        events=M04ArtifactSink(bus, RedisSeqAllocator(redis_url)),
-        corpus=AuditBackedCorpusLink(audit),
-        preference_revocation=pref_store,
-        adoption=M07ArtifactAdoption(pref_store, PgProcedureStore(dsn)),
-        confirm_secret=jwt_secret,
-    )
-    docker_runner = DockerCliRunner()
 
     # P0 附件生成侧：注入真工具链（REGISTRY 33 能力）+ 附件 id→富对象解析。
     # 不注入则 capability_planner 分支静默不进，"取视频第 3.5 秒帧"等用途丢失。
@@ -122,10 +83,10 @@ def build_deterministic_runner(
             merge_clarification_into_description(inp),
             attachments=tuple(resolve_attachments(inp.attachments, attachment_store)),
             load_fn=load_capability,
-            bundle_service=bundle_service,
-            evidence_store=evidence,
-            source_store=evidence,
-            docker_runner=docker_runner,
+            bundle_service=pipeline.bundle_service,
+            evidence_store=pipeline.evidence_store,
+            source_store=pipeline.evidence_store,
+            docker_runner=pipeline.docker_runner,
             source_key=f"code/{session_id}/{run_id}/widget.tsx",
             user_id=inp.context_user_id or "",
             session_id=session_id,

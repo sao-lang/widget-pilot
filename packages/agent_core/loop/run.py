@@ -55,8 +55,11 @@ run() 在生成 trace_id 后设置、finally 复位；services 侧 PgSpanTracer 
 
 # 模型 final JSON 中会被认定为「可信结论」并写入 SpecState 的字段白名单。
 # 键为 JSON 字段名，值为 SpecState 上的目标属性名；白名单之外一律忽略。
+# ADR-021：新增 tsx（模型自报 TSX 源码，未过三门禁前只是不可信文本）与
+# grid（DONE 信封携带的网格规格，模型显式给出才回填，不推断）。
 _TRUSTED_SIGNAL_KEYS: tuple[str, ...] = (
     "signal", "reason", "bundle_ref", "evidence", "question", "capability_id", "level", "args", "surface", "tier",
+    "tsx", "grid",
 )
 
 
@@ -523,9 +526,12 @@ def run(session_id: str, run_id: str, user_input: Input | str, deps: Deps, cost_
                 cost_sink(state)
         return state
     except CoreError as exc:
-        # 2026-11-27 真实接入修复（硅基流动实测发现）：CoreError 既往裸穿透——
-        # run 无终态、无成本账、无 error 事件，前端与账本永久悬空。转确定性
-        # FAILED 终态：与正常终态同形（FINAL 落盘 + cost_sink + ERROR 事件）。
+        # 可重试基础设施故障原样上抛：dispatcher 不 ACK，任务留 PEL 走有界重投
+        # （tests/integration/test_m04_dispatcher.py::test_dispatch_failure_does_not_ack
+        # 契约，2026-11-27 回归修复——上轮修复#3 误吞了重试语义）。
+        # 仅不可重试（业务/模型错误）转确定性 FAILED，杜绝悬空会话。
+        if exc.retryable:
+            raise
         state = state.terminate(
             Decision(
                 DecisionKind.FAILED,

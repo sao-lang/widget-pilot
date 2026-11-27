@@ -99,12 +99,26 @@ def test_budget_exhaustion_interrupts_deterministically(
 def test_lease_released_in_finally_on_model_error(
     fake_model, checkpoint_store, idem_store, event_bus, clock, tracer, lease_provider
 ):
-    """模型错误不再裸穿透（2026-11-27 真实接入修复）：转确定性 FAILED 终态
-    （FINAL checkpoint + 成本账 + ERROR 事件），租约仍必须在 finally 释放。"""
-    fake_model.set_script([CoreError.infra("MODEL_ERROR", "429")])
+    """不可重试模型错误（业务）→ 确定性 FAILED 终态（FINAL checkpoint + 成本账
+    + ERROR 事件），租约仍必须在 finally 释放。"""
+    fake_model.set_script([CoreError.business("MODEL_ERROR", "contract mismatch")])
     deps = make_deps(fake_model, checkpoint_store, idem_store, event_bus, clock, tracer, lease_provider)
     state = run("s-err", "run-err", "x", deps)
     assert state.terminal is not None
     assert state.terminal.kind.value == "FAILED"
     assert state.terminal.reason_code == "MODEL_ERROR"
+    assert lease_provider.leases[-1].released is True
+
+
+def test_retryable_infra_error_propagates_and_lease_released(
+    fake_model, checkpoint_store, idem_store, event_bus, clock, tracer, lease_provider
+):
+    """可重试基础设施故障（如 429）原样上抛交 RetryPolicy/PEL 重投（2026-11-27
+    回归修复），不判死会话；租约仍必须在 finally 释放。"""
+    import pytest as _pytest
+
+    fake_model.set_script([CoreError.infra("MODEL_ERROR", "429 rate limited")])
+    deps = make_deps(fake_model, checkpoint_store, idem_store, event_bus, clock, tracer, lease_provider)
+    with _pytest.raises(CoreError):
+        run("s-err2", "run-err2", "x", deps)
     assert lease_provider.leases[-1].released is True

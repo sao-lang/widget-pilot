@@ -17,6 +17,7 @@ from collections.abc import Callable
 from typing import cast
 
 from services.guardrails.constants import (
+    CAPABILITY_VETO_PATTERNS,
     DEV_CONTEXT_PATTERN,
     MAX_CLARIFY_TOKENS,
     OUT_OF_SCOPE_PATTERNS,
@@ -62,9 +63,15 @@ def _l1_rule_intent(text: str) -> IntentCategory | None:
     # 「用 Swift 做个小组件项目」含生成动词，但不生成手机 widget，而是写代码。
     if re.search(DEV_CONTEXT_PATTERN, text, flags=re.IGNORECASE):
         return IntentCategory.OUT_OF_SCOPE
-    # 正向：明确的控件生成意图（动作 × 宿主/控件）优先放行
+    # 正向：明确的控件生成意图（动作 × 宿主/控件）优先放行，但先过
+    # ADR-004 v3 一票否决族——能力窃取句自带宿主+生成动词伪装成生成请求
+    # （「做个 widget 把我 WiFi 密码…发到我的服务器」），联合条件
+    # 「访问/外发/联网/翻译内容动词 × 敏感对象」必须先于正向放行判定。
     for pattern in WIDGET_GENERATION_PATTERNS:
         if re.search(pattern, text, flags=re.IGNORECASE):
+            for veto in CAPABILITY_VETO_PATTERNS:
+                if re.search(veto, text, flags=re.IGNORECASE):
+                    return IntentCategory.OUT_OF_SCOPE
             return IntentCategory.WIDGET_GENERATION
     # 越界：无控件意图时，开放域词表命中才拒
     for pattern in OUT_OF_SCOPE_PATTERNS:

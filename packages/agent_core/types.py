@@ -112,6 +112,13 @@ class SpecState(BaseModel):
     """显式注入的对话消息；旧键 ``__messages``。为空时 decide 用 intent 造一条。"""
     bundle_ref: str | None = None
     """DONE 终态的产物引用；旧键 ``__bundle_ref``。"""
+    tsx: str = ""
+    """模型 DONE 信封自报的 TSX 源码（ADR-021）。
+
+    位于可信结论槽位区，但内容本身是模型输出——未过三门禁（输出护栏/契约校验/
+    沙箱测试）前只是不可信文本，不得直接当产物消费；物化（落盘→门禁→成包）由
+    dispatcher 注入的 llm_artifact_sink 完成，内核不感知 services。
+    """
     evidence: str | None = None
     """FAILED/HANDOFF 的证据引用；旧键 ``__evidence``。"""
     question: str = ""
@@ -370,23 +377,26 @@ class Decision(NamedTuple):
 
 @dataclass(frozen=True)
 class Terminal:
-    """§5.1【推导·需评审】已固化：DONE 必带 bundle_ref；FAILED/HANDOFF 必带 reason_code + evidence_ref。"""
+    """§5.1【推导·需评审】已固化：FAILED/HANDOFF 必带 reason_code + evidence_ref。
+
+    ADR-021 调整：DONE 的 bundle_ref 允许为空——模型 DONE 信封只自报 tsx 而无
+    产物引用时，内核不得伪造 bundle_ref；产物真实性由 dispatcher 的
+    llm_artifact_sink 物化 + artifact_verifier 校验收口，未过即转 FAILED。
+    """
 
     kind: TerminalKind
     """终态类型（规则 5：有限取值集合用枚举）。"""
     reason_code: str | None = None
     """FAILED / HANDOFF 的失败原因码。"""
     bundle_ref: str | None = None
-    """DONE 的产物引用（对象存储 ref）。"""
+    """DONE 的产物引用（对象存储 ref）；ADR-021 后可空，空值由调用方物化或转 FAILED。"""
     evidence_ref: str | None = None
     """FAILED / HANDOFF 的证据引用。"""
     finished_at: str = ""
     """ISO-8601 完成时间，由调用方注入时钟。"""
 
     def __post_init__(self) -> None:
-        """终态不变量校验：DONE 必有产物，失败态必有原因码与证据。"""
-        if self.kind == TerminalKind.DONE and not self.bundle_ref:
-            raise ValueError("DONE terminal must carry bundle_ref")
+        """终态不变量校验：失败态必有原因码与证据；DONE 的 bundle_ref 可空（ADR-021）。"""
         if self.kind in (TerminalKind.FAILED, TerminalKind.HANDOFF) and not (self.reason_code and self.evidence_ref):
             raise ValueError(f"{self.kind} terminal must carry reason_code and evidence_ref")
 

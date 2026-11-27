@@ -39,6 +39,7 @@ from packages.contracts.enums import ReasonCode, SessionState
 from packages.contracts.types import TaskFields
 from services.control_plane.sessions.service import SessionService
 from services.guardrails.types import ValidationResult
+from services.orchestrator.llm_artifact import LlmArtifactSinkFn
 from services.orchestrator.memory.fact_summary import (
     build_fact_summary,
     render_fact_summary,
@@ -415,6 +416,7 @@ class Dispatcher:
         artifact_verifier: Callable[[str, str], bool] | None = None,
         occurrence_sink: OccurrenceSink | None = None,
         reasoning_sink_factory: Callable[[str, str], ReasoningSink] | None = None,
+        llm_artifact_sink: LlmArtifactSinkFn | None = None,
     ) -> None:
         """注入任务队列、执行依赖、会话服务与校验链（状态回写入口）。
 
@@ -446,6 +448,11 @@ class Dispatcher:
                 store）。None 时不留痕（历史行为）；用于统计全分支漏斗。
             reasoning_sink_factory: ADR-008 L2 确定性解释写入端口工厂，按
                 (session_id, run_id) 绑定 emitter；None 时不产 L2（部署形态，非桩）。
+            llm_artifact_sink: ADR-021 LLM 兜底路径产物物化工厂（模型 DONE 信封
+                的 spec.tsx → 三门禁 → 真成包）。DONE 且 bundle_ref 为空但
+                spec.tsx 非空时调用；成功用真实 bundle_id 走 verified/complete
+                路径，失败保持 FAILED 不假绿。None 且 tsx 非空 → 维持 FAILED
+                （不静默）。generation_path 保持 "llm-only"（由 _try_deterministic 设置）。
         子任务直接走 run() 单 agent 内核（ADR-011：角色层已移除）。
         """
         self._queue = queue
@@ -463,6 +470,7 @@ class Dispatcher:
         self._artifact_verifier = artifact_verifier
         self._occurrence_sink = occurrence_sink
         self._reasoning_sink_factory = reasoning_sink_factory
+        self._llm_artifact_sink = llm_artifact_sink
         # Coordinator fan-in 事件的原子 seq 分配器（由 Redis URL 构造，惰性连接）。
         from services.orchestrator.tasks.events import RedisSeqAllocator
 
@@ -633,6 +641,19 @@ class Dispatcher:
             return
         if state.terminal.kind is TerminalKind.DONE:
             bundle_ref = state.terminal.bundle_ref
+            # ADR-021：模型 DONE 信封自报 tsx 但没有真实产物时，由注入的
+            # llm_artifact_sink 物化（最小 spec → 三门禁 → 真成包）。成功则用
+            # 真实 bundle_id 走下方的 verified/complete 原路径；失败（None）或
+            # 未注入 sink → bundle_ref 保持为空 → 走 FAILED，绝不假绿。
+            # generation_path 保持 "llm-only"（已由 _try_deterministic 设置）。
+            tsx = state.spec.tsx
+            if not bundle_ref and tsx and self._llm_artifact_sink is not None:
+                materialized = self._llm_artifact_sink(
+                    session_id, state.run_id, user_id,
+                    last_intent, state.spec.grid, tsx,
+                )
+                if materialized:
+                    bundle_ref = materialized
             # ADR-019 D4/D5/#38：DONE 的 bundle_ref 必须是真实产物。M09 成包
             # （BundleService.assemble）本身以三门禁全过为前提，故"bundle 存在且
             # 属主"等价于"该产物已过三门禁"——不必在此重跑 validate_and_test

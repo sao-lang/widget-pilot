@@ -22,8 +22,20 @@ from packages.agent_core.types import Candidate, Message, SlotConfig, State
 
 # --- 具名常量（禁魔法字符串 / 占位串）-------------------------------------
 
-SYSTEM_CONTRACT_TEXT = "系统契约：仅生成符合 WidgetSpec 的 TSX/React 控件；import 限白名单。"
-"""系统契约槽正文：版本化静态文本，caching 前缀最稳定段。"""
+SYSTEM_CONTRACT_TEXT = (
+    "系统契约：生成符合 WidgetSpec 的 React/TSX 控件，import 仅限 react 与 @widget/bridge 白名单。"
+    "只输出一个 JSON 对象，禁止 markdown 围栏与解释文字。"
+    "生成完成：{\"signal\":\"DONE\",\"tsx\":\"<完整TSX源码>\",\"grid\":\"<网格规格如2x2>\"}；"
+    "需用户澄清：{\"signal\":\"ASK_USER\",\"question\":\"<问题>\"}；"
+    "信息不足：{\"signal\":\"AWAIT_INPUT\",\"reason\":\"SPEC_MISSING\"}；"
+    "无法完成：{\"signal\":\"FAILED\",\"reason\":\"<原因>\"}。"
+    "TSX 必须自包含可独立渲染。"
+)
+"""系统契约槽正文（ADR-021 显式 JSON 信封输出契约）：版本化静态文本，caching 前缀最稳定段。
+
+内核仍保留剥 markdown 围栏兜底（apply_model_output），但契约要求模型直接输出
+单个 JSON 信封对象，消除「提示让生成 TSX、解析器只认信封」的契约错位。
+"""
 
 CAPABILITY_CATALOG_PREFIX = "可用能力："
 """L0 目录槽首行标题（ADR-003，测试按此前缀定位槽位）。"""
