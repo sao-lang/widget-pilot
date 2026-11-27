@@ -65,6 +65,25 @@ class GatewayReworkLLM:
         # WidgetSpec schema "Additional properties" 直接拒绝，返工永远失败。
         if isinstance(raw.get("spec"), dict) and set(raw) <= {"spec"}:
             raw = raw["spec"]
+        # 顶层键 + style 子键白名单收窄（2026-11-27 场景矩阵 S16）：模型可能带入
+        # WidgetSpec schema 外的键（观测到 style.theme 被 additionalProperties 拒绝）。
+        # 白名单来自契约 schema properties，防逐字段漂移；schema 不可读时不收窄（交门禁判）。
+        try:
+            from pathlib import Path as _P
+
+            _schema = json.loads(
+                (_P(__file__).resolve().parents[2] / "packages" / "contracts"
+                 / "widget_spec.schema.json").read_text(encoding="utf-8")
+            )
+            _props = _schema.get("properties", {})
+            raw = {k: v for k, v in raw.items() if k in _props}
+            if isinstance(raw.get("style"), dict):
+                raw["style"] = {
+                    k: v for k, v in raw["style"].items()
+                    if k in (_props.get("style", {}).get("properties") or {})
+                }
+        except (OSError, ValueError):
+            pass
         # capabilities 收窄（2026-11-27 场景化 S10）：模型输出的能力枚举超出
         # WidgetSpec 白名单（如 'countdown'）→ schema 直接拒绝返工。常见别名
         # 映射到合法枚举，其余剔除（声明与实际调用一致性由后续门禁复核）。

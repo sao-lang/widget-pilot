@@ -1056,12 +1056,40 @@ class Dispatcher:
         )
         emit_fan_in(emitter, verdict, session_id)
         if verdict.state == "COMPLETED":
-            bundles = [r.result_ref for r in results if r.state is TaskState.DONE]
+            # 2026-11-27 场景矩阵 S11/S33 修复：子任务完成时 bundle_id 写在
+            # current_bundle_ref（update_state），result_ref 列仅分支路径写——
+            # 聚合读错列导致会话 bundle_ref 空串（违反 ADR-019 D4「DONE 必带
+            # 真实产物」）。两列都取，非空优先；全空则不假绿，显式 FAILED。
+            bundles = [
+                b
+                for b in (
+                    str(
+                        getattr(r, "current_bundle_ref", "")
+                        or r.result_ref
+                        or ""
+                    )
+                    for r in results
+                    if r.state is TaskState.DONE
+                )
+                if b
+            ]
             # sessions.complete 仅接受 RUNNING（§5.2）；AWAITING 会话（如子任务
             # 澄清挂起后用户尚未回答）不强行改写——子任务已全部终态，澄清重入
             # 的 write_back 负责收口，此处只留证避免重投时重复发事件。
             if row.state is SessionState.RUNNING:
-                self._sessions.complete(session_id, bundles[0] if bundles else "")
+                if bundles:
+                    self._sessions.complete(session_id, bundles[0])
+                else:
+                    logger.warning(
+                        "fan-in all DONE but no verified bundle; fail not fake-green: "
+                        "session=%s parent=%s",
+                        session_id, parent_run_id,
+                    )
+                    self._sessions.fail(
+                        session_id,
+                        _NO_BUNDLE_REASON,
+                        f"coordinator/{session_id}/{parent_run_id}",
+                    )
             else:
                 logger.warning(
                     "fan-in all children terminal but session awaiting; "
@@ -1271,13 +1299,44 @@ class Dispatcher:
                         final = TaskState.AWAITING_INPUT.value
                     else:
                         final = TaskState.DONE.value if done else TaskState.FAILED.value
+                    # ADR-021×ADR-006（2026-11-27 S11/S33）：子任务不走 _write_back
+                    # （fan-in 接管会话终态），其 DONE 信封的 tsx 也必须物化——否则
+                    # task 行无 bundle、fan-in 聚合必 NO_VERIFIED_BUNDLE。物化失败
+                    # 或无 sink → 该子任务落 FAILED（ADR-019 D4：不假绿）。
+                    child_bundle = (
+                        terminal.bundle_ref if terminal is not None and done else None
+                    )
+                    child_no_bundle = False
+                    if done and not child_bundle:
+                        tsx = state.spec.tsx
+                        if tsx and self._llm_artifact_sink is not None:
+                            materialized = self._llm_artifact_sink(
+                                session_id, state.run_id, user_id,
+                                _task_str(task.get(_FIELD_DESC)) or state.spec.intent,
+                                state.spec.grid, tsx,
+                            )
+                            if materialized:
+                                child_bundle, elapsed_ms = materialized
+                                if elapsed_ms > 0 and self._deps.cost_ledger is not None:
+                                    self._deps.cost_ledger.update_sandbox_minutes(
+                                        state.run_id, elapsed_ms / 60_000.0
+                                    )
+                        if not child_bundle:
+                            child_no_bundle = True
+                            final = TaskState.FAILED.value
                     self._task_store.update_state(
                         task_id,
                         final,
-                        result_ref=terminal.bundle_ref if terminal is not None and done else None,
-                        reason_code=terminal.reason_code
-                        if terminal is not None and not done
-                        else None,
+                        result_ref=child_bundle or None,
+                        reason_code=(
+                            "NO_VERIFIED_BUNDLE"
+                            if child_no_bundle
+                            else (
+                                terminal.reason_code
+                                if terminal is not None and not done
+                                else None
+                            )
+                        ),
                     )
                 parent = _task_str(task.get(_FIELD_PARENT_RUN))
                 if task_id and parent:
