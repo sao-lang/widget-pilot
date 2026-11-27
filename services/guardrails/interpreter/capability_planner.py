@@ -18,9 +18,11 @@ from packages.agent_core.tools.registry import REGISTRY, capability_detail, leve
 from packages.agent_core.types import Decision, DecisionKind
 from services.guardrails.constants import INTENT_GUARD_PATTERNS
 
-# 附件相关能力前缀（与 REGISTRY 注册 id 单一事实源）
+# 附件相关能力前缀（与 REGISTRY 注册 id 单一事实源）。
+# 注意：tool.vision.* 是云端视觉模型工具，0-LLM 链路不纳入（零模型纪律），
+# 主 LLM 经 L0 目录/L2 调用仍可用。
 _ATTACHMENT_PREFIXES = ("tool.image.", "tool.video.", "tool.text.", "tool.csv.",
-                        "tool.attachment.", "vision.")
+                        "tool.attachment.")
 
 
 def attachment_catalog() -> tuple[dict, ...]:
@@ -64,13 +66,12 @@ _SIGNALS: tuple[tuple[str, str], ...] = (
     (r"(?:视频|画面).{0,8}(?:文字|OCR|识别)", "tool.video.frames_ocr"),
     (r"第\s*\d+(?:\.\d+)?\s*秒.{0,10}(?:帧|画面|截图)", "tool.video.frame_at"),
     (r"关键帧|等间隔抽帧", "tool.video.keyframes"),
+    (r"(?:截取|取).{0,6}(?:第)?\s*\d+(?:\.\d+)?\s*秒.{0,6}(?:到|至|-|~).{0,4}\s*\d+(?:\.\d+)?\s*秒.{0,10}(?:片段|片段导出|视频|clip)|片段做循环背景|循环播放", "tool.video.clip"),
     (r"(?:时长|分辨率|帧率|多长)", "tool.video.probe"),
-    (r"裁剪|裁出|截取.{0,6}区域|左上角|右上角|中间区域", "tool.image.crop"),
-    (r"定位|找出.{0,8}位置|在哪", "tool.vision.locate"),
     (r"(?:多少|统计|汇总|求和|平均).{0,8}(?:行|列|数据)", "tool.csv.stats"),
     (r"[\w]+\s*列.{0,8}(?:等于|为|=)|(?:按|筛选|过滤).{0,8}列", "tool.csv.filter"),
     (r"(?:排序|按.{0,6}排)", "tool.csv.sort"),
-    (r"(?:只要|选择|取).{0,8}列", "tool.csv.select"),
+    (r"(?:只要|选择|取).{0,14}列", "tool.csv.select"),
     (r"(?:CSV|表格|这份数据|数据源)", "tool.csv.parse"),
     (r"(?:识别|读出|OCR|提取).{0,6}文字", "tool.image.ocr"),
     (r"(?:当背景|做底图|视觉参考|配色|风格参考|背景图)", "tool.image.inspect"),
@@ -83,6 +84,16 @@ _SEC = re.compile(r"第\s*(\d+(?:\.\d+)?)\s*秒")
 _SEC_LIST = re.compile(r"(\d+(?:\.\d+)?)\s*秒")
 _FIELD = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\s*列")
 _EQUALS = re.compile(r"(?:等于|为|=)\s*([^\s，,。；;]+)")
+# csv.filter op 词表（与 csv_processors.allowed 集合对齐；顺序敏感：长词优先）
+_OP_PATTERNS: tuple[tuple[str, str], ...] = (
+    (r"大于等于|≥", "gte"), (r"小于等于|≤", "lte"),
+    (r"不等于|≠", "ne"), (r"大于|>", "gt"), (r"小于|<", "lt"),
+    (r"包含|含有", "contains"), (r"以.{0,6}开头|以.{0,6}开始", "startswith"),
+    (r"等于|为|=", "eq"),
+)
+_DESC = re.compile(r"(?:从大到小|降序|倒序)")
+# csv.select / text 字段列表：「只要 A 和 B 两列」
+_FIELDS_LIST = re.compile(r"(?:只要|选择|取)\s*([\w、，,\s和]+?)\s*(?:列|字段)")
 
 
 def _source_ref(att) -> str:
@@ -110,13 +121,33 @@ def _parse_args(capability_id: str, description: str, att, source_from: str) -> 
     if capability_id == "tool.csv.filter":
         field = _FIELD.search(description)
         value = _EQUALS.search(description)
+        op = next((o for pat, o in _OP_PATTERNS if re.search(pat, description)), "")
         if field:
             args["field"] = field.group(1)
+        if op:
+            args["op"] = op
         if value:
             args["value"] = value.group(1)
-    if capability_id == "tool.image.crop":
-        # 无精确 bbox 时由 vision.locate 后续补；此处只标记依赖
-        args["source_from"] = "prev"
+    if capability_id == "tool.csv.sort":
+        field = _FIELD.search(description)
+        if field:
+            args["field"] = field.group(1)
+        if _DESC.search(description):
+            args["descending"] = True
+    if capability_id == "tool.video.clip":
+        span = re.search(
+            r"(\d+(?:\.\d+)?)\s*秒?\s*(?:到|至|-|~)\s*(\d+(?:\.\d+)?)\s*秒",
+            description,
+        )
+        if span:
+            args["start_s"] = float(span.group(1))
+            args["end_s"] = float(span.group(2))
+    if capability_id == "tool.csv.select":
+        fields = _FIELDS_LIST.search(description)
+        if fields:
+            names = [f for f in re.split(r"[、，,\s]|和|与", fields.group(1)) if f]
+            if names:
+                args["fields"] = tuple(names)
     return args
 
 
@@ -135,14 +166,20 @@ def plan_attachment(description: str, attachments) -> AttachmentPlan:
         aid = getattr(att, "id", "?")
         kind = getattr(att, "kind", "")
         matched = [cid for pat, cid in _SIGNALS if re.search(pat, description)]
-        # 按附件 kind 过滤工具族：图片不该调 video.*，文本不该调 image.*
+        # 按附件 kind 过滤工具族：图片不该调 video.*，文本不该调 image.*；
+        # 前缀必须与 REGISTRY 注册 id 精确对齐（不再保留匹配不到任何注册 id 的死前缀）。
         kind_allowed = {
-            "video": ("tool.video.", "tool.image.", "vision."),
-            "image": ("tool.image.", "vision."),
+            "video": ("tool.video.",),
+            "image": ("tool.image.",),
             "text": ("tool.text.", "tool.csv."),
-            "csv": ("tool.csv.", "tool.text."),
-        }.get(kind, ("tool.image.", "tool.video.", "tool.text.", "tool.csv.", "vision."))
+            "csv": ("tool.csv.",),
+        }.get(kind, ("tool.image.", "tool.video.", "tool.text.", "tool.csv."))
         matched = [cid for cid in matched if cid.startswith(kind_allowed)]
+        # csv.filter 必填 op——描述里解析不出比较符时不得规划该步（必然 INPUT_INVALID）。
+        if "tool.csv.filter" in matched and not any(
+            re.search(pat, description) for pat, _ in _OP_PATTERNS
+        ):
+            matched = [cid for cid in matched if cid != "tool.csv.filter"]
         if not matched:
             continue
         # 去重保序；frame_at + crop 组合时 crop 依赖上一步
@@ -158,9 +195,19 @@ def plan_attachment(description: str, attachments) -> AttachmentPlan:
 
 
 def execute_chain(plan: AttachmentPlan, *, load_fn, surface: str = "generation") -> ChainResult:
-    """L2 执行：构造 Decision 走 invoke.load（与 LLM tools 同一入口）。"""
+    """L2 执行：构造 Decision 走 invoke.load（与 LLM tools 同一入口）。
+
+    逐工具降级护栏（ADR-024 §6.2-3）：单步失败不再让异常冒泡到解释器顶层
+    （曾导致整任务被 dispatcher catch-all 静默吞掉降级云端）——失败步骤产出
+    结构化 degraded 输出进链结果，主 LLM 在 prompt 中能看到降级事实并自纠正。
+    """
+    import json as _json
+    import logging as _logging
+
+    log = _logging.getLogger(__name__)
     outputs: list[str] = []
     prev_ref = ""
+    degraded = 0
     for step in plan.steps:
         if step.capability_id not in REGISTRY:
             raise ValueError(f"unregistered capability: {step.capability_id}")
@@ -175,14 +222,24 @@ def execute_chain(plan: AttachmentPlan, *, load_fn, surface: str = "generation")
             surface=surface,
             messages=(),  # type: ignore[arg-type] - 执行链不需模型消息
         )
-        result = load_fn(decision)
-        text = result if isinstance(result, str) else str(result)
+        try:
+            result = load_fn(decision)
+            text = result if isinstance(result, str) else str(result)
+        except Exception as exc:  # noqa: BLE001 - 单步降级不拖垮整链
+            degraded += 1
+            log.warning("attachment chain step %s degraded: %s", step.capability_id, exc)
+            outputs.append(_json.dumps({
+                "handler": step.capability_id, "degraded": True,
+                "error": str(exc)[:200],
+            }, ensure_ascii=False))
+            continue
         outputs.append(text)
         # 从上一步输出提取派生 ref（形如 k#sha256:...），供下一步引用
         m = re.search(r"([\w/.-]+#sha256:[0-9a-f]{64})", text)
         if m:
             prev_ref = m.group(1)
-    return ChainResult(ok=True, outputs=tuple(outputs))
+    return ChainResult(ok=True, outputs=tuple(outputs),
+                       reason=f"degraded_steps={degraded}" if degraded else "")
 
 
 __all__ = [

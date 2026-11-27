@@ -95,16 +95,16 @@ def test_frame_at_from_description() -> None:
 
 
 def test_frame_at_then_crop_chain() -> None:
-    """「第5秒的帧裁出左上角」→ frame_at → crop 两步链，后者引用前者派生 ref。"""
+    """「第5秒的帧裁出中间区域」→ frame_at 进链；crop 不进 0-LLM 链
+    （bbox 无法从文本解析，交给主 LLM 的 L2 工具调用带真实坐标）。"""
     planner = _import("services.guardrails.interpreter.capability_planner")
     plan = planner.plan_attachment(
         "取视频第 5 秒的帧，裁出中间区域做背景",
         (_Att("a1", "video"),),
     )
     ids = [s.capability_id for s in plan.steps]
-    assert ids.index("tool.video.frame_at") < ids.index("tool.image.crop")
-    crop = next(s for s in plan.steps if s.capability_id == "tool.image.crop")
-    assert crop.args.get("source_from") == "prev"  # 依赖上一步派生 ref
+    assert ids == ["tool.video.frame_at"]
+    assert all(s.capability_id != "tool.image.crop" for s in plan.steps)
 
 
 def test_csv_field_filter_from_description() -> None:
@@ -168,3 +168,75 @@ def test_execute_unknown_capability_fails_closed() -> None:
     step = planner.ToolStep("tool.not_registered", {}, "a1")
     with pytest.raises(ValueError):
         planner.execute_chain(planner.AttachmentPlan((step,)), load_fn=lambda d: "{}")
+
+
+# ---------- ADR-024 修复包：前缀表/kind_allowed/参数解析/降级护栏 ----------
+
+def test_vision_tools_excluded_from_zero_llm_catalog() -> None:
+    """tool.vision.*（云端视觉模型）不进 0-LLM 附件目录与信号（零模型纪律）。"""
+    planner = _import("services.guardrails.interpreter.capability_planner")
+    ids = {c["id"] for c in planner.attachment_catalog()}
+    assert ids and all(not i.startswith("tool.vision.") for i in ids)
+    plan = planner.plan_attachment("定位图片里的按钮位置", (_Att("a1", "image"),))
+    assert all(s.capability_id != "tool.vision.locate" for s in plan.steps)
+
+
+def test_csv_filter_op_parsed_from_description() -> None:
+    """「筛选 date 列等于 2026」→ op=eq；比较符是必填参数（此前必然 INPUT_INVALID）。"""
+    planner = _import("services.guardrails.interpreter.capability_planner")
+    plan = planner.plan_attachment("筛选 date 列等于 2026 的数据", (_Att("a2", "csv"),))
+    steps = {s.capability_id: s.args for s in plan.steps}
+    assert steps["tool.csv.filter"]["op"] == "eq"
+    assert steps["tool.csv.filter"]["field"] == "date"
+    assert steps["tool.csv.filter"]["value"] == "2026"
+
+
+def test_csv_filter_without_op_not_planned() -> None:
+    """描述里解析不出比较符 → 不规划 csv.filter（必然失败的步骤不进链）。"""
+    planner = _import("services.guardrails.interpreter.capability_planner")
+    plan = planner.plan_attachment("按 date 列给我整理一下", (_Att("a3", "csv"),))
+    assert all(s.capability_id != "tool.csv.filter" for s in plan.steps)
+
+
+def test_video_clip_span_parsed() -> None:
+    """「截取第 1 到 2 秒的片段做循环背景」→ clip(start_s=1.0, end_s=2.0)。"""
+    planner = _import("services.guardrails.interpreter.capability_planner")
+    plan = planner.plan_attachment(
+        "截取我视频第 1 到 2 秒的片段做循环背景，做一个 2x2 背景卡片",
+        (_Att("a4", "video"),),
+    )
+    clip = [s for s in plan.steps if s.capability_id == "tool.video.clip"]
+    assert clip and clip[0].args["start_s"] == 1.0 and clip[0].args["end_s"] == 2.0
+
+
+def test_csv_select_and_sort_args_parsed() -> None:
+    """「只要 name 和 age 列」→ fields 元组；「从大到小」→ descending=True。"""
+    planner = _import("services.guardrails.interpreter.capability_planner")
+    plan = planner.plan_attachment("只要 name 和 age 列做一个表格", (_Att("a5", "csv"),))
+    sel = [s for s in plan.steps if s.capability_id == "tool.csv.select"]
+    assert sel and sel[0].args["fields"] == ("name", "age")
+    plan2 = planner.plan_attachment("按 date 列从大到小排序", (_Att("a6", "csv"),))
+    srt = [s for s in plan2.steps if s.capability_id == "tool.csv.sort"]
+    assert srt and srt[0].args["descending"] is True
+
+
+def test_execute_chain_degrades_per_step_instead_of_bubbling() -> None:
+    """单步工具抛错 → 结构化 degraded 输出，异常不冒泡拖垮整链（§6.2-3）。"""
+    planner = _import("services.guardrails.interpreter.capability_planner")
+
+    class _Boom:
+        def __call__(self, decision):
+            if decision.capability_id == "tool.video.frame_at":
+                raise RuntimeError("simulated tool crash")
+            return '{"handler":"tool.video.probe","extracted":{"duration_s":12}}'
+
+    plan = planner.AttachmentPlan((
+        planner.ToolStep("tool.video.frame_at", {"at_seconds": 1.0}, "a1"),
+        planner.ToolStep("tool.video.probe", {}, "a1"),
+    ))
+    result = planner.execute_chain(plan, load_fn=_Boom())
+    assert result.ok
+    assert len(result.outputs) == 2
+    assert '"degraded": true' in result.outputs[0]
+    assert "duration_s" in result.outputs[1]
+    assert "degraded_steps=1" in result.reason
