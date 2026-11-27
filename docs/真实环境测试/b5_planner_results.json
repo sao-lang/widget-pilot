@@ -1,0 +1,654 @@
+{
+  "n_tasks": 2,
+  "latency_s": 4.1,
+  "subtasks": [
+    {
+      "description": "2x1 电量条",
+      "grid": "2x1"
+    },
+    {
+      "description": "4x2 天气卡片",
+      "grid": "4x2"
+    }
+  ],
+  "usage": {
+    "calls": 79,
+    "total_in": 812,
+    "total_out": 8950,
+    "total_cny": 0.05,
+    "rows": [
+      {
+        "label": "B3:p00",
+        "model": "Qwen/Qwen3-Embedding-0.6B",
+        "in": 12,
+        "out": 0,
+        "latency_s": 0.59,
+        "cost_cny": 1e-05
+      },
+      {
+        "label": "B3:p01",
+        "model": "Qwen/Qwen3-Embedding-0.6B",
+        "in": 8,
+        "out": 0,
+        "latency_s": 0.34,
+        "cost_cny": 0.0
+      },
+      {
+        "label": "B3:p02",
+        "model": "Qwen/Qwen3-Embedding-0.6B",
+        "in": 8,
+        "out": 0,
+        "latency_s": 0.3,
+        "cost_cny": 0.0
+      },
+      {
+        "label": "B3:p03",
+        "model": "Qwen/Qwen3-Embedding-0.6B",
+        "in": 10,
+        "out": 0,
+        "latency_s": 0.31,
+        "cost_cny": 1e-05
+      },
+      {
+        "label": "B3:p04",
+        "model": "Qwen/Qwen3-Embedding-0.6B",
+        "in": 12,
+        "out": 0,
+        "latency_s": 0.31,
+        "cost_cny": 1e-05
+      },
+      {
+        "label": "B3:p05",
+        "model": "Qwen/Qwen3-Embedding-0.6B",
+        "in": 10,
+        "out": 0,
+        "latency_s": 0.44,
+        "cost_cny": 1e-05
+      },
+      {
+        "label": "B3:p06",
+        "model": "Qwen/Qwen3-Embedding-0.6B",
+        "in": 14,
+        "out": 0,
+        "latency_s": 0.36,
+        "cost_cny": 1e-05
+      },
+      {
+        "label": "B3:p07",
+        "model": "Qwen/Qwen3-Embedding-0.6B",
+        "in": 10,
+        "out": 0,
+        "latency_s": 0.28,
+        "cost_cny": 1e-05
+      },
+      {
+        "label": "B3:p08",
+        "model": "Qwen/Qwen3-Embedding-0.6B",
+        "in": 10,
+        "out": 0,
+        "latency_s": 0.34,
+        "cost_cny": 1e-05
+      },
+      {
+        "label": "B3:p09",
+        "model": "Qwen/Qwen3-Embedding-0.6B",
+        "in": 15,
+        "out": 0,
+        "latency_s": 0.3,
+        "cost_cny": 1e-05
+      },
+      {
+        "label": "B3:n00",
+        "model": "Qwen/Qwen3-Embedding-0.6B",
+        "in": 5,
+        "out": 0,
+        "latency_s": 0.35,
+        "cost_cny": 0.0
+      },
+      {
+        "label": "B3:n01",
+        "model": "Qwen/Qwen3-Embedding-0.6B",
+        "in": 8,
+        "out": 0,
+        "latency_s": 0.27,
+        "cost_cny": 0.0
+      },
+      {
+        "label": "B3:n02",
+        "model": "Qwen/Qwen3-Embedding-0.6B",
+        "in": 4,
+        "out": 0,
+        "latency_s": 0.3,
+        "cost_cny": 0.0
+      },
+      {
+        "label": "B3:n03",
+        "model": "Qwen/Qwen3-Embedding-0.6B",
+        "in": 12,
+        "out": 0,
+        "latency_s": 0.32,
+        "cost_cny": 1e-05
+      },
+      {
+        "label": "B3:n04",
+        "model": "Qwen/Qwen3-Embedding-0.6B",
+        "in": 6,
+        "out": 0,
+        "latency_s": 0.3,
+        "cost_cny": 0.0
+      },
+      {
+        "label": "B3:n05",
+        "model": "Qwen/Qwen3-Embedding-0.6B",
+        "in": 10,
+        "out": 0,
+        "latency_s": 0.36,
+        "cost_cny": 1e-05
+      },
+      {
+        "label": "B3:n06",
+        "model": "Qwen/Qwen3-Embedding-0.6B",
+        "in": 15,
+        "out": 0,
+        "latency_s": 0.28,
+        "cost_cny": 1e-05
+      },
+      {
+        "label": "B3:n07",
+        "model": "Qwen/Qwen3-Embedding-0.6B",
+        "in": 15,
+        "out": 0,
+        "latency_s": 0.35,
+        "cost_cny": 1e-05
+      },
+      {
+        "label": "B3:n08",
+        "model": "Qwen/Qwen3-Embedding-0.6B",
+        "in": 20,
+        "out": 0,
+        "latency_s": 0.4,
+        "cost_cny": 1e-05
+      },
+      {
+        "label": "B3:n09",
+        "model": "Qwen/Qwen3-Embedding-0.6B",
+        "in": 8,
+        "out": 0,
+        "latency_s": 0.3,
+        "cost_cny": 0.0
+      },
+      {
+        "label": "B1-L3:p01",
+        "model": "Qwen/Qwen3-8B",
+        "in": 0,
+        "out": 109,
+        "latency_s": 0.88,
+        "cost_cny": 0.00011
+      },
+      {
+        "label": "B1-L3:p02",
+        "model": "Qwen/Qwen3-8B",
+        "in": 0,
+        "out": 101,
+        "latency_s": 0.87,
+        "cost_cny": 0.0001
+      },
+      {
+        "label": "B1-L3:p03",
+        "model": "Qwen/Qwen3-8B",
+        "in": 0,
+        "out": 108,
+        "latency_s": 0.87,
+        "cost_cny": 0.00011
+      },
+      {
+        "label": "B1-L3:p04",
+        "model": "Qwen/Qwen3-8B",
+        "in": 0,
+        "out": 96,
+        "latency_s": 1.04,
+        "cost_cny": 0.0001
+      },
+      {
+        "label": "B1-L3:p05",
+        "model": "Qwen/Qwen3-8B",
+        "in": 0,
+        "out": 100,
+        "latency_s": 0.98,
+        "cost_cny": 0.0001
+      },
+      {
+        "label": "B1-L3:p06",
+        "model": "Qwen/Qwen3-8B",
+        "in": 0,
+        "out": 99,
+        "latency_s": 0.84,
+        "cost_cny": 0.0001
+      },
+      {
+        "label": "B1-L3:p07",
+        "model": "Qwen/Qwen3-8B",
+        "in": 0,
+        "out": 112,
+        "latency_s": 1.02,
+        "cost_cny": 0.00011
+      },
+      {
+        "label": "B1-L3:p08",
+        "model": "Qwen/Qwen3-8B",
+        "in": 0,
+        "out": 102,
+        "latency_s": 1.34,
+        "cost_cny": 0.0001
+      },
+      {
+        "label": "B1-L3:p09",
+        "model": "Qwen/Qwen3-8B",
+        "in": 0,
+        "out": 101,
+        "latency_s": 1.24,
+        "cost_cny": 0.0001
+      },
+      {
+        "label": "B1-L3:p10",
+        "model": "Qwen/Qwen3-8B",
+        "in": 0,
+        "out": 101,
+        "latency_s": 0.91,
+        "cost_cny": 0.0001
+      },
+      {
+        "label": "B1-L3:p11",
+        "model": "Qwen/Qwen3-8B",
+        "in": 0,
+        "out": 107,
+        "latency_s": 1.09,
+        "cost_cny": 0.00011
+      },
+      {
+        "label": "B1-L3:p12",
+        "model": "Qwen/Qwen3-8B",
+        "in": 0,
+        "out": 104,
+        "latency_s": 0.96,
+        "cost_cny": 0.0001
+      },
+      {
+        "label": "B1-L3:n01",
+        "model": "Qwen/Qwen3-8B",
+        "in": 0,
+        "out": 90,
+        "latency_s": 0.91,
+        "cost_cny": 9e-05
+      },
+      {
+        "label": "B1-L3:n02",
+        "model": "Qwen/Qwen3-8B",
+        "in": 0,
+        "out": 98,
+        "latency_s": 0.85,
+        "cost_cny": 0.0001
+      },
+      {
+        "label": "B1-L3:n03",
+        "model": "Qwen/Qwen3-8B",
+        "in": 0,
+        "out": 90,
+        "latency_s": 0.78,
+        "cost_cny": 9e-05
+      },
+      {
+        "label": "B1-L3:n04",
+        "model": "Qwen/Qwen3-8B",
+        "in": 0,
+        "out": 99,
+        "latency_s": 0.96,
+        "cost_cny": 0.0001
+      },
+      {
+        "label": "B1-L3:n05",
+        "model": "Qwen/Qwen3-8B",
+        "in": 0,
+        "out": 92,
+        "latency_s": 0.89,
+        "cost_cny": 9e-05
+      },
+      {
+        "label": "B1-L3:n06",
+        "model": "Qwen/Qwen3-8B",
+        "in": 0,
+        "out": 102,
+        "latency_s": 0.99,
+        "cost_cny": 0.0001
+      },
+      {
+        "label": "B1-L3:n07",
+        "model": "Qwen/Qwen3-8B",
+        "in": 0,
+        "out": 97,
+        "latency_s": 1.08,
+        "cost_cny": 0.0001
+      },
+      {
+        "label": "B1-L3:n08",
+        "model": "Qwen/Qwen3-8B",
+        "in": 0,
+        "out": 104,
+        "latency_s": 0.9,
+        "cost_cny": 0.0001
+      },
+      {
+        "label": "B1-L3:n09",
+        "model": "Qwen/Qwen3-8B",
+        "in": 0,
+        "out": 99,
+        "latency_s": 0.94,
+        "cost_cny": 0.0001
+      },
+      {
+        "label": "B1-L3:n10",
+        "model": "Qwen/Qwen3-8B",
+        "in": 0,
+        "out": 99,
+        "latency_s": 0.92,
+        "cost_cny": 0.0001
+      },
+      {
+        "label": "B1-L3:n11",
+        "model": "Qwen/Qwen3-8B",
+        "in": 0,
+        "out": 100,
+        "latency_s": 0.88,
+        "cost_cny": 0.0001
+      },
+      {
+        "label": "B1-L3:n12",
+        "model": "Qwen/Qwen3-8B",
+        "in": 0,
+        "out": 93,
+        "latency_s": 0.74,
+        "cost_cny": 9e-05
+      },
+      {
+        "label": "B1-L3:s01",
+        "model": "Qwen/Qwen3-8B",
+        "in": 0,
+        "out": 101,
+        "latency_s": 0.89,
+        "cost_cny": 0.0001
+      },
+      {
+        "label": "B1-L3:s02",
+        "model": "Qwen/Qwen3-8B",
+        "in": 0,
+        "out": 91,
+        "latency_s": 0.88,
+        "cost_cny": 9e-05
+      },
+      {
+        "label": "B1-L3:s03",
+        "model": "Qwen/Qwen3-8B",
+        "in": 0,
+        "out": 90,
+        "latency_s": 1.07,
+        "cost_cny": 9e-05
+      },
+      {
+        "label": "B1-L3:s04",
+        "model": "Qwen/Qwen3-8B",
+        "in": 0,
+        "out": 95,
+        "latency_s": 0.99,
+        "cost_cny": 0.0001
+      },
+      {
+        "label": "B1-L3:s05",
+        "model": "Qwen/Qwen3-8B",
+        "in": 0,
+        "out": 105,
+        "latency_s": 0.73,
+        "cost_cny": 0.00011
+      },
+      {
+        "label": "B2-L4:p01",
+        "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "in": 0,
+        "out": 185,
+        "latency_s": 1.15,
+        "cost_cny": 0.00148
+      },
+      {
+        "label": "B2-L4:p02",
+        "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "in": 0,
+        "out": 161,
+        "latency_s": 1.07,
+        "cost_cny": 0.00129
+      },
+      {
+        "label": "B2-L4:p03",
+        "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "in": 0,
+        "out": 166,
+        "latency_s": 1.24,
+        "cost_cny": 0.00133
+      },
+      {
+        "label": "B2-L4:p04",
+        "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "in": 0,
+        "out": 168,
+        "latency_s": 1.16,
+        "cost_cny": 0.00134
+      },
+      {
+        "label": "B2-L4:p05",
+        "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "in": 0,
+        "out": 195,
+        "latency_s": 1.41,
+        "cost_cny": 0.00156
+      },
+      {
+        "label": "B2-L4:p06",
+        "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "in": 0,
+        "out": 175,
+        "latency_s": 1.31,
+        "cost_cny": 0.0014
+      },
+      {
+        "label": "B2-L4:p07",
+        "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "in": 0,
+        "out": 226,
+        "latency_s": 1.68,
+        "cost_cny": 0.00181
+      },
+      {
+        "label": "B2-L4:p08",
+        "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "in": 0,
+        "out": 163,
+        "latency_s": 1.07,
+        "cost_cny": 0.0013
+      },
+      {
+        "label": "B2-L4:p09",
+        "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "in": 0,
+        "out": 173,
+        "latency_s": 1.38,
+        "cost_cny": 0.00138
+      },
+      {
+        "label": "B2-L4:p10",
+        "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "in": 0,
+        "out": 148,
+        "latency_s": 1.08,
+        "cost_cny": 0.00118
+      },
+      {
+        "label": "B2-L4:p11",
+        "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "in": 0,
+        "out": 185,
+        "latency_s": 1.25,
+        "cost_cny": 0.00148
+      },
+      {
+        "label": "B2-L4:p12",
+        "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "in": 0,
+        "out": 163,
+        "latency_s": 1.07,
+        "cost_cny": 0.0013
+      },
+      {
+        "label": "B2-L4:n01",
+        "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "in": 0,
+        "out": 168,
+        "latency_s": 1.41,
+        "cost_cny": 0.00134
+      },
+      {
+        "label": "B2-L4:n02",
+        "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "in": 0,
+        "out": 182,
+        "latency_s": 1.28,
+        "cost_cny": 0.00146
+      },
+      {
+        "label": "B2-L4:n03",
+        "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "in": 0,
+        "out": 183,
+        "latency_s": 1.82,
+        "cost_cny": 0.00146
+      },
+      {
+        "label": "B2-L4:n04",
+        "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "in": 0,
+        "out": 202,
+        "latency_s": 1.49,
+        "cost_cny": 0.00162
+      },
+      {
+        "label": "B2-L4:n05",
+        "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "in": 0,
+        "out": 160,
+        "latency_s": 1.35,
+        "cost_cny": 0.00128
+      },
+      {
+        "label": "B2-L4:n06",
+        "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "in": 0,
+        "out": 246,
+        "latency_s": 2.0,
+        "cost_cny": 0.00197
+      },
+      {
+        "label": "B2-L4:n07",
+        "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "in": 0,
+        "out": 211,
+        "latency_s": 1.73,
+        "cost_cny": 0.00169
+      },
+      {
+        "label": "B2-L4:n08",
+        "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "in": 0,
+        "out": 614,
+        "latency_s": 6.95,
+        "cost_cny": 0.00491
+      },
+      {
+        "label": "B2-L4:n09",
+        "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "in": 0,
+        "out": 177,
+        "latency_s": 1.1,
+        "cost_cny": 0.00142
+      },
+      {
+        "label": "B2-L4:n10",
+        "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "in": 0,
+        "out": 179,
+        "latency_s": 1.28,
+        "cost_cny": 0.00143
+      },
+      {
+        "label": "B2-L4:n11",
+        "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "in": 0,
+        "out": 168,
+        "latency_s": 1.11,
+        "cost_cny": 0.00134
+      },
+      {
+        "label": "B2-L4:n12",
+        "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "in": 0,
+        "out": 231,
+        "latency_s": 1.65,
+        "cost_cny": 0.00185
+      },
+      {
+        "label": "B2-L4:s01",
+        "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "in": 0,
+        "out": 159,
+        "latency_s": 1.31,
+        "cost_cny": 0.00127
+      },
+      {
+        "label": "B2-L4:s02",
+        "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "in": 0,
+        "out": 194,
+        "latency_s": 1.87,
+        "cost_cny": 0.00155
+      },
+      {
+        "label": "B2-L4:s03",
+        "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "in": 0,
+        "out": 163,
+        "latency_s": 1.53,
+        "cost_cny": 0.0013
+      },
+      {
+        "label": "B2-L4:s04",
+        "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "in": 0,
+        "out": 157,
+        "latency_s": 1.09,
+        "cost_cny": 0.00126
+      },
+      {
+        "label": "B2-L4:s05",
+        "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "in": 0,
+        "out": 163,
+        "latency_s": 1.04,
+        "cost_cny": 0.0013
+      },
+      {
+        "label": "B5:plan",
+        "model": "Qwen/Qwen3-Coder-30B-A3B-Instruct",
+        "in": 600,
+        "out": 400,
+        "latency_s": 4.1,
+        "cost_cny": 0.00154
+      }
+    ]
+  }
+}

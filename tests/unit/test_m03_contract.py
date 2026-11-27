@@ -41,6 +41,14 @@ def test_T14_all_event_kinds_validate():
                 "kind": "reasoning", "segment_id": "seg-1", "stage": "INTENT",
                 "source": "HARNESS_DETERMINISTIC", "text": "结论式解释", "final": True,
             }
+        if kind is AgentEventKind.COST:
+            # cost payload 已按生产者真实形状收窄（costPayload discriminator，
+            # 四维预算快照，源 packages/agent_core/budget/meter.py）
+            return {
+                "budget_used": {
+                    "tokens": 0, "iterations": 1, "tool_calls": 0, "sandbox_minutes": 0.0,
+                },
+            }
         return "plan text"
 
     for kind in AgentEventKind:

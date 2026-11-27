@@ -1,4 +1,4 @@
-"""本地小模型解释层（ADR-016 第 2 层）：onnxruntime BIO 序列标注。
+"""本地小模型解释层（ADR-013（原 ADR-016 已合并） 第 2 层）：onnxruntime BIO 序列标注。
 
 权重走 podman 只读卷挂载（/infra/models/slot-tagger/<version>/），缺权重
 fail-fast 告警降级，**禁止用 bigram 冒充**（实测 0.40-0.59 全不达标）。

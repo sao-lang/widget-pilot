@@ -283,6 +283,10 @@ def build_deps(
         redis_url, window, make_event_decoder(), history=PgEventHistoryStore(dsn)
     )
     checkpoint_store = build_checkpoint_store(dsn, redis_url)
+    # 统一 seq 域（2026-11-27）：run 内核与护栏桥接/扇出共用同一 Redis 计数器
+    from services.orchestrator.tasks.events import RedisSeqAllocator as _Alloc
+
+    seq_allocator = _Alloc(redis_url)
     # M20 分档网关（2026-11-26）：优先 model_providers.yaml（resolve(tier) →
     # fallback 链）；未配置回落 env 三件套单 provider 兼容入口；两者皆无 fail-fast。
     # notice_sink 暂不绑定：降级 notice 事件需要会话上下文（session_id/run_id），
@@ -347,5 +351,6 @@ def build_deps(
         capability_guard=ProductionCapabilityGuard(),  # ADR-003 / B2：全五项闸门
         object_store=RedisObjectStore(redis_url),  # ADR-003 / B5：能力结果落 ref
         capability_audit=ProductionCapabilityAudit(dsn),  # ADR-003 未完成项3：能力请求留证
-        cost_ledger=cost_ledger,  # B7：成本账本端口（worker 注入真实 PG 实现）
+        cost_ledger=cost_ledger,
+        seq_allocator=seq_allocator,  # B7：成本账本端口（worker 注入真实 PG 实现）
     )

@@ -81,8 +81,25 @@ def apply_model_output(state: State, out: ModelOutput) -> State:
     final JSON 严格解析；白名单内的字段写入 SpecState 的显式槽位作为可信结论；
     usage 计入本 super-step（由 run 在调用处 add）。
     半截 JSON 不在此触发副作用——本内核只解析 final（partial 归 structured）。
+
+    2026-11-27 真实接入修复：供应商普遍输出 markdown 围栏（```json ... ```），
+    直接全文解析必然失败——剥围栏后解析；仍失败抛 CoreError（由 run() 外层
+    确定性 FAILED 兜底，不再裸 JSONDecodeError 击穿内核）。
     """
-    payload: JsonValue = json.loads(out.content) if out.content else {}
+    cleaned = (out.content or "").strip()
+    if cleaned.startswith("```"):
+        # 剥 ```json / ``` 围栏：取首个围栏到末个闭合围栏之间的内容
+        first = cleaned.find("\n")
+        last = cleaned.rfind("```")
+        if first != -1 and last > first:
+            cleaned = cleaned[first + 1:last].strip()
+    try:
+        payload: JsonValue = json.loads(cleaned) if cleaned else {}
+    except json.JSONDecodeError as exc:
+        raise CoreError.business(
+            "CONTRACT_MISMATCH",
+            f"model output is not valid JSON: {exc} | head={out.content[:80]!r}",
+        ) from exc
     trusted: JsonObject = {}
     if isinstance(payload, dict):
         # 只拷贝白名单字段，杜绝模型输出污染整个 spec（含 extras）的动态键注入
@@ -309,7 +326,13 @@ def run(session_id: str, run_id: str, user_input: Input | str, deps: Deps, cost_
                and state.iteration < MAX_ITER):
             # 4. 纯函数决策
             decision: Decision = decide(state)
-            seq_no = events_seq.next_seq(deps.event_bus.all(), session_id)
+            # 统一 seq 域（2026-11-27）：生产注入 SeqAllocator 与护栏/扇出同域；
+            # 旧 bus 内存计数仅在未注入 allocator 的测试形态生效。
+            seq_no = (
+                deps.seq_allocator.next(session_id)
+                if deps.seq_allocator is not None
+                else events_seq.next_seq(deps.event_bus.all(), session_id)
+            )
 
             # 5. 分支动作：按 Decision.kind 分派，与 decide 的出口一一对应
             if decision.kind == DecisionKind.CALL_MODEL:
@@ -498,6 +521,32 @@ def run(session_id: str, run_id: str, user_input: Input | str, deps: Deps, cost_
             # MAX_ITER 兜底终态同样要落成本账（B7，与循环内终态一致）。
             if cost_sink is not None:
                 cost_sink(state)
+        return state
+    except CoreError as exc:
+        # 2026-11-27 真实接入修复（硅基流动实测发现）：CoreError 既往裸穿透——
+        # run 无终态、无成本账、无 error 事件，前端与账本永久悬空。转确定性
+        # FAILED 终态：与正常终态同形（FINAL 落盘 + cost_sink + ERROR 事件）。
+        state = state.terminate(
+            Decision(
+                DecisionKind.FAILED,
+                reason_code=ReasonCode.MODEL_ERROR if exc.code == "MODEL_ERROR" else exc.code,
+            ),
+            now=deps.clock.now(),
+            evidence_ref=f"core-error/{run_id}",
+        )
+        state = _persist(state, deps, CheckpointNode.FINAL)
+        if cost_sink is not None:
+            cost_sink(state)
+        try:
+            cur = (
+                deps.seq_allocator.next(session_id)
+                if deps.seq_allocator is not None
+                else events_seq.next_seq(deps.event_bus.all(), session_id)
+            )
+            send(cur, state, Decision(DecisionKind.FAILED), AgentEventKind.ERROR,
+                 cast(JsonObject, {"terminal": state.snapshot()["terminal"]}))
+        except Exception as exc:  # noqa: BLE001 - 事件为旁路，失败不影响确定性终态
+            print(f"[run] error event emit failed: {exc}")
         return state
     finally:
         # 11. 释放租约（异常路径同样释放，防止租约泄漏）+ 复位 span 采集上下文

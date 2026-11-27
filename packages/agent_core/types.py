@@ -872,7 +872,7 @@ class Manifest:
 
 @dataclass
 class AgentEvent:
-    """§4.2 事件记录：kind 属于 AgentEventKind（21 种之一，ADR-006/007/008 扩展）。"""
+    """§4.2 事件记录：kind 属于 AgentEventKind（18 种之一，ADR-003/008/011 收敛后口径）。"""
 
     seq: int
     """会话内递增序号。"""

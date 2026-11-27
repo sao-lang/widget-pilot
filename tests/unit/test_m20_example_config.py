@@ -15,14 +15,24 @@ _EXAMPLE = (
 
 
 def test_example_config_loads_and_resolves_all_tiers() -> None:
-    """示例 yaml schema/硬规则全过；三档 resolve 各得唯一 model_id（I3）。"""
+    """真实接入配置（硅基流动 2026-11-27）schema/硬规则全过；三档 resolve 各得唯一 model_id（I3）。"""
     cfg = load_config(str(_EXAMPLE))
-    assert cfg.model_config_version == "v1"
-    for tier in ("cheap", "standard", "frontier"):
+    assert cfg.model_config_version == "v1-sf-2026-11-27"
+    expected = {
+        "cheap": "Qwen/Qwen3-8B",
+        "standard": "Qwen/Qwen3-Coder-30B-A3B-Instruct",
+        "frontier": "deepseek-ai/DeepSeek-V4.1-Flash",
+    }
+    for tier, model_id in expected.items():
         pname, entry = resolve_tier(cfg, tier)
-        assert pname
+        assert pname == "siliconflow"
         assert entry.tier_mapping
-    # 示例未启用 embedding（占位注释）→ active 为 None（BM25 兜底路径）
+        # 档位首选链必须命中预期模型（fallback_chain[0]）
+        assert cfg.fallback_chain[tier][0] == model_id
+    # 真实接入已启用 embedding（Qwen3-Embedding-0.6B，dim 1024）
     from packages.agent_core.model.providers.config import active_embedding
 
-    assert active_embedding(cfg) is None
+    emb = active_embedding(cfg)
+    assert emb is not None
+    assert emb.model_id == "Qwen/Qwen3-Embedding-0.6B"
+    assert emb.dim == 1024

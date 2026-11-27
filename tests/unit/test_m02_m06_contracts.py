@@ -137,6 +137,63 @@ class TestEventLevelDiscriminator:
             _validate_event("notice", "not an object")
 
 
+class TestCostPayload:
+    """cost payload 契约修复：锁定生产者真实形状 { budget_used }（run.py:457-458）。
+
+    修复前：契约定义 { amount, ledger_ref? }（虚构，无任何生产者/消费者），
+    真实 { budget_used } 形状靠 spec 宽松分支偶然通过（语义错分类）。
+    修复后：cost 分支 + discriminator 双重固化 budget_used 形状。
+    """
+
+    def test_cost_budget_used_payload_passes(self) -> None:
+        """生产者真实形状 { budget_used } 通过完整事件校验（含 discriminator）。"""
+        _validate_event(
+            "cost",
+            {
+                "budget_used": {
+                    "tokens": 1200,
+                    "iterations": 2,
+                    "tool_calls": 1,
+                    "sandbox_minutes": 0.5,
+                }
+            },
+        )
+
+    def test_cost_payload_def_passes(self) -> None:
+        """$defs/costPayload 具名定义直接校验通过。"""
+        _validate_payload(
+            "costPayload",
+            {
+                "budget_used": {
+                    "tokens": 0,
+                    "iterations": 1,
+                    "tool_calls": 0,
+                    "sandbox_minutes": 0.0,
+                },
+                "ledger_ref": "cost_ledger/run-1",
+            },
+        )
+
+    def test_cost_legacy_amount_payload_rejected(self) -> None:
+        """旧契约虚构形状 { amount } → 拒（无生产者，契约回归到现实）。"""
+        import pytest
+
+        with pytest.raises(jsonschema.ValidationError):
+            _validate_event("cost", {"amount": 1.5, "ledger_ref": "ledger/x"})
+
+    def test_cost_garbage_payload_rejected(self) -> None:
+        """kind=cost + 无 budget_used 的对象 → 拒（discriminator 生效，
+        不再靠 spec 宽松分支偶然通过）。"""
+        import pytest
+
+        with pytest.raises(jsonschema.ValidationError):
+            _validate_event("cost", {"foo": "bar"})
+
+    def test_spec_partial_payload_still_passes(self) -> None:
+        """回归守卫：spec partial 宽松分支不被 cost 收紧误伤。"""
+        _validate_event("spec", {"any_partial_field": 1})
+
+
 class TestOpenapiEndpoints:
     """义务1：M06 只读端点入 openapi 定稿。"""
 

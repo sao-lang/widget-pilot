@@ -28,12 +28,12 @@
         { "type": "object", "description": "guard：M08 出护栏判据结论", "properties": { "kind": { "const": "guard" }, "hit": { "type": "boolean" }, "judge": { "type": "string", "enum": ["schema", "capability_allowlist", "forbidden_content", "pii", "intent_match", "spec_consistency"] }, "reason_code": { "$ref": "#/$defs/reasonCode" }, "source_ref": { "type": "string" } }, "required": ["hit", "judge"] },
         { "type": "object", "description": "sandbox：M08 一次性沙箱逐条断言结论", "properties": { "kind": { "const": "sandbox" }, "case_name": { "type": "string" }, "passed": { "type": "boolean" }, "detail_ref": { "type": "string" }, "reason_code": { "$ref": "#/$defs/reasonCode" } }, "required": ["case_name", "passed"] },
         { "$ref": "#/$defs/reasoningPayload" },
-        { "type": "object", "description": "spec：逐步逼近完整的 WidgetSpec JSON（partial；不携带 reason code）", "properties": { "kind": { "const": "spec" } }, "not": { "required": ["code"] } },
+        { "type": "object", "description": "spec：逐步逼近完整的 WidgetSpec JSON（partial；不携带 reason code 与预算快照）", "properties": { "kind": { "const": "spec" } }, "not": { "anyOf": [ { "required": ["code"] }, { "required": ["budget_used"] } ] } },
         { "type": "object", "description": "attachment：附件 role 判定", "properties": { "kind": { "const": "attachment" }, "role": { "enum": ["visual_reference", "content_extraction", "data_source", "style_reference"] }, "insight_ref": { "type": "string" } }, "required": ["role"] },
         { "type": "object", "description": "routing：代码补丁路由", "properties": { "kind": { "const": "routing" }, "patches": { "type": "array", "items": { "type": "object", "properties": { "from_line": { "type": "integer", "minimum": 0 }, "to_line": { "type": "integer", "minimum": 0 }, "text": { "type": "string" } }, "required": ["from_line", "to_line", "text"] } } }, "required": ["patches"] },
         { "type": "object", "description": "validation：结果校验", "properties": { "kind": { "const": "validation" }, "passed_items": { "type": "array", "items": { "type": "string" } }, "hit_items": { "type": "array", "items": { "type": "string" } }, "reason_code": { "$ref": "#/$defs/reasonCode" } }, "required": ["passed_items"] },
         { "type": "object", "description": "artifact：产物引用（M09 §4.2 payload: bundle_id + preview_ref + grid/state/hash）", "properties": { "kind": { "const": "artifact" }, "bundle_id": { "type": "string", "minLength": 1 }, "preview_ref": { "type": "string" }, "grid": { "$ref": "#/$defs/gridSpec" }, "state": { "enum": ["GENERATED", "INSTALLED", "DELETED"] }, "hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" } }, "required": ["bundle_id"] },
-        { "type": "object", "description": "cost：用量计费", "properties": { "kind": { "const": "cost" }, "amount": { "type": "number" }, "ledger_ref": { "type": "string" } }, "required": ["amount"] },
+        { "$ref": "#/$defs/costPayload" },
         { "type": "object", "description": "checkpoint：检查点", "properties": { "kind": { "const": "checkpoint" }, "rev": { "type": "integer" }, "node": { "type": "string" }, "state_blob_ref": { "type": "string" } }, "required": ["rev"] },
         { "type": "object", "description": "interrupted：中断", "properties": { "kind": { "const": "interrupted" }, "reason": { "type": "string" } }, "required": ["reason"] },
         { "type": "object", "description": "notice：规格询问 / 澄清（M06 §4.2 _notice_payload）；spec_missing 与 spec_conflict 结构见 $defs", "properties": { "kind": { "const": "notice" }, "code": { "$ref": "#/$defs/reasonCode" }, "message": { "type": "string" }, "clarify_hint": { "type": "string" }, "spec_missing": { "$ref": "#/$defs/specMissing" }, "spec_conflict": { "$ref": "#/$defs/specConflict" } }, "required": ["code", "message"] },
@@ -71,6 +71,15 @@
       "then": {
         "properties": {
           "payload": { "$ref": "#/$defs/reasoningPayload" }
+        }
+      }
+    },
+    {
+      "description": "discriminator：kind=cost 时 payload 必须是四维预算用量快照（costPayload）",
+      "if": { "properties": { "kind": { "const": "cost" } }, "required": ["kind"] },
+      "then": {
+        "properties": {
+          "payload": { "$ref": "#/$defs/costPayload" }
         }
       }
     }
@@ -121,6 +130,25 @@
         "spec_conflict": { "$ref": "#/$defs/specConflict" }
       },
       "required": ["code", "message"]
+    },
+    "costPayload": {
+      "type": "object",
+      "description": "cost：四维预算用量快照（每迭代 checkpoint；终态落账经 cost_ledger，ledger_ref 为落账回填引用）。真实生产者 packages/agent_core/loop/run.py",
+      "properties": {
+        "budget_used": {
+          "type": "object",
+          "description": "packages/agent_core/budget/meter.py 四维累加器快照",
+          "properties": {
+            "tokens": { "type": "number" },
+            "iterations": { "type": "number" },
+            "tool_calls": { "type": "number" },
+            "sandbox_minutes": { "type": "number" }
+          },
+          "required": ["tokens", "iterations", "tool_calls", "sandbox_minutes"]
+        },
+        "ledger_ref": { "type": "string", "description": "cost_ledger 落账行引用（终态回填）" }
+      },
+      "required": ["budget_used"]
     },
     "reasoningPayload": {
       "type": "object",

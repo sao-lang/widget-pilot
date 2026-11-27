@@ -1,4 +1,4 @@
-"""v3 三层解释器 public API（ADR-016）。
+"""v3 三层解释器 public API（ADR-013（原 ADR-016 已合并））。
 
 规则 → 本地小模型（onnxruntime，podman 卷挂载）→ 云端 LLM 兜底。
 本地层不算 LLM（U-3 用户拍板）；只有 CLOUD 层才调 model.complete。

@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-# 成分维度（封闭集合，见 ADR-017）：
+# 成分维度（封闭集合，见 ADR-013（原 ADR-017 已合并））：
 # intent: create | modify | delete | clarify_answer | out_of_scope
 # operation: set | add | remove | replace | style | reorder | none
 # target: new | last | ordinal | by_host | by_content | all | none

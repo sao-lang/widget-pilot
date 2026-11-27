@@ -7,7 +7,7 @@ purity-exempt-file: 本文件全部为 @runtime_checkable Protocol 接口签名�
 当前无真实端点/权重时生产构造 fail-fast（不降级 fake），检索走 `degraded=true`
 的 BM25+硬过滤路径；测试显式注入 mock（放 tests/support）。
 【缺口 M1/M2 · 待 M20】无真实 embedding/rerank 端点；解除条件见
-`docs/modules/M10-模型依赖与测试缺口标注.md` §4。禁止在源码内造 fake 向量冒充真实端点。
+`docs/modules/14-模型依赖与测试缺口总集.md` §4。禁止在源码内造 fake 向量冒充真实端点。
 """
 from __future__ import annotations
 

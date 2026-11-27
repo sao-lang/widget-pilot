@@ -1,4 +1,4 @@
-"""ADR-006 §5 step9/§6.6 + ADR-007 Coordinator fan-in（确定性，零模型）。
+"""ADR-006 §5 step9/§6.6 + ADR-011（原 ADR-007 角色层已废弃）Coordinator fan-in（确定性，零模型）。
 
 轮询 + 事件驱动检查 generation_task.state；全部终态后幂等裁决会话终态，发出
 唯一会话级 done（payload 带 results[]）。部分成功 = COMPLETED + notice（O3 已

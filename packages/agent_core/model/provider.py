@@ -9,9 +9,13 @@ usage 字段归一到 Usage。RetryPolicy 只处理基础设施故障（429/5xx/
 """
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Callable
-from typing import cast
+from typing import TYPE_CHECKING, cast
+
+if TYPE_CHECKING:
+    import httpx
 
 from packages.agent_core.errors import CoreError
 from packages.agent_core.types import JsonObject, JsonValue, Message, ModelOutput, Usage
@@ -59,6 +63,46 @@ def with_retry[T](
     raise last or CoreError.infra(ReasonCode.MODEL_ERROR, "retry exhausted")
 
 
+def _aggregate_sse(resp: httpx.Response) -> JsonObject:
+    """把 SSE 分帧流聚合为与非流式同形的 JsonObject（choices[0].message.content）。
+
+    规则：逐行解析 ``data: {...}`` 帧，跳过 ``[DONE]`` 与空行；拼接
+    ``delta.content``（``reasoning_content`` 思考帧不进正文）；usage 取
+    最后一帧携带的统计（stream_options 含 usage 时供应商随末帧下发）。
+    """
+    content_parts: list[str] = []
+    usage: JsonObject | None = None
+    model_name = ""
+    for line in resp.text.splitlines():
+        line = line.strip()
+        if not line.startswith("data:"):
+            continue
+        payload = line[len("data:"):].strip()
+        if not payload or payload == "[DONE]":
+            continue
+        try:
+            frame = json.loads(payload)
+        except json.JSONDecodeError:
+            continue  # 非法帧跳过（分帧解析容错，不整体失败）
+        if isinstance(frame.get("model"), str):
+            model_name = frame["model"]
+        raw_usage = frame.get("usage")
+        if isinstance(raw_usage, dict):
+            usage = raw_usage
+        choices = frame.get("choices")
+        if isinstance(choices, list) and choices and isinstance(choices[0], dict):
+            delta = choices[0].get("delta")
+            if isinstance(delta, dict):
+                piece = delta.get("content")
+                if isinstance(piece, str) and piece:
+                    content_parts.append(piece)
+    return {
+        "choices": [{"message": {"role": "assistant", "content": "".join(content_parts)}}],
+        "usage": usage or {},
+        "model": model_name,
+    }
+
+
 def complete(
     messages: list[Message],
     tier: str = "standard",
@@ -96,11 +140,18 @@ def complete(
             endpoint,
             headers={"Authorization": f"Bearer {api_key}"},
             json=body,
-            timeout=float(extra.get("timeout_s", 60.0)),
+            timeout=float(cast(float, extra.get("timeout_s", 60.0))),
         )
         if resp.status_code in (429, 500, 502, 503, 504):
             raise CoreError.infra(ReasonCode.MODEL_ERROR, f"HTTP {resp.status_code}: {resp.text[:200]}")
         resp.raise_for_status()
+        if stream:
+            # 2026-11-27 真实接入修复（硅基流动实测发现）：run 内核以 stream=True
+            # 调用聚合消费网关，此前直接 resp.json() 解析 SSE 文本必然
+            # "Expecting value: char 0"（SSE 首帧前缀 "data: " 非 JSON）。
+            # 按适配器既定口径（"当前生产网关以聚合形态消费；SSE 分帧内核归
+            # M03 stream.py"）聚合分帧为聚合形态返回。
+            return _aggregate_sse(resp)
         # httpx.Response.json() 返回 Any；此处收口为 JsonObject 单一不确定结构
         return cast(JsonObject, resp.json())
 

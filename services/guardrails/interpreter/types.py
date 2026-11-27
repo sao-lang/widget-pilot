@@ -1,4 +1,4 @@
-"""v3 解释器共享类型（ADR-016）：SlotFill / InterpretResult / 分层枚举。
+"""v3 解释器共享类型（ADR-013（原 ADR-016 已合并））：SlotFill / InterpretResult / 分层枚举。
 
 纯类型定义，无模型依赖；所有实现模块只依赖本文件。
 """

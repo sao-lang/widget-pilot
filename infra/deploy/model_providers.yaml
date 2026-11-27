@@ -1,88 +1,119 @@
-# M20 供应商配置单一事实来源（设计 §6.2 schema【契约约定】）。
+# M20 供应商配置（2026-11-27 真实接入：硅基流动 SiliconFlow，测试预算 ¥20）。
 #
-# 用法：设置 env `WIDGETPILOT_MODEL_PROVIDERS=<本文件路径>` 后，orchestrator
-# 的 build_deps 优先从本文件构造分档网关（resolve(tier) → fallback 链）；
-# 未设置时回落 MODEL_ENDPOINT/MODEL_API_KEY/MODEL_NAME 单 provider 兼容入口。
-#
+# 用法：设置 env `WIDGETPILOT_MODEL_PROVIDERS=<本文件路径>` 与
+# `SILICONFLOW_API_KEY` 后，orchestrator build_deps 构造真实分档网关。
 # 密钥永不落本文件（R9）：api_key_ref 只引用 env:* / secret://*。
-# 本文件为【示例占位】——provider/model 名与单价均为中性占位值；接入真实
-# 供应商时：改 providers 键名、base_url、models.*.model_id、capability_matrix
-# 单价，并设置对应 env 密钥后重启。任何变更必须升版 model_config_version
-# （变更即触发 M10 回归门禁，设计 §3.4 A）。
+# 本机代理会断流 api.siliconflow.cn：进程须 NO_PROXY=api.siliconflow.cn。
+# 任何变更必须升版 model_config_version（触发 M10 回归门禁）。
+#
+# 选型（2026-11-27 /v1/models 实测清单 92 个）：
+#   cheap    = Qwen/Qwen3-8B            意图 L3/L4、轻量分类（最便宜档）
+#   standard = Qwen/Qwen3-Coder-30B-A3B-Instruct   主力生成（MoE 3B 激活，TSX 对口）
+#   frontier = deepseek-ai/DeepSeek-V4.1-Flash     复杂生成（国内编程第一梯队）
+#   兜底     = zai-org/GLM-5.3-Flash / deepseek-ai/DeepSeek-V4-Pro
+# cost_per_1m 为人民币估算占位（M07 计价消费登记缺口），以官方页为准。
 
 schema_version: "1.0"
-model_config_version: "v1"
+model_config_version: "v1-sf-2026-11-27"
 
 providers:
-  provider_a:
-    name: provider_a
-    wire_api: "chat_completions"      # responses 为 v1.4 设计占位（选它即拒绝启动）
-    base_url: "https://api.provider-a.example.com/v1"
-    api_key_ref: "env:PROVIDER_A_API_KEY"
-    max_concurrency: 16
+  siliconflow:
+    name: siliconflow
+    wire_api: "chat_completions"
+    base_url: "https://api.siliconflow.cn/v1"
+    api_key_ref: "env:SILICONFLOW_API_KEY"
+    max_concurrency: 8
     models:
-      pa-mini:
+      Qwen/Qwen3-8B:
         tier_mapping: ["cheap"]
-        model_version: "2026-06"
-        params: { temperature: 0, max_tokens: 8192, timeout_s: 45 }
-      pa-core:
+        model_version: "2026-11"
+        params: { temperature: 0, max_tokens: 2048, timeout_s: 45 }
+      zai-org/GLM-5.3-Flash:
+        tier_mapping: ["cheap", "standard"]   # vision=true：standard 链的视觉候选
+        model_version: "2026-11"
+        params: { temperature: 0, max_tokens: 2048, timeout_s: 45 }
+      Qwen/Qwen3-Coder-30B-A3B-Instruct:
         tier_mapping: ["standard"]
-        model_version: "2026-06"
-        params: { temperature: 0, max_tokens: 16384, timeout_s: 60 }
-      pa-max:
+        model_version: "2026-11"
+        params: { temperature: 0, max_tokens: 4096, timeout_s: 90 }
+      deepseek-ai/DeepSeek-V4.1-Flash:
+        tier_mapping: ["standard", "frontier"]
+        model_version: "2026-11"
+        params: { temperature: 0, max_tokens: 8192, timeout_s: 120 }
+      deepseek-ai/DeepSeek-V4-Pro:
         tier_mapping: ["frontier"]
-        model_version: "2026-06"
-        params: { temperature: 0, max_tokens: 32768, timeout_s: 90 }
+        model_version: "2026-11"
+        params: { temperature: 0, max_tokens: 8192, timeout_s: 120 }
 
 capability_matrix:                    # 矩阵缺失即拒绝启动（I2）
-  pa-mini:
-    context_window: 128000
+  Qwen/Qwen3-8B:
+    context_window: 131072
     max_output_tokens: 8192
     json_mode: "prompt_only"
     vision: false
     prompt_caching: "none"
-    cost_per_1m: { input: 0.10, output: 0.40 }   # USD 占位；M07 计价消费登记缺口
+    cost_per_1m: { input: 0.5, output: 1.0 }
     latency_class: "fast"
     sse_quirks: []
     usage_fields_extra: []
-    data_residency: "global"
-  pa-core:
-    context_window: 128000
+    data_residency: "cn"
+  zai-org/GLM-5.3-Flash:
+    context_window: 131072
+    max_output_tokens: 8192
+    json_mode: "prompt_only"
+    vision: true
+    prompt_caching: "none"
+    cost_per_1m: { input: 0.8, output: 2.8 }
+    latency_class: "fast"
+    sse_quirks: []
+    usage_fields_extra: []
+    data_residency: "cn"
+  Qwen/Qwen3-Coder-30B-A3B-Instruct:
+    context_window: 131072
     max_output_tokens: 16384
     json_mode: "prompt_only"
-    vision: true                      # 视觉工具（tool.vision.*）需 vision=true 的模型
+    vision: false
     prompt_caching: "none"
-    cost_per_1m: { input: 1.00, output: 5.00 }
+    cost_per_1m: { input: 0.7, output: 2.8 }
+    latency_class: "fast"
+    sse_quirks: []
+    usage_fields_extra: []
+    data_residency: "cn"
+  deepseek-ai/DeepSeek-V4.1-Flash:
+    context_window: 131072
+    max_output_tokens: 16384
+    json_mode: "prompt_only"
+    vision: false
+    prompt_caching: "none"
+    cost_per_1m: { input: 2.0, output: 8.0 }
     latency_class: "normal"
     sse_quirks: []
     usage_fields_extra: []
-    data_residency: "global"
-  pa-max:
-    context_window: 200000
-    max_output_tokens: 32768
+    data_residency: "cn"
+  deepseek-ai/DeepSeek-V4-Pro:
+    context_window: 131072
+    max_output_tokens: 16384
     json_mode: "prompt_only"
-    vision: true
-    prompt_caching: "auto"
-    cost_per_1m: { input: 3.00, output: 15.00 }
-    latency_class: "slow"
-    sse_quirks: ["usage_in_final_frame"]
-    usage_fields_extra: ["reasoning_tokens"]
-    data_residency: "global"
+    vision: false
+    prompt_caching: "none"
+    cost_per_1m: { input: 4.5, output: 13.5 }
+    latency_class: "normal"
+    sse_quirks: []
+    usage_fields_extra: []
+    data_residency: "cn"
 
 fallback_chain:                       # 档内有序备选；仅基础设施故障生效（§3.4 C）
-  frontier: ["pa-max"]
-  standard: ["pa-core"]
-  cheap: ["pa-mini"]
+  cheap: ["Qwen/Qwen3-8B", "zai-org/GLM-5.3-Flash"]
+  standard: ["Qwen/Qwen3-Coder-30B-A3B-Instruct", "zai-org/GLM-5.3-Flash", "deepseek-ai/DeepSeek-V4.1-Flash"]
+  frontier: ["deepseek-ai/DeepSeek-V4.1-Flash", "deepseek-ai/DeepSeek-V4-Pro"]
 
-# embedding / rerank / NER 端点（§6.4 + ADR-019）：端点与密钥就绪后取消注释，
-# 装配层自动注入 M06 L2 Embedder、M10 EmbeddingPort/RerankPort（vector_available=True）
-# 与 NerPort 追加层；未配置时保持设计允许的确定性兜底 / BM25 降级（不造假）。
-# embedding_providers:
-#   emb_a:
-#     name: emb_a
-#     base_url: "https://api.provider-a.example.com/v1"
-#     api_key_ref: "env:PROVIDER_A_API_KEY"
-#     model_id: "emb-a-v3"
-#     dim: 1024
-#     cost_per_1m_tokens: 0.02
-# embedding_active: "emb_a"
+embedding_providers:
+  sf_emb:
+    name: sf_emb
+    base_url: "https://api.siliconflow.cn/v1"
+    api_key_ref: "env:SILICONFLOW_API_KEY"
+    model_id: "Qwen/Qwen3-Embedding-0.6B"
+    dim: 1024
+    cost_per_1m_tokens: 0.5
+    rerank_model_id: "Qwen/Qwen3-Reranker-0.6B"
+embedding_active: "sf_emb"

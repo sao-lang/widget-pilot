@@ -33,10 +33,10 @@ from services.control_plane.sessions.history import (
 )
 from services.guardrails.ports import Embedder, IntentClassifier, IntentGateway
 from services.guardrails.types import AttachmentView, EventPayload, ValidationResult
+from services.orchestrator.tasks.events import RedisSeqAllocator
 from services.orchestrator.validate_chain import validate_chain
 
 _KEY_CHECKPOINT: Final[str] = "checkpoint"
-_SEQ_PREFIX: Final[str] = "wp:guardrail:eventseq:"
 _DEFAULT_BUDGET_LEFT: Final[float] = float("inf")
 
 logger = logging.getLogger(__name__)
@@ -66,13 +66,17 @@ def _attachment_view(row: AttachmentRow, extracted_text: str = "") -> Attachment
 def _make_event_sink(
     client: redis.Redis,
     session_id: str,
+    allocator: RedisSeqAllocator,
     history: AgentEventHistoryPort | None = None,
 ) -> Callable[[EventPayload], None]:
     """构造事件桥接：把 M06 EventPayload 写入 M04 事件流（XADD + 历史双写）。
 
     session_id 由装配闭包按当前校验任务的会话绑定——M06 的 EventPayload 本身
     不含 session_id（判定逻辑与归属解耦），若从 payload 取会落到空 key 丢事件。
-    seq 用 Redis 原子自增（per-session），与会话事件同域，避免多 worker 序号冲突；
+    seq 经共享 ``RedisSeqAllocator``（``wp:eventseq:{session_id}`` 域，0-based）
+    分配——与主链 TypedEventEmitter / Coordinator fan-in 同域，杜绝旧独立前缀
+    ``wp:guardrail:eventseq:``（1-based）与主链同流撞号的问题（前端按 seq 去重
+    会静默丢弃 guard 事件、SSE Last-Event-ID 续传丢/重）；
     kind 直接透传（guard/routing/plan/notice/error 均属 AgentEventKind；skill 事件已删除）。
 
     M17-M20 拷问修复（2026-11-26，"链路追踪必须覆盖意图识别"）：
@@ -84,6 +88,7 @@ def _make_event_sink(
     Args:
         client: 复用的 Redis 客户端（m3：build_validator 外层建一次，避免每任务新建连接池）。
         session_id: 当前校验任务的会话标识（事件归属）。
+        allocator: 共享 seq 分配器（build_validator 构造一次，与主链同域）。
         history: 历史双写端口（生产 PgEventHistoryStore；None 为未启用形态）。
 
     Returns:
@@ -92,7 +97,7 @@ def _make_event_sink(
 
     def sink(payload: EventPayload) -> None:
         """把一条 M06 payload 转换为 AgentEvent 写入事件流 + 历史表。"""
-        seq = int(client.incr(f"{_SEQ_PREFIX}{session_id}"))
+        seq = allocator.next(session_id)
         # run() 内执行时归属真实 trace（意图/护栏阶段进全链路 trace）；run 外留空
         ctx = run_trace_context.get()
         if ctx is not None:
@@ -174,6 +179,9 @@ def build_validator(
     # m3（v1.8）：Redis 客户端建一次，所有校验任务复用（长驻 worker 避免每任务
     # 新建连接池导致 FD 堆积）。
     redis_client = redis.from_url(redis_url)
+    # 统一 seq 域（Bug2 修复）：护栏事件与主链共用 RedisSeqAllocator（wp:eventseq:），
+    # 构造一次复用（惰性连接，与 redis_client 同纪律）。
+    seq_allocator = RedisSeqAllocator(redis_url)
     # A3（v1.8）：生产留证统一由 PG 注入，源码不再保留内存兜底。
     # 能力请求审计走 capability_audit_adapter（loop 内），不在此链。
     from services.guardrails.audit_pg import PgGuardrailAuditStore
@@ -189,7 +197,7 @@ def build_validator(
         session_id = str(fields.get("session_id", ""))
         run_id = str(fields.get("run_id", ""))
         # 事件 sink 按当前会话绑定（M06 payload 不含 session_id，避免落到空 key）。
-        event_sink = _make_event_sink(redis_client, session_id, history)
+        event_sink = _make_event_sink(redis_client, session_id, seq_allocator, history)
         # grid 保持原始字符串交给 validate_chain 强制转换：它内部对非法枚举返回
         # INPUT_INVALID 确定性拒绝；装配层若先行 GridSpec() 抛 ValueError 会绕过该
         # 守卫，导致 dispatcher 走 except 不 ACK 无限重试（ conduct 铁律：确定性失败

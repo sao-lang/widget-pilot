@@ -168,10 +168,16 @@ def build_plan_trace(
 
 
 def facts_to_json(facts: PlanningFacts) -> JsonObject:
-    """PlanningFacts → 可 hash 的 JSON 对象（白名单字段）。"""
+    """PlanningFacts → 发给规划模型的 JSON（白名单字段）。
+
+    2026-11-27 真实接入修复（硅基流动实测发现）：此前只发 ``description_hash``
+    ——规划模型永远看不到要拆分的描述原文，只能输出无关占位任务（B5 实测
+    N 次全部跑偏）。规划语义必须依赖原文，hash 仅保留作审计锚点。
+    """
     return {
         "session_id": facts.session_id,
         "parent_run_id": facts.parent_run_id,
+        "original_description": facts.original_description,
         "description_hash": _sha256(facts.original_description),
         "attachments": [{"id": a.id, "role": a.role, "sha256": a.sha256} for a in facts.attachments],
         "confirmed_grid": facts.confirmed_grid.value if facts.confirmed_grid else None,

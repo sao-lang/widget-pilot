@@ -101,6 +101,21 @@ class CapabilityGuard(Protocol):
 
 
 @runtime_checkable
+class SeqAllocator(Protocol):
+    """统一事件 seq 分配器协议（2026-11-27 真实接入修复）。
+
+    会话内所有发射方（run 内核/护栏桥接/扇出）必须共用同一计数器
+    （Redis 原子 INCR），否则跨发射方撞号——前端按 seq 去重会静默丢事件。
+    生产注入 services.orchestrator.tasks.events.RedisSeqAllocator；
+    None 时 run() 回退旧 bus 内存计数（仅测试形态）。
+    """
+
+    def next(self, session_id: str) -> int:
+        """原子分配下一序号（0-based 单调）。"""
+        ...
+
+
+@runtime_checkable
 class ObjectStore(Protocol):
     """对象存储：按 key 写、按带 hash 的 ref 读。"""
 
@@ -277,3 +292,6 @@ class Deps:
     """能力加载审计（ADR-003 未完成项3）；None 时不记录（测试/无审计环境）。"""
     cost_ledger: CostLedgerPort | None = None
     """成本账本注入点（B7）；生产由 build_deps 装配，worker 据此构造 cost_sink。"""
+    seq_allocator: SeqAllocator | None = None
+    """统一 seq 分配器（2026-11-27 真实接入修复）；生产注入 RedisSeqAllocator，
+    与护栏桥接/扇出同域；None 时 run() 回退旧 bus 内存计数（仅测试形态）。"""

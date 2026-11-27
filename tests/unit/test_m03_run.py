@@ -99,8 +99,12 @@ def test_budget_exhaustion_interrupts_deterministically(
 def test_lease_released_in_finally_on_model_error(
     fake_model, checkpoint_store, idem_store, event_bus, clock, tracer, lease_provider
 ):
+    """模型错误不再裸穿透（2026-11-27 真实接入修复）：转确定性 FAILED 终态
+    （FINAL checkpoint + 成本账 + ERROR 事件），租约仍必须在 finally 释放。"""
     fake_model.set_script([CoreError.infra("MODEL_ERROR", "429")])
     deps = make_deps(fake_model, checkpoint_store, idem_store, event_bus, clock, tracer, lease_provider)
-    with pytest.raises(CoreError):
-        run("s-err", "run-err", "x", deps)
+    state = run("s-err", "run-err", "x", deps)
+    assert state.terminal is not None
+    assert state.terminal.kind.value == "FAILED"
+    assert state.terminal.reason_code == "MODEL_ERROR"
     assert lease_provider.leases[-1].released is True

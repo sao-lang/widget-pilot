@@ -64,6 +64,8 @@ def clean_infra() -> None:
         client.delete(key)
     for key in client.scan_iter(match="wp:guardrail:eventseq:*"):
         client.delete(key)
+    for key in client.scan_iter(match="wp:eventseq:*"):
+        client.delete(key)
 
 
 def test_injection_is_blocked_before_model() -> None:
@@ -332,6 +334,57 @@ def test_clarification_loop_terminates_on_grid_answer() -> None:
         },
     )
     assert third.ok is True, f"纯文本规格回答仍被拒：{third.reason_code}"
+
+
+def test_guard_events_share_main_seq_domain() -> None:
+    """统一 seq 域：guard/routing 事件与主链事件共用 wp:eventseq 计数器。
+
+    修复前护栏 sink 用独立前缀 ``wp:guardrail:eventseq:``（1-based），与主链
+    ``wp:eventseq:``（0-based，RedisSeqAllocator）必然撞号：前端按 seq 去重会
+    静默丢弃 guard 事件、SSE Last-Event-ID 续传丢/重事件。
+    修复后同一会话所有 emitting 方共享一个单调计数器：guard 事件之后主链
+    分配到的 seq 必须严格大于已有全部事件 seq。
+    """
+    import json
+
+    from services.orchestrator.tasks.events import RedisSeqAllocator
+
+    sid = "s-seq-domain"
+    validator = build_validator(PgAttachmentStore(PG_DSN).get, REDIS_URL, dsn=PG_DSN)
+    result = validator(
+        "做一个 4x4 日历控件",
+        {
+            "session_id": sid,
+            "user_id": "u-pg-test",
+            "run_id": "r-seq-domain",
+            "description": "做一个 4x4 日历控件",
+            "grid": "4x4",
+            "attachment_ids": [],
+            "clarified_grid": None,
+            "clarification_reply": "",
+        },
+    )
+    assert result.ok is True
+
+    client = redis.from_url(REDIS_URL)
+    rows = client.xrange(f"checkpoint:events:{sid}")
+    assert rows, "护栏事件未写入会话事件流"
+    # redis-py xrange 返回的 field 名可能是 str 或 bytes，兼容两种
+    event_seqs = [
+        json.loads(fields.get("data") or fields[b"data"])["seq"]
+        for _, fields in rows
+    ]
+    assert event_seqs, "事件流里没有可解析的 seq"
+
+    # 旧实现留痕：独立前缀计数器不再被使用（key 不存在）
+    assert client.get(f"wp:guardrail:eventseq:{sid}") is None
+
+    # 主链分配器（与 dispatcher 同一域）：下一个 seq 严格大于已有全部事件 seq
+    allocator = RedisSeqAllocator(REDIS_URL)
+    nxt = allocator.next(sid)
+    assert nxt > max(event_seqs), (
+        f"seq 域未统一：主链分配到 {nxt}，护栏事件已占用 {event_seqs}"
+    )
 
 
 def test_invalid_grid_is_deterministic_reject_not_exception() -> None:

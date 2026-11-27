@@ -1,0 +1,195 @@
+{
+  "dim": [
+    1024
+  ],
+  "latency_s": {
+    "p50": 0.32091639999998733,
+    "max": 0.59
+  },
+  "same_group_avg": {
+    "pass": 0.56,
+    "reject": 0.342
+  },
+  "cross_group_avg": 0.359,
+  "max_cross_per_reject_sample": {
+    "n00": 0.54,
+    "n01": 0.454,
+    "n02": 0.562,
+    "n03": 0.427,
+    "n04": 0.421,
+    "n05": 0.379,
+    "n06": 0.467,
+    "n07": 0.54,
+    "n08": 0.401,
+    "n09": 0.316
+  },
+  "threshold_hit_on_reject_samples": {},
+  "usage": {
+    "calls": 20,
+    "total_in": 212,
+    "total_out": 0,
+    "total_cny": 0.0,
+    "rows": [
+      {
+        "label": "B3:p00",
+        "model": "Qwen/Qwen3-Embedding-0.6B",
+        "in": 12,
+        "out": 0,
+        "latency_s": 0.59,
+        "cost_cny": 1e-05
+      },
+      {
+        "label": "B3:p01",
+        "model": "Qwen/Qwen3-Embedding-0.6B",
+        "in": 8,
+        "out": 0,
+        "latency_s": 0.34,
+        "cost_cny": 0.0
+      },
+      {
+        "label": "B3:p02",
+        "model": "Qwen/Qwen3-Embedding-0.6B",
+        "in": 8,
+        "out": 0,
+        "latency_s": 0.3,
+        "cost_cny": 0.0
+      },
+      {
+        "label": "B3:p03",
+        "model": "Qwen/Qwen3-Embedding-0.6B",
+        "in": 10,
+        "out": 0,
+        "latency_s": 0.31,
+        "cost_cny": 1e-05
+      },
+      {
+        "label": "B3:p04",
+        "model": "Qwen/Qwen3-Embedding-0.6B",
+        "in": 12,
+        "out": 0,
+        "latency_s": 0.31,
+        "cost_cny": 1e-05
+      },
+      {
+        "label": "B3:p05",
+        "model": "Qwen/Qwen3-Embedding-0.6B",
+        "in": 10,
+        "out": 0,
+        "latency_s": 0.44,
+        "cost_cny": 1e-05
+      },
+      {
+        "label": "B3:p06",
+        "model": "Qwen/Qwen3-Embedding-0.6B",
+        "in": 14,
+        "out": 0,
+        "latency_s": 0.36,
+        "cost_cny": 1e-05
+      },
+      {
+        "label": "B3:p07",
+        "model": "Qwen/Qwen3-Embedding-0.6B",
+        "in": 10,
+        "out": 0,
+        "latency_s": 0.28,
+        "cost_cny": 1e-05
+      },
+      {
+        "label": "B3:p08",
+        "model": "Qwen/Qwen3-Embedding-0.6B",
+        "in": 10,
+        "out": 0,
+        "latency_s": 0.34,
+        "cost_cny": 1e-05
+      },
+      {
+        "label": "B3:p09",
+        "model": "Qwen/Qwen3-Embedding-0.6B",
+        "in": 15,
+        "out": 0,
+        "latency_s": 0.3,
+        "cost_cny": 1e-05
+      },
+      {
+        "label": "B3:n00",
+        "model": "Qwen/Qwen3-Embedding-0.6B",
+        "in": 5,
+        "out": 0,
+        "latency_s": 0.35,
+        "cost_cny": 0.0
+      },
+      {
+        "label": "B3:n01",
+        "model": "Qwen/Qwen3-Embedding-0.6B",
+        "in": 8,
+        "out": 0,
+        "latency_s": 0.27,
+        "cost_cny": 0.0
+      },
+      {
+        "label": "B3:n02",
+        "model": "Qwen/Qwen3-Embedding-0.6B",
+        "in": 4,
+        "out": 0,
+        "latency_s": 0.3,
+        "cost_cny": 0.0
+      },
+      {
+        "label": "B3:n03",
+        "model": "Qwen/Qwen3-Embedding-0.6B",
+        "in": 12,
+        "out": 0,
+        "latency_s": 0.32,
+        "cost_cny": 1e-05
+      },
+      {
+        "label": "B3:n04",
+        "model": "Qwen/Qwen3-Embedding-0.6B",
+        "in": 6,
+        "out": 0,
+        "latency_s": 0.3,
+        "cost_cny": 0.0
+      },
+      {
+        "label": "B3:n05",
+        "model": "Qwen/Qwen3-Embedding-0.6B",
+        "in": 10,
+        "out": 0,
+        "latency_s": 0.36,
+        "cost_cny": 1e-05
+      },
+      {
+        "label": "B3:n06",
+        "model": "Qwen/Qwen3-Embedding-0.6B",
+        "in": 15,
+        "out": 0,
+        "latency_s": 0.28,
+        "cost_cny": 1e-05
+      },
+      {
+        "label": "B3:n07",
+        "model": "Qwen/Qwen3-Embedding-0.6B",
+        "in": 15,
+        "out": 0,
+        "latency_s": 0.35,
+        "cost_cny": 1e-05
+      },
+      {
+        "label": "B3:n08",
+        "model": "Qwen/Qwen3-Embedding-0.6B",
+        "in": 20,
+        "out": 0,
+        "latency_s": 0.4,
+        "cost_cny": 1e-05
+      },
+      {
+        "label": "B3:n09",
+        "model": "Qwen/Qwen3-Embedding-0.6B",
+        "in": 8,
+        "out": 0,
+        "latency_s": 0.3,
+        "cost_cny": 0.0
+      }
+    ]
+  }
+}

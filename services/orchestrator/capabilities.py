@@ -581,7 +581,7 @@ def register_capabilities(
     Args:
         gateway: 视觉理解用的 ModelGateway；None 表示当前环境无真实模型（降级）。
         blob_reader: 原文读取器；None 用本地路径默认实现。
-        include_code_exec: 是否注册代码执行（隔离机制未落地时生产必须 False，S4）。
+        include_code_exec: 是否注册代码执行。沙箱隔离已落地（network=none/15s 硬超时），生产默认注册，受能力白名单与沙箱门禁约束。
         include_attachments: 是否注册附件能力（无 S3 reader 时生产可关，S5）。
         derived_writer: 派生件写入端口；提供时一并注册 ADR-014 的 14 个
             多媒体工具。生产必须注入（build_deps 保证），缺省仅供不测媒体的单测。
