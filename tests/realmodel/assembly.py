@@ -53,7 +53,7 @@ def build_e2e() -> dict:
     )
     from services.orchestrator.memory.repro import ReproInputs
     from services.orchestrator.reasoning_events import ReasoningEmitter
-    from services.orchestrator.tasks.events import RedisSeqAllocator, TypedEventEmitter
+    from services.orchestrator.tasks.events import TypedEventEmitter
     from services.orchestrator.tasks.model_ports import GatewayPlanLLM
     from services.orchestrator.tasks.pg_stores import (
         PgGenerationTaskStore,
@@ -148,10 +148,28 @@ def build_e2e() -> dict:
     def _verify_bundle(bundle_id: str, user_id: str) -> bool:
         return bundle_store.get(bundle_id, user_id) is not None
 
+    # 统一 seq 域（2026-11-27）：复用 deps 注入的同一 RedisSeqAllocator 实例。
+    from services.orchestrator.reasoning_events import ReasoningEmitter
+    from services.orchestrator.tasks.events import TypedEventEmitter
+
+    if deps.seq_allocator is None:
+        raise RuntimeError("统一 seq 域缺失：build_deps 未注入 seq_allocator")
+    _seq_allocator = deps.seq_allocator
+
     def _reasoning_sink_factory(session_id: str, run_id: str) -> ReasoningEmitter:
         return ReasoningEmitter(
-            TypedEventEmitter(deps.event_bus, RedisSeqAllocator(REDIS_URL), session_id, run_id)
+            TypedEventEmitter(deps.event_bus, _seq_allocator, session_id, run_id)
         )
+
+    # ADR-021：与 worker.py 同款 LLM 兜底产物物化 sink——E2E 必须走生产闭环，
+    # 缺 sink 则 DONE+tsx 恒 FAILED NO_VERIFIED_BUNDLE（2026-11-27 E2E 诊断修复）。
+    from services.orchestrator.llm_artifact import build_llm_artifact_sink
+
+    llm_artifact_sink = build_llm_artifact_sink(
+        dsn=PG_DSN, redis_url=REDIS_URL,
+        jwt_secret=os.getenv("JWT_SECRET"),
+        model_gateway=deps.model,
+    )
 
     dispatcher = Dispatcher(
         queue=queue, deps=deps, sessions=sessions, validator=validator,
@@ -165,6 +183,7 @@ def build_e2e() -> dict:
         artifact_verifier=_verify_bundle,
         occurrence_sink=occurrence_store.append,
         reasoning_sink_factory=_reasoning_sink_factory,
+        llm_artifact_sink=llm_artifact_sink,
     )
 
     # 诊断日志：dispatcher 眼里的每次校验结论（AWAIT 误挂起排查）
@@ -206,7 +225,6 @@ def run_case(env: dict, qid: str, text: str, grid: str | None) -> dict:
     resume=1 跳过校验），模块级清理不足——按用例清空任务流与 checkpoint，
     保证 process_one 消费的正是本例刚入队的任务。
     """
-    import itertools
     import json
     import time as _t
 
@@ -241,9 +259,15 @@ def run_case(env: dict, qid: str, text: str, grid: str | None) -> dict:
             seqs.append(json.loads(data)["seq"])
         except Exception as exc:  # noqa: BLE001 - 非 JSON 帧跳过（调试留痕）
             print(f"[e2e] non-json frame: {exc}")
-    # 契约口径：seq 单调严格递增即合格（去重/续传只依赖单调）；缺口来自
-    # 「分配早于发送」——失败迭代的已分配 seq 无对应事件（2026-11-27 实测记录）。
-    seq_monotonic = all(b > a for a, b in itertools.pairwise(seqs)) and len(seqs) == len(set(seqs))
+    # 契约口径（2026-11-27 统一 seq 域根治后修正）：seq 无撞号 + 无断裂即合格。
+    # xadd 物理顺序允许非单调——checkpoint 的 seq 在迭代开头预占（供 span 对齐），
+    # 护栏/重投等外部 emit 端在模型调用窗口内 INCR+xadd，物理上先于 checkpoint；
+    # seq 是权威排序键（SSE 续传/前端按 seq 排序），物理顺序不是契约。旧断言把
+    # "物理单调"当"无撞号"的近似，与旧实现的双域撞号一并淘汰。
+    seq_ok = (
+        len(seqs) == len(set(seqs))
+        and (not seqs or sorted(seqs) == list(range(min(seqs), min(seqs) + len(seqs))))
+    )
     ledger_rows = env["cost_ledger"].entries_for_session(sid)
     ledger = {}
     if ledger_rows:
@@ -257,7 +281,7 @@ def run_case(env: dict, qid: str, text: str, grid: str | None) -> dict:
         "final_state": final.state.value if hasattr(final.state, "value") else str(final.state),
         "reason_code": str(final.reason_code) if final.reason_code else None,
         "duration_s": duration,
-        "events": len(seqs), "seq_contiguous": seq_monotonic,
+        "events": len(seqs), "seq_contiguous": seq_ok,
         "cost_ledger_rows": len(ledger_rows), "cost": ledger,
         "bundle_ref": bundle,
         "bundle_verified": bool(bundle) and env["bundle_store"].get(bundle, "u-real") is not None,

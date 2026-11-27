@@ -29,7 +29,7 @@ SYSTEM_CONTRACT_TEXT = (
     "需用户澄清：{\"signal\":\"ASK_USER\",\"question\":\"<问题>\"}；"
     "信息不足：{\"signal\":\"AWAIT_INPUT\",\"reason\":\"SPEC_MISSING\"}；"
     "无法完成：{\"signal\":\"FAILED\",\"reason\":\"<原因>\"}。"
-    "TSX 必须自包含可独立渲染。"
+    "TSX 必须是完整合法的 React 组件：以 import 语句开头，默认导出名为 Widget 的函数组件，根节点按 grid 渲染。"
 )
 """系统契约槽正文（ADR-021 显式 JSON 信封输出契约）：版本化静态文本，caching 前缀最稳定段。
 

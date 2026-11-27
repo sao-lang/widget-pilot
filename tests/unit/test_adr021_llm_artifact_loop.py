@@ -77,7 +77,7 @@ def test_system_contract_text_is_json_envelope_contract() -> None:
     assert '"signal":"DONE"' in SYSTEM_CONTRACT_TEXT
     assert '"tsx"' in SYSTEM_CONTRACT_TEXT
     assert "禁止 markdown 围栏" in SYSTEM_CONTRACT_TEXT
-    assert "自包含可独立渲染" in SYSTEM_CONTRACT_TEXT
+    assert "默认导出" in SYSTEM_CONTRACT_TEXT
     assert "ASK_USER" in SYSTEM_CONTRACT_TEXT
     assert "AWAIT_INPUT" in SYSTEM_CONTRACT_TEXT
 

@@ -124,6 +124,39 @@ export function apiPost<T>(path: string, body?: unknown): Promise<T> {
   });
 }
 
+/**
+ * 文本响应读取（2026-11-27 控件墙产物内容下发）：带鉴权取非 JSON 响应体。
+ * 401 与 apiFetch 同语义清登录态；非 2xx 抛 ApiError（无信封可解，按状态码构造）。
+ */
+export async function apiFetchText(path: string): Promise<string> {
+  const token = getToken();
+  const headers = new Headers();
+  if (token !== null && token !== "") {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+  const resp = await fetch(path, { headers });
+  if (resp.status === 401) {
+    clearTokens();
+    throw new ApiError({
+      code: "UNAUTHORIZED",
+      message: "登录已失效，请重新登录",
+      traceId: "",
+      retryable: false,
+      status: 401,
+    });
+  }
+  if (!resp.ok) {
+    throw new ApiError({
+      code: "MODEL_ERROR",
+      message: `HTTP ${resp.status}`,
+      traceId: "",
+      retryable: false,
+      status: resp.status,
+    });
+  }
+  return resp.text();
+}
+
 /** 判定是否为记录形状（局部工具，供响应体防御性读取）。 */
 export function asRecord(v: unknown): Record<string, unknown> | null {
   return isRecord(v) ? v : null;

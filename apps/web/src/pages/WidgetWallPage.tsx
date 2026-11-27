@@ -25,7 +25,7 @@ import {
 import { QueryClient, QueryClientProvider, useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
-import { asRecord, ApiError, apiFetch, apiPost } from "../lib/apiClient.ts";
+import { asRecord, ApiError, apiFetch, apiFetchText, apiPost } from "../lib/apiClient.ts";
 import { ErrorBoundary } from "../lib/errorBoundary.tsx";
 import { track, type TelemetryContext } from "../lib/perf.ts";
 import { gridToPx } from "./gridToPx.ts";
@@ -202,7 +202,20 @@ function WidgetFrame({ bundleId, preview }: WidgetFrameProps) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const [status, setStatus] = useState<FrameStatus>("loading");
   const [widgetErr, setWidgetErr] = useState({ code: "", message: "" });
-  const doc = buildWidgetDoc(preview.srcdocRef, preview.csp);
+  // 2026-11-27 产物内容下发：srcdocRef 是对象存储 key（非 HTML 文档）时，
+  // 经 GET /api/bundles/{id}/content 取真实自包含 HTML（compiled.js 内联）。
+  const isHtmlDoc = looksLikeHtmlDoc(preview.srcdocRef);
+  const contentQuery = useQuery({
+    queryKey: ["widget-doc", bundleId],
+    queryFn: () => apiFetchText(`/api/bundles/${bundleId}/content`),
+    enabled: !isHtmlDoc,
+    staleTime: 5 * 60 * 1000,
+  });
+  const doc = isHtmlDoc
+    ? buildWidgetDoc(preview.srcdocRef, preview.csp)
+    : contentQuery.data !== undefined
+      ? buildWidgetDoc(contentQuery.data, preview.csp)
+      : "";
   const px = safePx(preview.grid === "" ? "2x2" : preview.grid);
 
   useEffect(() => {

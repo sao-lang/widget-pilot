@@ -208,9 +208,19 @@ def build_llm_artifact_sink(
                     validation.reason_code, rework_llm,
                 )
                 return None
+            # 2026-11-27 真实 E2E 修复：重验必须用返工 spec **重渲染**的 TSX
+            # （与确定性通道 gate 同构），而不是把原始 tsx 原样重验——否则
+            # 返工永远命中同一 GUARD_OUTPUT_HIT，白做一次模型调用。
+            from services.deterministic.compiler import (
+                assert_tsx_contract_ok,
+                render_tsx,
+            )
+
+            rework_tsx = render_tsx(candidate)
+            assert_tsx_contract_ok(candidate, rework_tsx)
             # 重验一次：source_key 不同 → source_ref 不同 → 不命中全局结果缓存。
             revalidated, rework_ref = _gate(
-                candidate, tsx, f"code/{session_id}/{run_id}/llm.rework.tsx",
+                candidate, rework_tsx, f"code/{session_id}/{run_id}/llm.rework.tsx",
                 session_id=session_id, run_id=run_id, pipeline=pipeline,
             )
             if not is_validation_passed(revalidated):

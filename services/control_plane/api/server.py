@@ -313,8 +313,15 @@ def create_app(
     CurrentUser = Depends(current_user)
 
     # M09 bundles 端点（成包产物管理；None 时不部署该能力）。
+    # content_reader：产物内容下发（控件墙 iframe 渲染）用真实对象存储；
+    # 读取失败由端点内 404/503 诚实降级。
     if bundle_service is not None:
-        register_bundle_routes(app, bundle_service, current_user)
+        from services.control_plane.attachments.s3_store import S3ObjectStore
+
+        register_bundle_routes(
+            app, bundle_service, current_user,
+            content_reader=S3ObjectStore().get_raw,
+        )
     # M11 治理端点（kill switch / 告警；None 时不部署该能力）。
     if governance_stores is not None:
         register_governance_routes(

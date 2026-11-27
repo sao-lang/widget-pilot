@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import cast
+from typing import Any, cast
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, HTTPException, Query
@@ -58,6 +58,7 @@ def register_bundle_routes(
     app: FastAPI,
     service: BundleService,
     current_user: Callable[[str | None], UserRow],
+    content_reader: Callable[[str], bytes | None] | None = None,
 ) -> None:
     """把 bundles 端点挂到 app（current_user 为 create_app 内的 JWT 鉴权闭包）。
 
@@ -65,6 +66,9 @@ def register_bundle_routes(
         app: FastAPI 实例。
         service: 已注入真实依赖的 BundleService。
         current_user: JWT 鉴权依赖函数（Header 注入由 FastAPI 闭包处理）。
+        content_reader: 对象存储原始读取端口（2026-11-27 浏览器冒烟补齐：
+            ``GET /api/bundles/{id}/content`` 产物内容下发，前端 iframe srcdoc
+            渲染依赖它）；None 时该端点返回 503（部署形态诚实降级，非造假）。
     """
     CurrentUser = Depends(current_user)
 
@@ -74,8 +78,12 @@ def register_bundle_routes(
         state: str | None = Query(default=None),
         limit: int = Query(default=50, ge=1, le=200),
     ) -> ApiEnvelope:
-        """列出本人产物（按 user_id 隔离）。"""
-        items = service.list_bundles(user.id, state, limit)
+        """列出本人产物（按 user_id 隔离）。
+
+        2026-11-27 真实浏览器冒烟修复：前端控件墙以 ``state=``（空串）表示
+        「全部」，API 必须把空串归一为 None（不过滤），否则墙恒为空。
+        """
+        items = service.list_bundles(user.id, (state.strip() or None) if state else None, limit)
         return _ok(cast(JsonValue, {"items": items, "next_cursor": ""}))
 
     @app.get("/api/bundles/{bundle_id}")
@@ -151,6 +159,55 @@ def register_bundle_routes(
             return _ok(service.preview(bundle_id, user.id))
         except BundleError as exc:
             raise _handle(exc) from exc
+
+    @app.get("/api/bundles/{bundle_id}/content")
+    def bundle_content(bundle_id: str, user: UserRow = CurrentUser) -> Any:
+        """产物内容下发（2026-11-27 浏览器冒烟补齐的未完成功能）。
+
+        把 ``compiled.content_ref`` 指向的 compiled.js（esbuild IIFE，自挂载
+        ``#root``）读出并包成自包含 HTML 文档（CSP 以 meta 注入，与前端
+        buildWidgetDoc 同构），供控件墙 iframe srcdoc 直接渲染。
+        """
+        from fastapi import Response
+
+        from services.control_plane.bundles.runtime import build_csp
+
+        if content_reader is None:
+            raise HTTPException(
+                503, {"code": "CONTENT_UNAVAILABLE", "message": "对象存储未挂载"}
+            )
+        try:
+            bundle = service.get(bundle_id, user.id)
+        except BundleError as exc:
+            raise _handle(exc) from exc
+        compiled = bundle.get("compiled")
+        if not isinstance(compiled, dict):
+            raise HTTPException(404, {"code": "NO_COMPILED", "message": "产物无编译件"})
+        key = str(compiled.get("content_ref", ""))
+        if key == "":
+            raise HTTPException(404, {"code": "NO_COMPILED", "message": "产物无编译件"})
+        js = content_reader(key)
+        if js is None:
+            raise HTTPException(404, {"code": "NO_COMPILED", "message": "产物内容不存在"})
+        # 内联防早闭合：esbuild 产物按字符串语义转义 "</script"（"\/" 等价 "/"）。
+        safe_js = js.decode("utf-8", errors="strict").replace("</script", "<\\/script")
+        meta = f'<meta http-equiv="Content-Security-Policy" content="{build_csp()}">'
+        # 2026-11-27 浏览器冒烟补齐：全仓此前没有任何 widget:ready 生产者
+        # （桥接契约与前端监听俱在，发送方缺失）——harness 在挂载完成后按
+        # BRIDGE_MESSAGES 契约上报 ready，前端 render_timeout 熔断据此解除。
+        grid = str((bundle.get("manifest") or {}).get("grid", "2x2"))
+        ready_js = (
+            "window.addEventListener('load',function(){"
+            f"parent.postMessage({{kind:'widget:ready',bundle_id:'{bundle_id}',grid:'{grid}'}},'*');"
+            "});"
+        )
+        html = (
+            "<!doctype html><html><head>" + meta + "</head>"
+            '<body style="margin:0"><div id="root"></div>'
+            "<script>" + safe_js + "</script>"
+            "<script>" + ready_js + "</script></body></html>"
+        )
+        return Response(html, media_type="text/html; charset=utf-8")
 
     @app.get("/api/bundles/{bundle_id}/evidence")
     def evidence_bundle(bundle_id: str, user: UserRow = CurrentUser) -> ApiEnvelope:
