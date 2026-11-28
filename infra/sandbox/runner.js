@@ -48,6 +48,32 @@ async function compileTsx(source) {
     "}));",
   ].join('\n');
   fs.writeFileSync('/tmp/entry.jsx', entry, 'utf8');
+  // @widget/bridge 模块桩（审计 2026-11-28 实测）：系统契约允许
+  // `import ... from "@widget/bridge"`，沙箱必须兑现该承诺——否则模型照契约
+  // 写 import 时 esbuild Could not resolve，必挂（此前通过纯靠模型碰巧用全局
+  // bridge.call）。桩延迟取 window.bridge（import 先于挂载，调用时才解析），
+  // 与 worker 注入的全局同源，capability_request 事件口径不变。
+  const bridgeStubDir = '/tmp/node_modules/@widget/bridge';
+  fs.mkdirSync(bridgeStubDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(bridgeStubDir, 'package.json'),
+    JSON.stringify({ name: '@widget/bridge', version: '1.0.0', main: 'index.js' }),
+  );
+  fs.writeFileSync(
+    path.join(bridgeStubDir, 'index.js'),
+    [
+      "function getBridge() {",
+      "  const b = (typeof window !== 'undefined' && window.bridge)",
+      "    || (typeof globalThis !== 'undefined' && globalThis.bridge);",
+      "  if (!b) throw new Error('bridge unavailable before mount');",
+      "  return b;",
+      "}",
+      "function call() { return getBridge().call.apply(null, arguments); }",
+      "module.exports = { call, bridge: { call }, default: { call } };",
+      "",
+    ].join('\n'),
+    'utf8',
+  );
   const built = await esbuild.build({
     absWorkingDir: '/tmp',
     entryPoints: ['/tmp/entry.jsx'],
@@ -56,7 +82,7 @@ async function compileTsx(source) {
     platform: 'browser',
     format: 'iife',
     write: false,
-    nodePaths: [path.join(APP_DIR, 'node_modules')],
+    nodePaths: ['/tmp/node_modules', path.join(APP_DIR, 'node_modules')],
     define: { 'process.env.NODE_ENV': '"development"' },
     logLevel: 'silent',
   });

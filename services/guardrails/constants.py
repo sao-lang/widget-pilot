@@ -53,12 +53,13 @@ def is_modify_intent(text: str) -> bool:
 AESTHETIC_WORDS: re.Pattern[str] = re.compile(
     r"好看|漂亮|清新|高级|可爱|美观|精美|极简|风格|配色|色调|深色|浅色|主题"
     r"|放大|缩小|变大|变小|加粗|居中|对齐|间距|紧凑|留白"
+    r"|别太大|别太小|大一点|小一点|大一些|小一些"
 )
 CONTENT_WORDS: re.Pattern[str] = re.compile(
     r"显示|展示|包含|列出|呈现|展示出|内容"
 )
 PURPOSE_WORDS: re.Pattern[str] = re.compile(
-    r"底图|背景|数据|识别|OCR|提取|配置|规格|素材|截图|片段"
+    r"底图|背景|数据|识别|OCR|提取|配置|规格|素材|截图|片段|样式|风格|说明|文档|参考"
 )
 
 # 数据/功能特征 → 能力提示（信息简报给模型的声明建议；声明即调用，由门禁复核）

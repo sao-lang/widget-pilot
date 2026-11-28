@@ -369,3 +369,169 @@ def test_modify_target_without_readable_source_degrades_honestly() -> None:
         text = render_interp_context(ctx)
         assert "当前源码不可读" in text
         assert "```tsx" not in text
+
+
+def _register_readonly_tools(blob: bytes) -> None:
+    """测试专用：幂等注册只读附件工具（REGISTRY 冻结时先解冻）。"""
+    from packages.agent_core.tools.registry import unfreeze_registry
+    from services.orchestrator.capabilities import register_capabilities
+
+    unfreeze_registry()
+    register_capabilities(
+        derived_writer=lambda k, n, d: f"derived/{n}#sha256:{'b' * 64}",
+        blob_reader=lambda ref: blob,
+    )
+
+
+# ---------- 审计批次：7 类特殊场景行为锁定 ----------
+
+def test_cancel_variants_route_to_cancel_clarification() -> None:
+    """裸取消/先别做了/撤销刚才的修改 → 确定性取消反问（绝不进生成简报）。"""
+    for desc in ("取消", "先别做了，改天再说", "撤销刚才的修改"):
+        result = run_deterministic(desc, user_id="u1", session_id="sess")
+        assert result["branch"] == "clarification", (desc, result["branch"])
+        assert result["question_kind"] == "cancel", (desc, result["question_kind"])
+        assert result["interp_context"] is None
+
+
+def test_compound_cancel_then_generate_routes_to_generation() -> None:
+    """「取消刚才那个，然后做一个 2x2 时钟」→ 生成简报（取消从句不翻主句，S3）。"""
+    result = run_deterministic("取消刚才那个，然后做一个 2x2 时钟", user_id="u1", session_id="sess")
+    assert result["branch"] == "prepared"
+    ctx = cast(JsonObject, result["interp_context"])
+    assert ctx["task_type"] == "generate"
+    reqs = cast(list[JsonObject], ctx["requirements"])
+    assert any("取消" in str(r.get("text", "")) for r in reqs)  # 取消诉求留痕
+
+
+def test_cancel_button_is_not_a_cancel_intent() -> None:
+    """「把取消按钮改成红色」的"取消"是控件特征——不翻取消意图。"""
+    from services.guardrails.interpreter.rule import RuleInterpreter
+
+    result = RuleInterpreter().interpret("把取消按钮改成红色", (), {})
+    assert not (result.instances and result.instances[0].intent_id == "WIDGET_CANCEL")
+
+
+def test_text_css_json_attachments_get_semantic_purpose_and_parse() -> None:
+    """CSS/JSON 附件：mime 语义用途 + text.parse 正常解析（不再 degraded）。"""
+    from packages.agent_core.tools.invoke import load as load_capability
+
+    _register_readonly_tools(b".card { background: #eef; }")
+
+    class _Att:
+        def __init__(self, aid: str, mime: str) -> None:
+            self.id, self.kind, self.mime = aid, "text", mime
+            self.source_ref = f"att/f.{aid}#sha256:{'a' * 64}"
+            self.insight_ref = ""
+
+    result = run_deterministic(
+        "按我上传的样式文件做一个 2x2 天气卡片，风格照着文件来",
+        user_id="u1", session_id="sess", load_fn=load_capability,
+        attachments=(_Att("css1", "text/css"),),
+    )
+    ctx = cast(JsonObject, result["interp_context"])
+    att = cast(JsonObject, (cast(list[JsonObject], ctx["attachments"]))[0])
+    assert "样式" in str(att["purpose"])
+    outputs = cast(list[object], att["outputs"])
+    assert outputs and '"degraded": true' not in str(outputs[0]), "text.parse 不得降级"
+
+
+def test_oversize_image_gets_honest_note() -> None:
+    """图片超尺寸未能内联 → 简报如实标注（沙箱无网络，禁止编造 data URL）。"""
+
+    class _Img:
+        def __init__(self) -> None:
+            self.id, self.kind, self.mime = "big1", "image", "image/png"
+            self.source_ref = f"att/huge.png#sha256:{'a' * 64}"
+            self.insight_ref = ""
+
+    result = run_deterministic(
+        "用这张图作为 2x2 卡片底图", user_id="u1", session_id="sess",
+        attachments=(_Img(),),
+        asset_reader=lambda ref: b"\x89PNG" + b"x" * 100_000,
+    )
+    ctx = cast(JsonObject, result["interp_context"])
+    att = cast(JsonObject, (cast(list[JsonObject], ctx["attachments"]))[0])
+    assert att["placeholder"] == ""
+    assert "未能内联" in str(att["note"]) and "不要编造" in str(att["note"])
+    text = render_interp_context(ctx)
+    assert "无法以此出像素" in text
+
+
+def test_ordinal_image_purposes_assigned() -> None:
+    """「用第一张图做底图，第二张图放头像」→ 序数用途逐图落位。"""
+    class _Img:
+        def __init__(self, aid: str) -> None:
+            self.id, self.kind, self.mime = aid, "image", "image/png"
+            self.source_ref = ""
+            self.insight_ref = ""
+
+    result = run_deterministic(
+        "用第一张图做底图，第二张图放头像，做一个 4x2 个人卡片",
+        user_id="u1", session_id="sess", attachments=(_Img("p1"), _Img("p2")),
+    )
+    ctx = cast(JsonObject, result["interp_context"])
+    purposes = {
+        a["id"]: a["purpose"]
+        for a in cast(list[JsonObject], ctx["attachments"])
+    }
+    assert purposes["p1"] == "底图" and purposes["p2"] == "头像"
+
+
+def test_spec_grid_backfilled_from_text_attachment() -> None:
+    """规格写在文本附件里（default_grid: 2x2）→ 缺 grid 先回填，不再追问。"""
+    from packages.agent_core.tools.invoke import load as load_capability
+
+    spec = "控件类型: 时钟\n默认规格(default grid): 2x2\n功能: 24小时制、星期、倒计时".encode()
+    _register_readonly_tools(spec)
+
+    class _Att:
+        def __init__(self) -> None:
+            self.id, self.kind, self.mime = "spec1", "text", "text/plain"
+            self.source_ref = f"att/spec.txt#sha256:{'a' * 64}"
+            self.insight_ref = ""
+
+    result = run_deterministic(
+        "按我上传的说明文件做一个控件，都按文件里的来",
+        user_id="u1", session_id="sess", load_fn=load_capability,
+        attachments=(_Att(),),
+    )
+    assert result["branch"] == "prepared", "规格在文件里不应追问 grid"
+    ctx = cast(JsonObject, result["interp_context"])
+    inst = cast(JsonObject, (cast(list[JsonObject], ctx["instances"]))[0])
+    assert inst["grid"] == "2x2"
+
+
+def test_data_row_grid_literal_does_not_hijack_intent() -> None:
+    """附件数据行里恰好出现 "4x4"（无规格语境词）→ 不得回填，照常追问。"""
+    from packages.agent_core.tools.invoke import load as load_capability
+
+    _register_readonly_tools(b"4x4,10\n2x2,8\n")
+
+    class _Att:
+        def __init__(self) -> None:
+            self.id, self.kind, self.mime = "d1", "text", "text/plain"
+            self.source_ref = f"att/d.txt#sha256:{'a' * 64}"
+            self.insight_ref = ""
+
+    result = run_deterministic(
+        "用上传的数据做一个折线图控件", user_id="u1", session_id="sess",
+        load_fn=load_capability, attachments=(_Att(),),
+    )
+    assert result["branch"] == "clarification"
+    assert result["question_kind"] == "slot"
+
+
+def test_modify_all_scope_word_asks_instead_of_silent_single() -> None:
+    """「把两个日历都改成 4x4」→ 多目标诚实反问（不静默只改一个）。"""
+    bundles = [
+        {"bundle_id": "b1", "created_at": "2026-11-28T10:00:00", "spec": {"intent": "日历", "grid": "2x2"}},
+        {"bundle_id": "b2", "created_at": "2026-11-28T11:00:00", "spec": {"intent": "日历", "grid": "3x3"}},
+    ]
+    result = run_deterministic(
+        "把两个日历都改成 4x4", user_id="u1", session_id="sess",
+        target_store=_TargetStore(bundles),
+    )
+    assert result["branch"] == "clarification"
+    assert result["question_kind"] == "target"
+    assert result["target_choices"] and len(result["target_choices"]) == 2

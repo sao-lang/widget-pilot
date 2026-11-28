@@ -466,9 +466,14 @@ def _make_media_handler(
     reader: Callable[[str], bytes],
     writer: DerivedWriter,
     fn: Callable[..., MediaResult],
-    arg_names: tuple[str, ...] = (),
+    arg_names: tuple[str | tuple[str, str], ...] = (),
 ) -> Callable[[BaseModel], str]:
-    """把处理函数包装成能力 handler（只从 args 取显式字段）。"""
+    """把处理函数包装成能力 handler（只从 args 取显式字段）。
+
+    ``arg_names`` 元素为字段名，或 ``(pydantic字段, 函数形参)`` 改名对——
+    实测教训：TextParseArgs.format → parse_text(fmt) 形参名不同，直接转发
+    `format=` 会 TypeError 导致所有文本附件解析降级（审计 A 批次发现）。
+    """
 
     def handler(args: BaseModel) -> str:
         source_ref = str(args.model_dump().get("source_ref", ""))
@@ -476,7 +481,13 @@ def _make_media_handler(
         if not sep or not digest:
             raise ValueError("attachment ref missing sha256 hash")
         raw = reader(source_ref)
-        kwargs = {name: getattr(args, name) for name in arg_names}
+        kwargs: dict[str, object] = {}
+        for name in arg_names:
+            if isinstance(name, tuple):
+                field, param = name
+                kwargs[param] = getattr(args, field)
+            else:
+                kwargs[name] = getattr(args, name)
         result = fn(raw, **kwargs)
         refs: dict[str, str] = {}
         for item in result.derived:
@@ -691,7 +702,7 @@ def _register_media_capabilities(
         ),
         (
             "tool.text.parse", "CSV/JSON 严格解析为行", "args.text.parse", 60, TextParseArgs,
-            _make_media_handler(reader, writer, parse_text, ("format",)),
+            _make_media_handler(reader, writer, parse_text, (("format", "fmt"),)),
         ),
         (
             "tool.text.stats", "字数/行数/编码统计", "args.text.stats", 40, TextStatsArgs,

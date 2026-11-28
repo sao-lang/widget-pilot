@@ -102,7 +102,9 @@ _WIDGET_OBJECT = re.compile(
 # （ADR-024 N4 单一事实源，与 validate_chain.is_modify_intent 共用）；继续/取消仍为
 # 解释器局部词族。顺序敏感：取消 > 继续 > 修改 > 默认生成（「取消生成」不能被「生成」抢先）。
 _LOCAL_INTENT_CONTINUE = re.compile(r"继续|接着|接着做|续做")
-_LOCAL_INTENT_CANCEL = re.compile(r"取消|撤销|不做了|停掉|终止")
+_LOCAL_INTENT_CANCEL = re.compile(
+    r"取消(?!按钮|键|栏)|撤销|不做了|别做了|先别做|先不做了|停掉|终止"
+)
 
 
 # ADR-020 D3：显式槽位信号（结构化反问采集）。
@@ -156,6 +158,13 @@ def _explicit_slots(description: str) -> dict[str, str]:
                 prefix = description[:description.find(sentence) + match.start()]
                 if re.search(r"(?:第|这|那|那样|那个|这些|那些)\s*$", prefix):
                     continue
+            # attachment_purpose 额外校验（审计 B 批次）：捕获跨度太小会吃进
+            # 「文件做一个→一个」这类量词噪声——用途值必须含用途语义词。
+            if name == "attachment_purpose" and not re.search(
+                r"底图|背景|头像|图标|封面|装饰|水印|参考|素材|数据|样式|配置|规格|来源|内容|信息",
+                value,
+            ):
+                continue
             out[name] = value
             break
     return out
@@ -186,15 +195,18 @@ def _intent_category(description: str) -> str:
     main_sentences = [s for s in sentences if is_main(s)]
     ordered = sorted(sentences, key=lambda s: (not is_main(s), sentences.index(s)))
     for sentence in ordered:
-        if is_modify_intent(sentence):
-            return "WIDGET_MODIFY"
-        if _LOCAL_INTENT_CONTINUE.search(sentence):
-            return "WIDGET_CONTINUE"
+        # 取消先于修改（审计 A4）：「撤销刚才的修改」的宾语"修改"是取消对象
+        # 而非意图动词——modify 词表会抢先误判。取消词带按钮名词负向断言
+        # （「把取消按钮改成红色」的"取消"是控件特征，不翻意图）。
         if _LOCAL_INTENT_CANCEL.search(sentence):
             # 取消词若出现在从句、而主句本身是生成请求，不翻主句（S3）
             if main_sentences and sentence not in main_sentences:
                 continue
             return "WIDGET_CANCEL"
+        if is_modify_intent(sentence):
+            return "WIDGET_MODIFY"
+        if _LOCAL_INTENT_CONTINUE.search(sentence):
+            return "WIDGET_CONTINUE"
     if main_sentences:
         return "WIDGET_GENERATION"
     # 无分句意图时，整句兜底（保持纯取消句可达）
@@ -230,6 +242,34 @@ class RuleInterpreter:
         self.attachment_tools = attachment_tools
         self.capability_load_fn = capability_load_fn
 
+    @staticmethod
+    def _grid_from_attachment(attachment_slots: dict[str, object]) -> str:
+        """文本附件解析内容 → grid 回填（E 类审计：规格写在文件里）。
+
+        只在规格语境词（规格/grid/尺寸/网格/行列/default）邻近处认 grid——
+        防附件数据行里恰好出现 "4x4" 之类字面量劫持意图。找不到返回空串
+        （照常追问，不猜）。
+        """
+        from services.guardrails.constants import GRID_HINT_PATTERNS
+
+        outputs = attachment_slots.get("chain_outputs")
+        # 文本解析输出匹配（handler 名两形态：tool.text.parse / TextParseProcessor）
+        texts = [
+            t for t in (outputs or [])
+            if isinstance(t, str) and "parse" in t.lower() and "text" in t.lower()
+        ] if isinstance(outputs, list) else []
+        if not texts:
+            return ""
+        joined = " ".join(texts)[:6000]
+        for pat, spec in GRID_HINT_PATTERNS:
+            for m in re.finditer(pat, joined):
+                prefix = joined[max(0, m.start() - 28):m.start()]
+                if re.search(
+                    r"规格|grid|尺寸|网格|行列|default|默认|layout", prefix, re.IGNORECASE
+                ):
+                    return str(getattr(spec, "value", spec)).lower()
+        return ""
+
     def interpret(self, description: str, attachments=(), fields=None) -> InterpretResult:
         fields = fields or {}
         grids, datas, anchors = _grids(description), _datas(description), _anchors(description)
@@ -256,7 +296,6 @@ class RuleInterpreter:
                     chain_outputs.append(text)
                     chain_by_attachment.setdefault(step.attachment_id, []).append(text)
                 for text in result.outputs:
-                    chain_outputs.append(text)
                     try:
                         payload = json.loads(text)
                         if isinstance(payload, dict):
@@ -320,7 +359,10 @@ class RuleInterpreter:
         if modify_family or cancel_intent:
             # 必须指向控件产物名词（S1 防线保留）："取消桌面的订单"/"调整会议安排"
             # 这类非控件请求不放行；grid 不再强制（规格继承目标 bundle）。
-            if not has_widget_object:
+            # 取消例外（审计 A 批次）：裸「取消」「先别做了」「撤销刚才的修改」
+            # 没有控件名词也是真取消——落进 LLM 生成简报才是错误行为；
+            # 目标不明由 channel 取消分支的反问兜住。
+            if not has_widget_object and not cancel_intent:
                 return InterpretResult(kind="clarification", question_kind="intent",
                                        missing_slots=("intent",), layer_used=LayerUsed.RULE)
         elif not anchors or not any(
@@ -330,6 +372,13 @@ class RuleInterpreter:
                                    missing_slots=("intent",), layer_used=LayerUsed.RULE)
 
         # 缺 grid：统一追问，不降级模型；修改/取消族除外（规格继承目标 bundle）。
+        # E 类例外（审计）：规格写在文本附件里（txt/json 的 default_grid 等）——
+        # 先用已解析的附件内容回填，仍缺才追问。回填要求 grid 出现在规格语境词
+        # 附近，防附件数据行里的 "4x4"（尺寸数据）劫持用户意图。
+        if not grids and not (modify_family or cancel_intent):
+            backfill = self._grid_from_attachment(attachment_slots)
+            if backfill:
+                grids = [(max(description.find(backfill), 0), backfill)]
         if not grids and not (modify_family or cancel_intent):
             return InterpretResult(kind="clarification", question_kind="slot",
                                    missing_slots=("grid",), layer_used=LayerUsed.RULE)

@@ -339,12 +339,26 @@ def test_real_interpreter_modify_description_has_data_slot() -> None:
 
 
 def test_non_widget_object_not_compiled_under_modify_gate() -> None:
-    """S1：非控件请求（取消订单/调整会议）不因 grid+host 被误编译。"""
+    """S1：非控件请求（取消订单/调整会议）绝不进入生成简报。
+
+    2026-11-28 语义升级（审计 A 批次）：裸取消/非控件名词的取消不再被门槛
+    拒进 LLM 生成简报（那是更糟的错误行为）——统一走确定性取消反问，让用户
+    明确要取消哪个控件；绝不生成、绝不修改。
+    """
+    from services.deterministic.channel import run_deterministic
     from services.guardrails.interpreter.rule import RuleInterpreter
 
     for desc in ("取消 2x2 桌面的订单", "调整 2x2 桌面的会议安排"):
         result = RuleInterpreter().interpret(desc, (), {})
-        assert result.kind != "compiled", (desc, result.kind)
+        # 解释器层：调整/会议 安排仍不 compiled（modify 门要求控件名词）；
+        # 取消订单 → WIDGET_CANCEL compiled（channel 反问兜住）。
+        if "取消" in desc:
+            assert result.instances and result.instances[0].intent_id == "WIDGET_CANCEL"
+            channel = run_deterministic(desc, user_id="u1", session_id="sess")
+            assert channel["branch"] == "clarification"
+            assert channel["question_kind"] == "cancel"
+        else:
+            assert result.kind != "compiled", (desc, result.kind)
 
 
 # ---------- P2 复审 Round2 NB1/N1 收敛 ----------

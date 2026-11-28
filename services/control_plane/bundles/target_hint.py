@@ -44,6 +44,10 @@ def parse_target_hint(description: str) -> dict[str, str | int]:
             ordinal = _CN_DIGITS.get(raw, 0)
         if ordinal > 0:
             return {"method": "ordinal", "ordinal": ordinal}
+    # NB2（审计 G 批次）：「把两个日历都改成 4x4」——范围词优先于 host/last，
+    # 否则静默退化为 last 只改一个（用户要的是全部， silently 改错一半）。
+    if re.search(r"都|全部|所有|统统|一并", description):
+        return {"method": "all"}
     for host in _HOSTS:
         if host in description:
             return {"method": "by_host", "host": host}

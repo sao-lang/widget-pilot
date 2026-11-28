@@ -244,6 +244,55 @@ _PURPOSE_KINDS: tuple[tuple[str, str], ...] = (
 # 旧版 TSX 中物化写死的图片 data URL（还原成占位符用；非此形态不动）
 _DATA_URL_RE = re.compile(r"data:image/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+")
 
+# mime → 用途默认（审计 B 批次：CSS/JSON 等结构化文本不该笼统标"文本内容"）
+_MIME_PURPOSE: dict[str, str] = {
+    "text/css": "样式表参考（可提取其中的颜色/圆角/渐变等样式规则用于生成）",
+    "application/json": "配置数据（结构化键值，可直接作为控件的数据源）",
+    "text/html": "页面结构参考",
+    "application/javascript": "逻辑参考",
+}
+
+_ORDINAL_CN = {"一": 1, "两": 2, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6}
+# 序数分句 → 用途（D3：多图各司其职；用途词按优先序取首个命中）
+_ORDINAL_PURPOSE_KW: tuple[tuple[str, str], ...] = (
+    ("底图", "底图"), ("背景", "背景"), ("头像", "头像"), ("图标", "图标"),
+    ("封面", "封面"), ("水印", "水印"), ("参考", "样式参考"),
+)
+_ORDINAL_CLAUSE_RE = re.compile(r"第\s*([一两二三四五六1-9])\s*(?:张|个)?\s*(?:图|图片|照片)?")
+_ORD_SPLIT_RE = re.compile(r"[,，;；。!！?？\n]|然后|顺便|另外|再把|其次|，")
+
+
+def _ordinal_purposes(description: str, attachments: tuple) -> dict[str, str]:
+    """「用第一张图做底图，第二张放头像」→ {图片附件id: 用途}。
+
+    序数按**图片类附件的出现顺序**解析（第 N 张 = 第 N 个 image 附件）；
+    序数越界/无对应图片时忽略该分句（诚实：宁缺不猜）。
+    """
+    images = [a for a in attachments if str(getattr(a, "kind", "")) == "image"]
+    if len(images) < 2:
+        return {}
+    out: dict[str, str] = {}
+    for clause in _ORD_SPLIT_RE.split(description):
+        m = _ORDINAL_CLAUSE_RE.search(clause)
+        if m is None:
+            continue
+        raw = m.group(1)
+        n = int(raw) if raw.isdigit() else _ORDINAL_CN.get(raw, 0)
+        if not 1 <= n <= len(images):
+            continue
+        purpose = next(
+            (label for kw, label in _ORDINAL_PURPOSE_KW if kw in clause), ""
+        )
+        if purpose:
+            att_id = str(getattr(images[n - 1], "id", "") or "")
+            out.setdefault(att_id, purpose)
+    return out
+
+
+def _mime_purpose(mime: str) -> str:
+    """结构化文本附件按 mime 给用途默认（css/json 等，审计 B 批次）。"""
+    return _MIME_PURPOSE.get(mime.strip().lower(), "")
+
 
 def render_interp_context(ctx: JsonObject) -> str:
     """任务简报渲染（确定性，同输入字节一致）：主 LLM 看完即可直接写代码。
@@ -345,6 +394,9 @@ def render_interp_context(ctx: JsonObject) -> str:
                     lines.append(f"  - 解析结果：{_clip(str(out), 700)}（数据可直接内联进 TSX）")
             else:
                 lines.append("  - 未触发确定性解析（描述未要求处理）；按用途直接引用原文/原图")
+            note = att.get("note")
+            if isinstance(note, str) and note:
+                lines.append(f"  - ⚠ {note}")
             ph = att.get("placeholder")
             if isinstance(ph, str) and ph:
                 lines.append(
@@ -521,6 +573,18 @@ def run_deterministic(
             return base
         if isinstance(target, dict):
             target_summary, restored_assets = _target_summary(target, asset_reader)
+        elif isinstance(target, list):
+            # NB2「都/全部」范围词（审计 G 批次）：多目标修改需要逐包版本链
+            # 与 fan-out，当前单 run 物化管线只支持单目标——诚实反问确认范围，
+            # choices 带全部候选（不静默只改一个 = 改错一半）。
+            from services.control_plane.bundles.registry import ambiguous_choices
+
+            base.update(branch="clarification", question_kind="target",
+                        missing_slots=["target_bundle"],
+                        target_choices=ambiguous_choices(
+                            [b for b in target if isinstance(b, dict)]),
+                        reason="MULTI_TARGET_SCOPE")
+            return base
         else:
             base.update(branch="clarification", question_kind="target",
                         missing_slots=["target_bundle"])
@@ -560,6 +624,11 @@ def run_deterministic(
         # TSX 里的 {{IMG:restore-N}} 占位符物化时才能被确定性替换回像素。
         if target_summary is not None:
             image_assets = {**image_assets, **restored_assets}
+
+        # 序数用途（审计 D3）：「用第一张图做底图，第二张放头像」——按图片
+        # 附件顺序把序数分句里的用途词落到对应图片上；无序数词时维持原逻辑。
+        ordinal_purposes = _ordinal_purposes(description, attachments)
+
         attachments_brief: list[JsonValue] = []
         purpose_assigned = False
         for att in attachments:
@@ -575,10 +644,17 @@ def run_deterministic(
                 if kind_hit or len(attachments) == 1:
                     purpose = explicit_purpose
                     purpose_assigned = True
+            if not purpose and att_id in ordinal_purposes:
+                purpose = ordinal_purposes[att_id]
             if not purpose:
-                purpose = _DEFAULT_PURPOSE.get(kind, "")
+                purpose = _mime_purpose(mime) or _DEFAULT_PURPOSE.get(kind, "")
             outputs = [str(o) for o in chain_map.get(att_id, [])]
             placeholder = f"{{{{IMG:{att_id}}}}}" if att_id in image_assets else ""
+            # D 类诚实标注（审计 D1）：图片在场却没能内联（超尺寸/读取失败）
+            # ——沙箱无网络，模型无法出像素，简报必须说清而不是让它编造。
+            note = ""
+            if kind == "image" and not placeholder:
+                note = "图片未能内联（超尺寸>64KB/读取失败）——沙箱无网络，无法以此出像素；不要编造 data URL，必要时建议用户压缩后重传"
             attachments_brief.append({
                 "id": att_id,
                 "kind": kind,
@@ -586,6 +662,7 @@ def run_deterministic(
                 "purpose": purpose,
                 "outputs": [cast(JsonValue, o) for o in outputs],
                 "placeholder": placeholder,
+                "note": note,
             })
 
         ctx: JsonObject = {

@@ -112,7 +112,7 @@ def main() -> None:
         # 复用会话自愈（2026-11-28 S15/S28 根因）：上一场景若 AWAITING_INPUT
         # 挂起（模型反问），本场景提交会撞状态机。先以「按推荐方案继续」回答
         # 收口到终态，再驱动本场景消息。
-        for _ in range(2):  # 模型可能连续反问，最多自愈 2 轮
+        for _ in range(3):  # 模型可能连续反问，最多自愈 3 轮（S51 实测 2 轮不够）
             if sessions.get(sid).state != "AWAITING_INPUT":
                 break
             sessions.answer_clarification(sid, "u-real", f"q-auto-{sid[:8]}", "按推荐方案继续")
@@ -341,6 +341,18 @@ def main() -> None:
                "desc": "把我视频第 1 到 2 秒的片段做成循环播放的背景，最多播 3 次，做一个 2x2 背景卡片", "expect": "any"})
     SC.append({"id": "S47", "cat": "附件图片进产物", "files": ["banner.png"],
                "desc": "用这张图作为 2x2 卡片的底图，图片下方显示今日日程", "expect": "any"})
+    # ---- I 特殊场景族（2026-11-28 审计批次：取消/CSS/JSON/序数/规格文件）----
+    SC.append({"id": "S48", "cat": "CSS样式文件", "files": ["panel_style.css"],
+               "desc": "按我上传的样式文件做一个 2x2 天气卡片，风格照着文件来", "expect": "any"})
+    SC.append({"id": "S49", "cat": "JSON配置文件", "files": ["theme.json"],
+               "desc": "按这个 JSON 配置生成机房卡片，2x2", "expect": "any"})
+    SC.append({"id": "S50", "cat": "规格在文本文件", "files": ["widget_spec.txt"],
+               "desc": "按我上传的说明文件做一个控件，都按文件里的来", "expect": "any"})
+    SC.append({"id": "S51", "cat": "复合取消+生成", "files": [],
+               "prelude": ["做一个 2x2 数字时钟，显示时和分"],
+               "desc": "取消刚才那个，然后做一个 2x2 时钟，显示时和分", "expect": "any"})
+    SC.append({"id": "S52", "cat": "双图序数用途", "files": ["banner.png", "meeting_note.png"],
+               "desc": "用第一张图做底图，第二张图放头像，做一个 4x2 个人卡片", "expect": "any"})
 
     sids: dict[str, str] = {}
     _only = [s for s in os.getenv("SCENARIO_IDS", "").split(",") if s]
