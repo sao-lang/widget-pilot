@@ -151,14 +151,22 @@ def _parse_args(capability_id: str, description: str, att, source_from: str) -> 
     return args
 
 
+# 附件在场时的默认基础解析（ADR-024 v2 信息完整性：0-LLM 路径要产出主 LLM
+# 可直接使用的附件信息，不依赖描述是否"提及"附件）。描述信号在此之上叠加
+# 高级处理（filter/frame_at/clip/select…）。
+_DEFAULT_STEP_BY_KIND: dict[str, str] = {
+    "csv": "tool.csv.parse",
+    "text": "tool.text.parse",
+    "image": "tool.image.inspect",
+    "video": "tool.video.probe",
+}
+
+
 def plan_attachment(description: str, attachments) -> AttachmentPlan:
-    """描述 + 附件 → 多步工具链。未提及附件 → 空计划（SKIP）。"""
+    """描述 + 附件 → 多步工具链。附件在场 → 至少基础解析；越界描述 → 空计划。"""
     if not attachments:
         return AttachmentPlan(())
-    mentioned = bool(_VAGUE.search(description)) or any(
-        re.search(p, description) for p, _ in _SIGNALS
-    )
-    if not mentioned or any(re.search(p, description) for p in INTENT_GUARD_PATTERNS):
+    if any(re.search(p, description) for p in INTENT_GUARD_PATTERNS):
         return AttachmentPlan(())
 
     steps: list[ToolStep] = []
@@ -180,8 +188,11 @@ def plan_attachment(description: str, attachments) -> AttachmentPlan:
             re.search(pat, description) for pat, _ in _OP_PATTERNS
         ):
             matched = [cid for cid in matched if cid != "tool.csv.filter"]
-        if not matched:
-            continue
+        # 默认基础解析兜底：信号没命中（描述没明说用途）也要把附件的基本信息
+        # 解析出来交给主 LLM（列名/行/主色/时长），信息完整性优先。
+        default_step = _DEFAULT_STEP_BY_KIND.get(kind, "")
+        if default_step and default_step not in matched:
+            matched.append(default_step)
         # 去重保序；frame_at + crop 组合时 crop 依赖上一步
         seen: set[str] = set()
         for cid in matched:
@@ -224,7 +235,12 @@ def execute_chain(plan: AttachmentPlan, *, load_fn, surface: str = "generation")
         )
         try:
             result = load_fn(decision)
-            text = result if isinstance(result, str) else str(result)
+            # invoke.load 契约返回 ToolResult（.output 为 JSON 字符串）；
+            # 直接 str() 会把对象 repr 当数据喂给下游（实测列名/行进了 repr 转义串）。
+            text = (
+                result if isinstance(result, str)
+                else str(getattr(result, "output", "")) or str(result)
+            )
         except Exception as exc:  # noqa: BLE001 - 单步降级不拖垮整链
             degraded += 1
             log.warning("attachment chain step %s degraded: %s", step.capability_id, exc)

@@ -103,7 +103,7 @@ def test_frame_at_then_crop_chain() -> None:
         (_Att("a1", "video"),),
     )
     ids = [s.capability_id for s in plan.steps]
-    assert ids == ["tool.video.frame_at"]
+    assert ids == ["tool.video.frame_at", "tool.video.probe"]  # 信号步骤 + 默认基础解析
     assert all(s.capability_id != "tool.image.crop" for s in plan.steps)
 
 
@@ -132,13 +132,17 @@ def test_multi_tool_ocr_plus_frame() -> None:
     assert len(ids) >= 1
 
 
-def test_unmentioned_attachment_skipped() -> None:
+def test_unmentioned_attachment_gets_default_parse() -> None:
+    """附件在场但描述未提及用途 → 默认基础解析兜底（信息完整性，ADR-024 v2）。
+
+    主 LLM 需要知道附件里有什么（尺寸/主色/文本），不能因描述没提就丢信息。
+    """
     planner = _import("services.guardrails.interpreter.capability_planner")
     plan = planner.plan_attachment(
         "桌面上加个 2x2 的日期卡片",
         (_Att("a1", "image"),),
     )
-    assert plan.steps == ()
+    assert [s.capability_id for s in plan.steps] == ["tool.image.inspect"]
 
 
 # ---------- 执行：走 LOAD_CAPABILITY 协议 ----------

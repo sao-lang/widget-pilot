@@ -48,6 +48,38 @@ def is_modify_intent(text: str) -> bool:
     return any(re.search(p, text) for p in MODIFY_INTENT_PATTERNS)
 
 
+# 诉求分类词表（ADR-024 v2 信息整理专用：把用户原话分句标注为诉求类型，
+# 只服务于 prompt 任务简报，不参与意图门禁/路由判定）。
+AESTHETIC_WORDS: re.Pattern[str] = re.compile(
+    r"好看|漂亮|清新|高级|可爱|美观|精美|极简|风格|配色|色调|深色|浅色|主题"
+    r"|放大|缩小|变大|变小|加粗|居中|对齐|间距|紧凑|留白"
+)
+CONTENT_WORDS: re.Pattern[str] = re.compile(
+    r"显示|展示|包含|列出|呈现|展示出|内容"
+)
+PURPOSE_WORDS: re.Pattern[str] = re.compile(
+    r"底图|背景|数据|识别|OCR|提取|配置|规格|素材|截图|片段"
+)
+
+# 数据/功能特征 → 能力提示（信息简报给模型的声明建议；声明即调用，由门禁复核）
+CAPABILITY_HINTS: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("时钟", "时间", "倒计时", "计时", "秒表", "闹钟"), 'timer（bridge.call("timer")）'),
+    (("日期", "日历", "星期", "农历"), 'date（bridge.call("date")）'),
+    (("记住", "保存", "上次", "存储"), 'local_storage（bridge.call("local_storage")）'),
+    (("深色", "主题", "夜间"), 'theme（bridge.call("theme")）'),
+    (("表格", "清单", "列表", "数据", "温度", "步数", "行情", "待办"), "static_data（数据建议内联静态数组或经 props.data）"),
+)
+
+
+def capability_hints_for(text: str) -> list[str]:
+    """按描述特征给出能力声明建议（信息整理用，确定性、可空）。"""
+    out: list[str] = []
+    for keys, hint in CAPABILITY_HINTS:
+        if any(k in text for k in keys) and hint not in out:
+            out.append(hint)
+    return out
+
+
 # 描述线索词表 → GridSpec（§3.4 G explicit_text，规则词表影子期校准）
 GRID_HINT_PATTERNS: tuple[tuple[str, GridSpec], ...] = (
     (r"4\s*[x×]\s*4|四行四列|宽\s*4\s*格.{0,4}高\s*4\s*格", GridSpec._4X4),

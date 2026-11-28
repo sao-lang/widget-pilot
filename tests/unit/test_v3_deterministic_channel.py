@@ -59,12 +59,16 @@ def test_generation_intent_prepares_interp_context() -> None:
     assert result["branch"] == "prepared"
     ctx = result["interp_context"]
     assert ctx is not None
+    assert ctx["task_type"] == "generate"
     assert ctx["intent_id"] == "WIDGET_GENERATION"
     instances = cast(list[JsonObject], ctx["instances"])
     assert len(instances) >= 1
     inst = cast(JsonObject, instances[0])
     assert inst["grid"] == "4x2"
     assert inst["host"] == "主屏幕"
+    # 任务简报：诉求分项覆盖生成动词句
+    reqs = cast(list[JsonObject], ctx["requirements"])
+    assert any("[生成]" in str(r.get("tag", "")) or r.get("tag") == "生成" for r in reqs)
     assert result["generation_path"] == "llm-prepared"
 
 
@@ -78,8 +82,10 @@ def test_rendered_interp_context_is_data_marked_and_deterministic() -> None:
     t1 = render_interp_context(ctx)
     t2 = render_interp_context(ctx)
     assert t1 == t2
-    assert t1.startswith("- 意图：")  # 数据行直出，标题由槽位前缀承担（不重复）
-    assert "grid=4x2" in t1
+    # 任务简报结构：任务类型 → 规格 → 用户诉求
+    assert t1.startswith("任务类型：生成新控件")
+    assert "规格：grid=4x2" in t1
+    assert "用户诉求" in t1
 
 
 # ---------- 2. clarification / rejected / fallback ----------
@@ -114,8 +120,12 @@ def test_fallback_prepares_image_assets_for_llm() -> None:
     assert ctx is not None
     assets = cast(JsonObject, ctx["image_assets"])
     assert "a1" in assets
+    # 附件清单逐个整理：占位符落在对应附件条目上
+    atts = cast(list[JsonObject], ctx["attachments"])
+    assert atts and atts[0]["placeholder"] == "{{IMG:a1}}"
     text = render_interp_context(ctx)
     assert "{{IMG:a1}}" in text
+    assert "素材已就绪" in text
 
 
 # ---------- 3. 修改意图定位 ----------
@@ -152,12 +162,14 @@ def test_modify_intent_resolves_target_into_context() -> None:
     assert result["branch"] == "prepared"
     ctx = result["interp_context"]
     assert ctx is not None
-    assert ctx["intent_id"] == "WIDGET_MODIFY"
+    assert ctx["task_type"] == "modify"
     target = ctx["target"]
     assert isinstance(target, dict)
     assert target["bundle_id"] == "b-existing"
     text = render_interp_context(ctx)
-    assert "修改请求" in text and "b-existing" in text
+    assert "任务类型：修改已有控件" in text
+    assert "b-existing" in text
+    assert "完整新版 TSX" in text
     assert store.queries == [("u1", "sess")]
 
 

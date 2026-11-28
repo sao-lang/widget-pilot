@@ -68,9 +68,12 @@ def test_image_assets_from_resolved_attachments_feed_interp_context() -> None:
     assert "a1" in assets
     assert assets["a1"].startswith("data:image/png;base64,")
     text = render_interp_context(cast(JsonObject, {
-        "intent_id": "", "instances": [],
-        "attachment_results": [], "image_assets": assets,
-        "target": None,
+        "task_type": "generate", "intent_id": "", "instances": [],
+        "requirements": [],
+        "attachments": [{"id": "a1", "kind": "image", "mime": "image/png",
+                         "purpose": "底图", "outputs": [],
+                         "placeholder": "{{IMG:a1}}"}],
+        "image_assets": assets, "capabilities_hint": [], "target": None,
     }))
     assert "{{IMG:a1}}" in text
 

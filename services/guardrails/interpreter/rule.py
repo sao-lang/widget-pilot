@@ -249,6 +249,12 @@ class RuleInterpreter:
             result = execute_chain(chain, load_fn=self.capability_load_fn)
             if result.ok:
                 chain_outputs: list[str] = []
+                # 输出与 steps 一一对应（execute_chain 逐步追加），按附件归属
+                # 分组——信息整理层要能说清"哪个附件解析出了什么"。
+                chain_by_attachment: dict[str, list[str]] = {}
+                for step, text in zip(chain.steps, result.outputs):
+                    chain_outputs.append(text)
+                    chain_by_attachment.setdefault(step.attachment_id, []).append(text)
                 for text in result.outputs:
                     chain_outputs.append(text)
                     try:
@@ -268,6 +274,7 @@ class RuleInterpreter:
                 # prompt 交主 LLM（编译器已下线，槽位不再被封闭模板消费）。
                 if chain_outputs:
                     attachment_slots["chain_outputs"] = chain_outputs
+                    attachment_slots["chain_by_attachment"] = chain_by_attachment
                 if not result.outputs and attachments:
                     att_missing = ("attachment",)
         elif self.attachment_tools is not None:
