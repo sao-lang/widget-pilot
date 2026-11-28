@@ -166,27 +166,9 @@ class WriteBack:
                 )
             return
         if state.terminal.kind is TerminalKind.DONE:
+            # ADR-025 物化收口：物化单链路在 dispatcher._drive_run（含门禁
+            # 重掷）——此处只消费已物化的 bundle_ref。None/空 → FAILED 不假绿。
             bundle_ref = state.terminal.bundle_ref
-            # ADR-021：模型 DONE 信封自报 tsx 但没有真实产物时，由注入的
-            # llm_artifact_sink 物化（最小 spec → 三门禁 → 真成包）。成功则用
-            # 真实 bundle_id 走下方的 verified/complete 原路径；失败（None）或
-            # 未注入 sink → bundle_ref 保持为空 → 走 FAILED，绝不假绿。
-            tsx = state.spec.tsx
-            if not bundle_ref and tsx and self._llm_artifact_sink is not None:
-                materialized = self._llm_artifact_sink(
-                    session_id, state.run_id, user_id,
-                    last_intent, state.spec.grid, tsx, interp_context,
-                )
-                if materialized:
-                    bundle_ref, elapsed_ms = materialized
-                    # ADR-013 §3.4：LLM 物化分支补同款沙箱真耗时回灌——run() 的
-                    # 终态落账早于 sink 三门禁执行，成本账 sandbox_minutes 恒 0；
-                    # 这里按 run_id 回灌真耗时（账本列级 UPDATE，无账行时静默）。
-                    cost_ledger = getattr(self._deps, "cost_ledger", None)
-                    if elapsed_ms > 0 and cost_ledger is not None:
-                        cost_ledger.update_sandbox_minutes(
-                            state.run_id, elapsed_ms / 60_000.0
-                        )
             # ADR-019 D4/D5/#38：DONE 的 bundle_ref 必须是真实产物。M09 成包
             # （BundleService.assemble）本身以三门禁全过为前提，故"bundle 存在且
             # 属主"等价于"该产物已过三门禁"——不必在此重跑 validate_and_test。

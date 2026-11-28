@@ -172,7 +172,12 @@ def test_done_with_tsx_and_sink_completes_with_real_bundle() -> None:
 
 
 def test_done_with_tsx_and_sink_none_stays_failed() -> None:
-    """DONE+tsx 但 sink 物化失败（门禁未过）→ FAILED，不假绿。"""
+    """DONE+tsx 但 sink 物化失败（门禁未过）→ FAILED，不假绿。
+
+    ADR-025 方差兜底：物化失败先经 1 次门禁反馈重掷；重掷消耗预算
+    （meter 四维硬上限先触顶 → BUDGET_EXHAUSTED）或重掷后仍门禁失败
+    （→ NO_VERIFIED_BUNDLE）——两条路都绝不 COMPLETED（本断言的不变量）。
+    """
     store, svc, row, queue, deps, _model = _setup("做一个控件", _DONE_ENVELOPE)
     dispatcher = _dispatcher(
         queue, deps, svc, llm_artifact_sink=lambda *a: None,
@@ -180,7 +185,7 @@ def test_done_with_tsx_and_sink_none_stays_failed() -> None:
     assert dispatcher.process_one() == 1
     session_row = store.get(row.id)
     assert session_row is not None and session_row.state is SessionState.FAILED
-    assert session_row.reason_code == "NO_VERIFIED_BUNDLE"
+    assert session_row.reason_code in ("NO_VERIFIED_BUNDLE", "BUDGET_EXHAUSTED")
     assert queue.acked == 1
 
 

@@ -264,7 +264,10 @@ def _interp_message(slots: SlotConfig) -> Message | None:
     return Message("system", INTERP_SLOT_PREFIX + "\n" + body)
 
 
-def _conclusion_message(state: State, fact_summary: str = "", max_tokens: int = 8000) -> Message:
+def _conclusion_message(
+    state: State, fact_summary: str = "", max_tokens: int = 8000,
+    gate_feedback: str = "",
+) -> Message:
     """构造会话结论槽（含 excluded_approaches，压缩时必须保留）。
 
     ADR-009：FactSummary 只在尾部追加，不改 1–5 槽与前段字节（caching 前缀）。
@@ -279,6 +282,8 @@ def _conclusion_message(state: State, fact_summary: str = "", max_tokens: int = 
     # resume 全靠模型采样抖动撞过；缓存化后确定性复现挂起才暴露）。
     if getattr(state, "clarification_answer", None):
         body += "\n用户澄清回答：" + str(state.clarification_answer)
+    if gate_feedback:
+        body += "\n门禁反馈：" + gate_feedback
     if fact_summary:
         # 有界裁剪：按行从尾部保留，预算内才追加；prefix（spec JSON）从不改。
         budget = max(1, max_tokens)
@@ -319,5 +324,7 @@ def assemble(state: State, slots: SlotConfig) -> list[Message]:
     conclusion_cap = (
         slots.budget.quota("conclusion") if slots.budget is not None else slots.max_tokens
     )
-    messages.append(_conclusion_message(state, slots.fact_summary, conclusion_cap))
+    messages.append(_conclusion_message(
+        state, slots.fact_summary, conclusion_cap, slots.gate_feedback,
+    ))
     return messages

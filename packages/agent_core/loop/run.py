@@ -259,6 +259,7 @@ def run(session_id: str, run_id: str, user_input: Input | str, deps: Deps, cost_
             attachment_refs=tuple(user_input.attachments),
             fact_summary=user_input.fact_summary,
             interp_context=user_input.interp_context,
+            gate_feedback=user_input.gate_feedback,
             # §1.3-C 统一上下文预算：按模型窗口推导总预算，各槽配额在装配期
             # 确定性分配（同窗口同配额，prompt caching 前缀字节不受影响）。
             budget=ContextBudget.from_model_window(MODEL_CONTEXT_WINDOW),
@@ -294,7 +295,12 @@ def run(session_id: str, run_id: str, user_input: Input | str, deps: Deps, cost_
             bool(context_ports.interp_context),
         )
     )
-    if catalog or has_data_ports:
+    # gate_feedback 也须装配（ADR-025 方差兜底）：catalog 为空（测试形态/
+    # 能力未注册）时裸文本回退会丢掉门禁反馈通道——重掷 prompt 必须可见。
+    _gate_feedback = (
+        user_input.gate_feedback if isinstance(user_input, Input) else ""
+    )
+    if catalog or has_data_ports or _gate_feedback:
         slot_config = context_ports if context_ports is not None else SlotConfig(capability_catalog=catalog)
         catalog_messages = assemble(state, slot_config)
         state = state.bump(spec=state.spec.model_copy(update={"messages": catalog_messages}))

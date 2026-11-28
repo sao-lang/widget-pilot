@@ -465,3 +465,65 @@ def test_target_choices_reach_session_evidence() -> None:
     assert payload["reason"] == "TARGET_AMBIGUOUS"
     assert payload["question_kind"] == "target"
     assert payload["choices"][0]["bundle_id"] == "b1"
+
+
+# ---------- ADR-025 方差兜底：物化收口单链路 + 门禁失败有界重掷 ----------
+
+def _gate_sink(results: list[tuple[str, int] | None]):
+    """物化替身：按脚本顺序返回 (bundle_id, elapsed) 或 None（门禁失败）。"""
+    script = list(results)
+
+    def sink(session_id, run_id, user_id, desc, grid, tsx, prepared=None):
+        return script.pop(0) if script else None
+
+    return sink
+
+
+def test_gate_retry_second_roll_completes() -> None:
+    """首轮门禁失败 → 反馈回灌重掷 → 次轮物化成功 → 会话 COMPLETED（不假绿也不卡死）。"""
+    from packages.contracts.enums import SessionState
+
+    store, svc, row, queue, deps, model = _setup()
+    model.set_script([
+        ModelOutput(content='{"signal":"DONE","tsx":"const a=1;"}', usage=Usage(10, 10)),
+        ModelOutput(content='{"signal":"DONE","tsx":"const b=2;"}', usage=Usage(10, 10)),
+    ])
+    dispatcher = _dispatcher(
+        queue, deps, svc, None,
+        llm_artifact_sink=_gate_sink([None, ("model-fixed", 500)]),
+        artifact_verifier=lambda bid, uid: bid == "model-fixed",
+    )
+    assert dispatcher.process_one() == 1
+    assert svc.get(row.id).state is SessionState.COMPLETED
+    assert store.get(row.id).bundle_ref == "model-fixed"
+    # 重掷反馈进 prompt（结论槽可见门禁反馈）
+    prompt_texts = [
+        m.content for call in model.calls for m in call["messages"]
+    ]
+    assert any("门禁反馈" in text for text in prompt_texts)
+
+
+def test_gate_retry_exhausted_stays_failed() -> None:
+    """重掷仍失败 → FAILED(NO_VERIFIED_BUNDLE)（有界，不假绿不无限循环）。"""
+    from packages.contracts.enums import SessionState
+
+    store, svc, row, queue, deps, model = _setup()
+    model.set_script([
+        ModelOutput(content='{"signal":"DONE","tsx":"const a=1;"}', usage=Usage(10, 10)),
+        ModelOutput(content='{"signal":"DONE","tsx":"const b=2;"}', usage=Usage(10, 10)),
+    ])
+    dispatcher = _dispatcher(
+        queue, deps, svc, None,
+        llm_artifact_sink=_gate_sink([None, None]),  # 两轮都门禁失败
+    )
+    assert dispatcher.process_one() == 1
+    final = svc.get(row.id)
+    assert final.state is SessionState.FAILED
+    assert final.reason_code == "NO_VERIFIED_BUNDLE"
+
+
+def test_gate_retry_never_runs_without_sink_or_tsx() -> None:
+    """无 sink / 无 tsx（确定性产物）→ 重掷循环零进入（零回归）。"""
+    store, svc, row, queue, deps, model = _setup()
+    dispatcher = _dispatcher(queue, deps, svc, None)  # 无 sink
+    assert dispatcher.process_one() == 1  # DONE 信封 bundle_ref 直接 verified 路径

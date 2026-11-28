@@ -96,6 +96,14 @@ from services.orchestrator.tasks.states import TaskState
 
 logger = logging.getLogger(__name__)
 
+_MAX_GATE_RETRY: Final[int] = 1
+"""门禁失败重掷上限（方差兜底）：1 次重掷已把双连败概率压到方差平方级，且控成本。"""
+
+_GATE_RETRY_FEEDBACK: Final[str] = (
+    "上一版 TSX 未通过沙箱/契约门禁（尺寸断言/运行时报错/契约违规之一）。"
+    "请修正问题后重新输出完整 DONE 信封（完整 TSX + grid），不要重复上一版的错误。"
+)
+
 _TERMINAL_SESSION_STATES: frozenset[SessionState] = frozenset(
     {SessionState.COMPLETED, SessionState.FAILED, SessionState.CANCELLED}
 )
@@ -417,6 +425,59 @@ class Dispatcher:
             # run.py:419-420 一致：仅终态落账，clarification 挂起不落）。
             # 只在命中分支调；llm_fallback 由 run() 内部落账，避免重复。
             self._cost_sink(state)
+        # ADR-025 方差兜底：物化收口单链路 + 门禁失败有界重掷。
+        # 此前物化分叉在 WriteBack（父任务）/ _finish（子任务）两处——同一
+        # 功能点双链路；且 DONE 无可信产物直接终态 FAILED，模型方差下用户
+        # 只能整体重试。现统一在 run() 返回后立即物化；失败 → 门禁反馈进
+        # prompt（结论槽）有界重掷（同 run_id，_persist 续 rev 链；会话尚
+        # RUNNING，回写发生在之后）。
+        gate_retries = 0
+        while (
+            self._llm_artifact_sink is not None
+            and state.terminal is not None
+            and state.terminal.kind is TerminalKind.DONE
+            and not state.terminal.bundle_ref
+            and state.spec.tsx
+            and gate_retries <= _MAX_GATE_RETRY
+        ):
+            materialized = self._llm_artifact_sink(
+                session_id, state.run_id, user_id,
+                task_str(task.get(_FIELD_DESC)) or state.spec.intent,
+                state.spec.grid, state.spec.tsx, interp_context,
+            )
+            if materialized:
+                bundle_ref, elapsed_ms = materialized
+                state = state.bump(
+                    terminal=replace(state.terminal, bundle_ref=bundle_ref)
+                )
+                # ADR-013 §3.4：沙箱真耗时回灌（账本列级 UPDATE）。
+                if elapsed_ms > 0 and self._deps.cost_ledger is not None:
+                    self._deps.cost_ledger.update_sandbox_minutes(
+                        state.run_id, elapsed_ms / 60_000.0
+                    )
+                break
+            gate_retries += 1
+            if gate_retries > _MAX_GATE_RETRY:
+                logger.warning(
+                    "gate retry exhausted (run=%s): DONE without verified "
+                    "bundle after %s attempt(s)", run_id, gate_retries,
+                )
+                break
+            # 派生 run_id 重掷（run_id-gN）：同 run_id 重调 run() 会从 checkpoint
+            # 恢复到已终态（模型不再被调，等于重物化同款 tsx 必再失败）——
+            # 新链才真正重掷。成本/证据归因随派生 id（账本行独立、可观测）。
+            retry_run_id = f"{run_id}-g{gate_retries}"
+            logger.warning(
+                "gate retry %s: DONE without verified bundle; re-drive as %s "
+                "with gate feedback", gate_retries, retry_run_id,
+            )
+            run_input = replace(run_input, gate_feedback=_GATE_RETRY_FEEDBACK)
+            state = run(
+                session_id, retry_run_id, run_input, self._deps,
+                cost_sink=self._cost_sink,
+            )
+        # 重掷后的终态/产物/账目归因随派生 run_id（task_turn cost_ref 指向真实执行）。
+        run_id = state.run_id
         # ADR-008 L2：终态确定性解释（成功/失败结论，不含推理正文；
         # 确定性命中分支同样补发，保证前端推理通道可见）。
         terminal = state.terminal
@@ -462,31 +523,16 @@ class Dispatcher:
                 final = TaskState.AWAITING_INPUT.value
             else:
                 final = TaskState.DONE.value if done else TaskState.FAILED.value
-            # ADR-021×ADR-006（2026-11-27 S11/S33）：子任务不走 write_back
-            # （fan-in 接管会话终态），其 DONE 信封的 tsx 也必须物化——否则
-            # task 行无 bundle、fan-in 聚合必 NO_VERIFIED_BUNDLE。物化失败
-            # 或无 sink → 该子任务落 FAILED（ADR-019 D4：不假绿）。
+            # ADR-021×ADR-006（S11/S33）+ ADR-025 物化收口：子任务与父任务
+            # 同走 _drive_run 的单链路物化（含门禁重掷）——此处只读终态结果。
+            # DONE 无 bundle（无 sink/重掷仍失败）→ 该子任务落 FAILED
+            # （ADR-019 D4：不假绿）。
             child_bundle = (
                 terminal.bundle_ref if terminal is not None and done else None
             )
-            child_no_bundle = False
-            if done and not child_bundle:
-                tsx = state.spec.tsx
-                if tsx and self._llm_artifact_sink is not None:
-                    materialized = self._llm_artifact_sink(
-                        session_id, state.run_id, user_id,
-                        task_str(task.get(_FIELD_DESC)) or state.spec.intent,
-                        state.spec.grid, tsx, interp_context,
-                    )
-                    if materialized:
-                        child_bundle, elapsed_ms = materialized
-                        if elapsed_ms > 0 and self._deps.cost_ledger is not None:
-                            self._deps.cost_ledger.update_sandbox_minutes(
-                                state.run_id, elapsed_ms / 60_000.0
-                            )
-                if not child_bundle:
-                    child_no_bundle = True
-                    final = TaskState.FAILED.value
+            child_no_bundle = bool(done and not child_bundle)
+            if child_no_bundle:
+                final = TaskState.FAILED.value
             self._task_store.update_state(
                 task_id,
                 final,

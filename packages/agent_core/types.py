@@ -656,6 +656,9 @@ class Input:
     """记忆/程序记忆读取的租户键（配合上面两个端口）。"""
     fact_summary: str = ""
     """ADR-009 会话历史事实渲染文本；结论槽尾部追加，空串不追加。"""
+    gate_feedback: str = ""
+    """门禁失败反馈（ADR-025 方差兜底）：DONE 无可信产物时回灌的修复指令，
+    经结论槽带出让模型看到被拒原因；空串不追加（正常首轮）。"""
     interp_context: str = ""
     """意图识别信息准备槽渲染文本（ADR-024 v2）；空串省略该槽。"""
 
@@ -989,6 +992,8 @@ class SlotConfig:
     """意图识别信息准备槽渲染文本（ADR-024 v2）；空串省略该槽。"""
     budget: ContextBudget | None = None
     """统一上下文预算（§1.3-C）：None 时各槽退回 legacy max_tokens 口径。"""
+    gate_feedback: str = ""
+    """门禁失败反馈（方差兜底）：结论槽尾部带出；空串不追加。"""
 
 
 @dataclass
