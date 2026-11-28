@@ -125,8 +125,11 @@ def _encode_state_payload(
     prev_snapshot = json.loads(decode_state_bytes(objects, prev_ref).decode("utf-8"))
     snapshot = state.snapshot()
     spec = dict(snapshot.get("spec", {}) or {})
-    messages = list(spec.pop("messages", []))
-    base_count = len((prev_snapshot.get("spec", {}) or {}).get("messages", []))
+    messages_raw = spec.pop("messages", [])
+    messages = [m for m in messages_raw] if isinstance(messages_raw, list) else []
+    prev_spec = prev_snapshot.get("spec", {}) or {}
+    prev_messages = prev_spec.get("messages", [])
+    base_count = len(prev_messages) if isinstance(prev_messages, list) else 0
     delta = {
         "kind": "delta",
         "base_ref": prev_ref,
