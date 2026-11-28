@@ -251,7 +251,9 @@ def test_fact_ref_reflexively_written_from_used_snapshot() -> None:
     d._task_store = _MinTaskStore()  # type: ignore[assignment]
     # 直测 _write_task_turn 的 ref 组合逻辑（fact_index>0 且载荷无 ref → 编码）
     d._task_turn_store = turn_store  # type: ignore[assignment]
-    d._write_task_turn("task-turn-1", sid, "r-idx", cast(Any, task),  # type: ignore[arg-type] - 测试载荷非真 Task
+    d.writeback._task_turn_store = turn_store  # type: ignore[assignment]
+    d.writeback._task_store = d._task_store  # type: ignore[assignment]
+    d.writeback.write_task_turn("task-turn-1", sid, "r-idx", cast(Any, task),  # type: ignore[arg-type] - 测试载荷非真 Task
                        State.initial(sid, "r-idx", "改农历"),
                        fact_index=1)
     assert turn_store.rows

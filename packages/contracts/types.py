@@ -40,3 +40,5 @@ class TaskFields(TypedDict):
     clarification_reply: str
     user_id: str
     """会话 owner（M07 B1：偏好读取的租户隔离键）。"""
+    child_task: str
+    """扇出子任务标记（ADR-006："1"=子任务，跳过描述充分性复检；空=普通任务）。"""

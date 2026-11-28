@@ -148,12 +148,12 @@ def test_child_task_completion_triggers_fan_in_once(svc: SessionService) -> None
         deps=_deps(bus), sessions=svc, validator=pass_through_validator,
         task_store=store,
     )
-    assert dispatcher._fan_in_if_complete(sid, "fan-u", row.run_id or "") is False
+    assert dispatcher.aggregator.fan_in_if_complete(sid, "fan-u", row.run_id or "") is False
     assert svc.get(sid).state.value == "RUNNING"
 
     # 第二个也终态 → 裁决 COMPLETED，只写一次
     store.update_state("fan-t2", TaskState.DONE.value, result_ref="bundle/2")
-    assert dispatcher._fan_in_if_complete(sid, "fan-u", row.run_id or "") is True
+    assert dispatcher.aggregator.fan_in_if_complete(sid, "fan-u", row.run_id or "") is True
     assert svc.get(sid).state.value == "COMPLETED"
     assert svc.get(sid).bundle_ref == "bundle/1"
 

@@ -203,7 +203,7 @@ def test_insight_port_silent_for_unknown_id() -> None:
 
 def test_write_back_ask_user_carries_question_in_evidence() -> None:
     from packages.agent_core.types import State
-    from services.orchestrator.dispatcher import Dispatcher
+    from services.orchestrator.dispatch.write_back import WriteBack
 
     class _Sessions:
         def __init__(self) -> None:
@@ -215,14 +215,17 @@ def test_write_back_ask_user_carries_question_in_evidence() -> None:
         ) -> None:
             self.args = (session_id, user_id, reason_code, evidence_ref)
 
-    dispatcher = object.__new__(Dispatcher)
-    sessions = _Sessions()
-    dispatcher._sessions = sessions  # type: ignore[attr-defined]
+    writeback = WriteBack(
+        deps=None, sessions=_Sessions(), fact_summary_store=None,
+        task_store=None, task_turn_store=None,
+        llm_artifact_sink=None, artifact_verifier=None,
+    )
+    sessions = writeback._sessions
     state = State.initial("s1", "r1", "做一个 2x2 待办卡片", None)
     state = state.bump(
         spec=state.spec.model_copy(update={"question": "请确认底图用哪张"})
     ).pause()
-    dispatcher._write_back("s1", "u1", state)  # type: ignore[attr-defined]
+    writeback.write_back("s1", "u1", state)
 
     assert sessions.args is not None
     _, _, reason, evidence = sessions.args
