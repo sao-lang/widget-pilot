@@ -339,3 +339,15 @@ def test_substitute_image_assets_rejects_malformed_tokens() -> None:
     tsx = 'const x = "{{IMG:bad name}}";'
     out = substitute_image_assets(tsx, {"bad name": "data:image/png;base64,AAAA"})
     assert out == tsx  # 名字含空格不匹配协议正则，原样保留
+
+
+# ---------- ADR-024 N7：System 提示词风险规避强化（验收项） ----------
+
+def test_system_contract_carries_copyright_and_safety_clauses() -> None:
+    """契约文本带版权声明与隐私/越权/数据外发/设备权限风险红线（N7 验收）。"""
+    assert "版权" in SYSTEM_CONTRACT_TEXT
+    assert "不得复制受版权保护的第三方作品" in SYSTEM_CONTRACT_TEXT
+    assert "隐私" in SYSTEM_CONTRACT_TEXT
+    assert "不得发起网络请求" in SYSTEM_CONTRACT_TEXT
+    assert "不得绕过、探测或破坏宿主沙箱" in SYSTEM_CONTRACT_TEXT
+    assert "未成年人" in SYSTEM_CONTRACT_TEXT

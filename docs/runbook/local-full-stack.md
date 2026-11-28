@@ -38,7 +38,6 @@ export WIDGETPILOT_MODEL_PROVIDERS=E:/vsc-workspace/widgetpilot/infra/deploy/mod
 export SILICONFLOW_API_KEY=<key 经 env 注入，不落盘>
 export NO_PROXY=api.siliconflow.cn          # 本机代理断流 api.siliconflow.cn
 export WIDGETPILOT_CONTAINER_CLI_PATH=D:/apps/podman/podman.exe
-export WIDGETPILOT_REWORK_LLM=on            # 有界返工（ADR-013 返工③）
 ```
 
 ## 3. 迁移 + 三服务

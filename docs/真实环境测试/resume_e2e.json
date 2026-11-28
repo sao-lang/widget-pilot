@@ -1,24 +1,24 @@
 {
   "first": {
     "quest": "resume-1",
-    "session_id": "defceb55-1634-4224-b060-6197b8f37378",
-    "run_id": "7068f1df-0d31-4c27-a56a-4c3ff7432e21",
+    "session_id": "16f7bc14-6d5f-4cba-a3d1-e63a21fa3faf",
+    "run_id": "7344db78-3659-456c-96bf-6a770897eb44",
     "processed": 1,
     "final_state": "AWAITING_INPUT",
     "clarify_count": 0,
-    "duration_s": 0.2,
-    "events": 3,
+    "duration_s": 0.3,
+    "events": 4,
     "seq_contiguous": true,
     "cost_ledger_rows": 0
   },
   "second": {
     "quest": "resume-2",
-    "session_id": "defceb55-1634-4224-b060-6197b8f37378",
-    "run_id": "7068f1df-0d31-4c27-a56a-4c3ff7432e21",
+    "session_id": "16f7bc14-6d5f-4cba-a3d1-e63a21fa3faf",
+    "run_id": "7344db78-3659-456c-96bf-6a770897eb44",
     "processed": 1,
-    "final_state": "COMPLETED",
+    "final_state": "FAILED",
     "clarify_count": 1,
-    "duration_s": 19.8,
+    "duration_s": 14.6,
     "events": 14,
     "seq_contiguous": true,
     "cost_ledger_rows": 1
