@@ -26,6 +26,7 @@ from packages.contracts.enums import ModelTier, SessionState
 
 if TYPE_CHECKING:
     # 仅类型检查期导入端口协议：避免 packages.context.ports 反向 import 本模块形成循环。
+    from packages.agent_core.context.budget import ContextBudget
     from packages.agent_core.context.ports import (
         AttachmentInsightPort,
         PreferencePort,
@@ -986,6 +987,8 @@ class SlotConfig:
     """ADR-009 会话历史事实摘要渲染文本；结论槽尾部追加，空串不追加。"""
     interp_context: str = ""
     """意图识别信息准备槽渲染文本（ADR-024 v2）；空串省略该槽。"""
+    budget: ContextBudget | None = None
+    """统一上下文预算（§1.3-C）：None 时各槽退回 legacy max_tokens 口径。"""
 
 
 @dataclass

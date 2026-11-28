@@ -190,7 +190,10 @@ def _retrieval_message(state: State, slots: SlotConfig) -> Message | None:
         if not line:
             continue
         # 逐条试装：超预算的证据直接丢弃（先砍证据不砍契约），小证据仍可入选。
-        if count_tokens("\n".join([*lines, line])) > slots.max_tokens:
+        retrieval_cap = (
+            slots.budget.quota("retrieval") if slots.budget is not None else slots.max_tokens
+        )
+        if count_tokens("\n".join([*lines, line])) > retrieval_cap:
             continue
         lines.append(line)
     if len(lines) == 1:
@@ -199,30 +202,66 @@ def _retrieval_message(state: State, slots: SlotConfig) -> Message | None:
 
 
 def _attachment_message(slots: SlotConfig) -> Message | None:
-    """构造附件洞察槽；端口缺失或无洞察则省略，洞察文本只作数据。"""
+    """构造附件洞察槽；端口缺失或无洞察则省略，洞察文本只作数据。
+
+    §1.3-C 统一预算：配额内逐条试装（截断语义=整条丢弃，不留半截 JSON）。
+    """
     if slots.attachment_port is None:
         return None
     insights = slots.attachment_port.insights(list(slots.attachment_refs))
     if not insights:
         return None
-    return Message("system", "\n".join([ATTACHMENT_SLOT_PREFIX, *(f"- {item}" for item in insights)]))
+    cap = (
+        slots.budget.quota("attachment") if slots.budget is not None else slots.max_tokens
+    )
+    lines = [ATTACHMENT_SLOT_PREFIX]
+    for item in insights:
+        line = f"- {item}"
+        if count_tokens("\n".join([*lines, line])) > cap:
+            break  # 附件洞察按序整条装入，超配额即止（协议化截断）
+        lines.append(line)
+    if len(lines) == 1:
+        return None
+    return Message("system", "\n".join(lines))
 
 
 def _memory_message(slots: SlotConfig) -> Message | None:
     """构造用户记忆槽；开关关闭、端口缺失或无高置信内容则省略。"""
     if not slots.include_memory or slots.preference_port is None:
         return None
-    text = slots.preference_port.injection_text(slots.user_id, slots.max_tokens)
+    memory_cap = (
+        slots.budget.quota("memory") if slots.budget is not None else slots.max_tokens
+    )
+    text = slots.preference_port.injection_text(slots.user_id, memory_cap)
     if not text:
         return None
     return Message("system", MEMORY_SLOT_PREFIX + text)
 
 
 def _interp_message(slots: SlotConfig) -> Message | None:
-    """构造意图解析槽（ADR-024 v2）；信息准备未产出则省略该槽。"""
+    """构造意图解析槽（ADR-024 v2）；信息准备未产出则省略该槽。
+
+    §1.3-C 统一预算：配额内按行尾部保留（任务简报尾部是附件/能力段，头部
+    任务类型/规格最关键——超预算从尾部丢附件明细，头绝不截断）。
+    """
     if not slots.interp_context:
         return None
-    return Message("system", INTERP_SLOT_PREFIX + "\n" + slots.interp_context)
+    cap = slots.budget.quota("interp") if slots.budget is not None else None
+    body = slots.interp_context
+    if cap is not None:
+        lines = body.splitlines()
+        kept: list[str] = []
+        used = count_tokens(INTERP_SLOT_PREFIX)
+        for line in lines:
+            cost = count_tokens(line) + 1
+            if used + cost > cap:
+                break  # 头部优先：任务类型/规格/诉求在前，附件明细在后
+            kept.append(line)
+            used += cost
+        body = "\n".join(kept)
+        if not body:
+            return None
+    return Message("system", INTERP_SLOT_PREFIX + "\n" + body)
 
 
 def _conclusion_message(state: State, fact_summary: str = "", max_tokens: int = 8000) -> Message:
@@ -273,5 +312,8 @@ def assemble(state: State, slots: SlotConfig) -> list[Message]:
         _memory_message(slots),
     )
     messages.extend(slot for slot in optional if slot is not None)
-    messages.append(_conclusion_message(state, slots.fact_summary, slots.max_tokens))
+    conclusion_cap = (
+        slots.budget.quota("conclusion") if slots.budget is not None else slots.max_tokens
+    )
+    messages.append(_conclusion_message(state, slots.fact_summary, conclusion_cap))
     return messages

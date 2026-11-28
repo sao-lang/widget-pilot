@@ -246,6 +246,14 @@ class InMemoryFactSummaryStore:
         entry = turns.get(turn_index)
         return entry[1] if entry is not None else ""
 
+    def latest_payload(self, session_id: str) -> JsonValue | None:
+        """读最新事实 payload（§1.3-B 跨轮累积合并输入）；无行 None。"""
+        turns = self.rows.get(session_id, {})
+        if not turns:
+            return None
+        idx = max(turns)
+        return turns[idx][0]
+
     def append(
         self, session_id: str, turn_index: int,
         payload: JsonValue, rendered: str,

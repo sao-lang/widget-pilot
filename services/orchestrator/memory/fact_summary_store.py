@@ -45,6 +45,17 @@ class PgFactSummaryStore:
             return 0, ""
         return int(row.turn_index), str(row.rendered)
 
+    def latest_payload(self, session_id: str) -> JsonValue | None:
+        """读最新事实的结构化 payload（§1.3-B 跨轮累积合并输入）；无行 None。"""
+        with session_scope(self._factory) as session:
+            row = session.execute(
+                select(FactSummaryRow.payload)
+                .where(FactSummaryRow.session_id == session_id)
+                .order_by(FactSummaryRow.turn_index.desc())
+                .limit(1)
+            ).scalar_one_or_none()
+        return row if row is not None else None
+
     def read_at(self, session_id: str, turn_index: int) -> str:
         """按 turn_index 读历史事实渲染文本（ADR-012 分叉快照回灌）。
 

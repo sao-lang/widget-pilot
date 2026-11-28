@@ -529,6 +529,7 @@ class Dispatcher:
                     if validation and validation.widget_type else "custom"
                 ),
                 interp_context=interp_context,
+                task_id=task_id or target_task_id,
             )
             # #42：确定性命中跳过 run()（内部发 checkpoint/cost/done），
             # 须补发终态/澄清事件，否则前端 SSE 收不到完成通知。仅非子任务

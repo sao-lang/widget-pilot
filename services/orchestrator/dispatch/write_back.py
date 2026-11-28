@@ -28,6 +28,7 @@ from services.orchestrator.dispatch.fields import (
 from services.orchestrator.llm_artifact import LlmArtifactSinkFn
 from services.orchestrator.memory.fact_summary import (
     build_fact_summary,
+    fact_summary_from_payload,
     render_fact_summary,
 )
 from services.orchestrator.memory.fact_summary_store import encode_fact_ref
@@ -59,9 +60,14 @@ class WriteBack:
         self._artifact_verifier = artifact_verifier
 
     def write_fact(
-        self, session_id: str, state: State, last_intent: str, widget_type: str
+        self, session_id: str, state: State, last_intent: str, widget_type: str,
+        *, task_id: str = "",
     ) -> None:
-        """ADR-009：DONE 终态生成并落一条 FactSummary（零 LLM，幂等）。"""
+        """ADR-009 §1.3-B：DONE 终态生成并落**跨轮累积**的 FactSummary（零 LLM）。
+
+        读取最新事实 payload → 确定性合并（同 task 覆盖 / 跨 task 追加 /
+        MAX_FACT_TASKS LRU 淘汰）→ 新行追加。读失败按首轮尽力写（不阻断）。
+        """
         if self._fact_summary_store is None:
             return
 
@@ -71,11 +77,20 @@ class WriteBack:
 
         # 读上一轮 turn 也走容错（读失败按 turn 1 尽力写，不阻断已完成的会话）
         prev_turn, _ = read_fact_summary_with_index(self._fact_summary_store, session_id)
+        try:
+            prev = fact_summary_from_payload(
+                self._fact_summary_store.latest_payload(session_id)
+            )
+        except Exception as exc:  # noqa: BLE001 - 累积输入读失败退化为首轮
+            logger.warning("fact prev payload read failed; treat as first turn: %s", exc)
+            prev = None
         fact = build_fact_summary(
             session_id, state,
             turn_index=prev_turn + 1,
             last_intent=last_intent,
             widget_type=widget_type,
+            prev=prev,
+            task_id=task_id,
         )
         self._fact_summary_store.append(
             session_id, fact.turn_index,
@@ -102,6 +117,7 @@ class WriteBack:
         last_intent: str = "",
         widget_type: str = "custom",
         interp_context: JsonObject | None = None,
+        task_id: str = "",
     ) -> None:
         """把 run() 终态映射回 SessionService（§5.2 状态迁移集中一处）。
 
@@ -113,6 +129,7 @@ class WriteBack:
             widget_type: 本轮归一化控件类型（FactSummary 用）。
             interp_context: 信息准备通道产出（ADR-024 v2）；物化 sink 据此做
                 图片占位符替换与修改目标版本链成包，None 即普通 assemble。
+            task_id: 本轮归属的 generation_task id（§1.3-B 跨轮累积合并键）。
         """
         if state.terminal is None:
             # 无终态但进入挂起（ask_user / AWAIT_INPUT）→ 等用户输入
@@ -190,7 +207,8 @@ class WriteBack:
                 # 写失败只丢事实证据（store 层 fail-closed 抛异常），不回滚已完成的
                 # 会话状态、不阻断 ACK——事实是建议不是门禁。
                 try:
-                    self.write_fact(session_id, state, last_intent, widget_type)
+                    self.write_fact(session_id, state, last_intent, widget_type,
+                                    task_id=task_id)
                 except Exception as exc:  # noqa: BLE001 - 事实写失败只丢证据
                     logger.warning("fact summary write failed; continue: %s", exc)
         else:

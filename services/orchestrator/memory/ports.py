@@ -235,6 +235,10 @@ class FactSummaryStorePort(Protocol):
         """按 turn_index 读历史事实渲染文本（分叉点快照回灌）；无行返回空串。"""
         ...
 
+    def latest_payload(self, session_id: str) -> JsonValue | None:
+        """读最新事实的结构化 payload（§1.3-B 跨轮累积的合并输入）；无行 None。"""
+        ...
+
     def append(
         self,
         session_id: str,

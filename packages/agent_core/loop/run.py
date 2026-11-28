@@ -17,6 +17,10 @@ from uuid import uuid4
 
 from packages.agent_core.budget import meter
 from packages.agent_core.constants import LEASE_TTL_S, MAX_ITER
+from packages.agent_core.context.budget import (
+    MODEL_CONTEXT_WINDOW,
+    ContextBudget,
+)
 from packages.agent_core.context.slots import assemble
 from packages.agent_core.errors import CoreError
 from packages.agent_core.events import seq as events_seq
@@ -255,6 +259,9 @@ def run(session_id: str, run_id: str, user_input: Input | str, deps: Deps, cost_
             attachment_refs=tuple(user_input.attachments),
             fact_summary=user_input.fact_summary,
             interp_context=user_input.interp_context,
+            # §1.3-C 统一上下文预算：按模型窗口推导总预算，各槽配额在装配期
+            # 确定性分配（同窗口同配额，prompt caching 前缀字节不受影响）。
+            budget=ContextBudget.from_model_window(MODEL_CONTEXT_WINDOW),
         )
     else:
         text, grid = user_input, None

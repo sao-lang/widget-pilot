@@ -73,7 +73,6 @@ class TestRedisTaskQueue:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """复审 B2：PEL 认领递增重试计数并持久化，超限写死信 Stream。"""
-        import services.orchestrator.dispatcher as disp
 
         monkeypatch.setattr("services.orchestrator.dispatch.queue_client._CLAIM_IDLE_MS", 1)  # 测试中立即视为超时（常量真身在 queue_client）
         queue = RedisTaskQueue(REDIS_URL, QUEUE_KEY, consumer="reclaim-consumer")

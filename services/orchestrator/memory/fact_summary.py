@@ -31,7 +31,12 @@ _REDACTED = "[已过滤]"
 
 @dataclass(frozen=True)
 class FactTask:
-    """单个任务的结构化事实（确定性，字段白名单）。"""
+    """单个任务的结构化事实（确定性，字段白名单）。
+
+    ``task_id`` 是合并键（ADR-006 generation_task.id，可空）：同一目标控件
+    的迭代修改**覆盖**同 task 段而非无限追加——多轮改同一个时钟不会在摘要里
+    堆出 8 条重复时钟事实。
+    """
 
     widget_type: str
     grid: str | None
@@ -39,6 +44,7 @@ class FactTask:
     key_features: tuple[str, ...]
     last_intent: str
     turn_count: int
+    task_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -76,6 +82,8 @@ def build_fact_summary(
     last_intent: str,
     widget_type: str = "custom",
     key_features: list[str] | None = None,
+    prev: FactSummary | None = None,
+    task_id: str = "",
 ) -> FactSummary:
     """从 State.spec + 输入字段纯代码抽取 FactSummary（零模型，同输入同输出）。
 
@@ -86,9 +94,11 @@ def build_fact_summary(
         last_intent: 用户本轮修改意图（须已过 M06 门禁；此处二次过滤）。
         widget_type: 归一化控件类型 hint（来自 Input，State 不承载此字段）。
         key_features: 可选关键特征列表，超上限截断（白名单短字符串）。
+        prev: 上一轮累积摘要（§1.3-B 跨轮累积）；None = 会话首轮。
+        task_id: 本轮归属的 generation_task id（合并键；同 task 覆盖）。
 
     Returns:
-        可确定性复算的 FactSummary。
+        可确定性复算的 FactSummary（合并后仍按 MAX_FACT_TASKS LRU 截断）。
     """
     spec = state.spec
     extras = spec.extras
@@ -103,11 +113,59 @@ def build_fact_summary(
         key_features=features,
         last_intent=_sanitize_intent(last_intent),
         turn_count=turn_index,
+        task_id=task_id,
     )
+    # §1.3-B 确定性合并：同 task_id 覆盖、跨 task 追加、超上限按 turn_count
+    # LRU 淘汰最旧段（只追加不改写已写行的 caching 不变量不破坏——新 summary
+    # 是新行，历史行原样保留）。
+    if prev is None:
+        tasks: tuple[FactTask, ...] = (task,)
+    else:
+        kept = tuple(t for t in prev.tasks if t.task_id != task.task_id) \
+            if task.task_id else prev.tasks
+        tasks = (*kept, task)
+        if len(tasks) > MAX_FACT_TASKS:
+            tasks = tuple(sorted(tasks, key=lambda t: t.turn_count)[-MAX_FACT_TASKS:])
     return FactSummary(
         session_id=session_id,
-        tasks=(task,)[:MAX_FACT_TASKS],
+        tasks=tasks[:MAX_FACT_TASKS],
         turn_index=turn_index,
+    )
+
+
+def fact_summary_from_payload(payload: JsonValue | None) -> FactSummary | None:
+    """从存储 payload（JSON 边界）重建 FactSummary（确定性、字段白名单）。
+
+    形状不符/无任务返回 None（诚实降级为"无累积"，不猜语义）。
+    """
+    if not isinstance(payload, dict):
+        return None
+    raw_tasks = payload.get("tasks")
+    if not isinstance(raw_tasks, list) or not raw_tasks:
+        return None
+    tasks: list[FactTask] = []
+    for item in raw_tasks:
+        if not isinstance(item, dict):
+            continue
+        features_raw = item.get("key_features")
+        tasks.append(FactTask(
+            widget_type=str(item.get("widget_type", "custom")),
+            grid=_as_short_str(item.get("grid")),
+            palette=_as_short_str(item.get("palette")),
+            key_features=tuple(
+                f for f in (features_raw if isinstance(features_raw, list) else [])
+                if isinstance(f, str) and f
+            )[:MAX_FACT_FEATURES],
+            last_intent=_sanitize_intent(str(item.get("last_intent", ""))),
+            turn_count=int(item.get("turn_count", 0) or 0),
+            task_id=str(item.get("task_id", "") or ""),
+        ))
+    if not tasks:
+        return None
+    return FactSummary(
+        session_id=str(payload.get("session_id", "")),
+        tasks=tuple(tasks[:MAX_FACT_TASKS]),
+        turn_index=int(payload.get("turn_index", tasks[-1].turn_count) or 0),
     )
 
 
