@@ -45,6 +45,22 @@ class PgFactSummaryStore:
             return 0, ""
         return int(row.turn_index), str(row.rendered)
 
+    def read_at(self, session_id: str, turn_index: int) -> str:
+        """按 turn_index 读历史事实渲染文本（ADR-012 分叉快照回灌）。
+
+        M6 修复：fork 场景 run_input 必须读 fact_summary_ref 指向的分叉点
+        快照，而不是会话最新行（否则从历史分支续跑的上下文回灌语义失真）。
+        行不存在返回空串（快照已被清理 → 退化为省略该段，不阻断）。
+        """
+        with session_scope(self._factory) as session:
+            row = session.execute(
+                select(FactSummaryRow.rendered)
+                .where(FactSummaryRow.session_id == session_id)
+                .where(FactSummaryRow.turn_index == turn_index)
+                .limit(1)
+            ).scalar_one_or_none()
+        return str(row) if row is not None else ""
+
     def append(
         self,
         session_id: str,
@@ -56,3 +72,18 @@ class PgFactSummaryStore:
         with session_scope(self._factory) as session:
             session.execute(select(func.pg_advisory_xact_lock(_FACT_ADVISORY_KEY)))
             _append(session, session_id, turn_index, payload, rendered)
+
+
+# --- fact 引用编解码（单一事实源；任务载荷/turn 行落 ref、分叉读 ref） ---
+
+def encode_fact_ref(session_id: str, turn_index: int) -> str:
+    """事实快照引用：facts/{session_id}/{turn_index}（不透明 ref，禁手拼）。"""
+    return f"facts/{session_id}/{turn_index}"
+
+
+def decode_fact_ref(ref: str) -> tuple[str, int] | None:
+    """解析事实引用；非法格式返回 None（fail-closed，不猜语义）。"""
+    parts = ref.split("/")
+    if len(parts) != 3 or parts[0] != "facts" or not parts[1] or not parts[2].isdigit():
+        return None
+    return parts[1], int(parts[2])

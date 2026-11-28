@@ -8,7 +8,6 @@ branch_id 独立命名空间（避开 uq_generation_task_parent_index）。端�
 from __future__ import annotations
 
 import uuid
-from uuid import NAMESPACE_URL, uuid5
 
 from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -171,11 +170,11 @@ class PgBranchStore:
             if row is None:
                 raise ValueError(f"branch not found: {branch_id}")
             index = int(row) + 1
-            # 复审修复（BLOCKER）：id 派生规则须与 services.orchestrator.tasks.pg_stores.turn_id
-            # 一致（wp:turn:{task_id}:{branch_id}:{index}），否则 fork 预置轮与 dispatcher
-            # 执行轮派生出两个 id、写两行。此处按同规则内联，避免 control_plane → orchestrator
-            # 反向依赖；两处 key 格式须同步变更。
-            turn_id = str(uuid5(NAMESPACE_URL, f"wp:turn:{task_id}:{branch_id}:{index}"))
+            # id 派生走 packages.contracts.ids 单一事实源（此前与本模块双处内联、
+            # 靠注释同步的隐性契约已收口；与 dispatcher 执行轮共用同一派生）。
+            from packages.contracts.ids import derive_turn_id
+
+            turn_id = derive_turn_id(task_id, index, branch_id)
             session.execute(
                 pg_insert(TaskTurn).values(
                     id=turn_id, task_id=task_id, turn_index=index,

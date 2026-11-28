@@ -231,6 +231,10 @@ class FactSummaryStorePort(Protocol):
         """
         ...
 
+    def read_at(self, session_id: str, turn_index: int) -> str:
+        """按 turn_index 读历史事实渲染文本（分叉点快照回灌）；无行返回空串。"""
+        ...
+
     def append(
         self,
         session_id: str,

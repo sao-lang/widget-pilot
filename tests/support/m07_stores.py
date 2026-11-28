@@ -240,6 +240,12 @@ class InMemoryFactSummaryStore:
         idx = max(turns)
         return idx, turns[idx][1]
 
+    def read_at(self, session_id: str, turn_index: int) -> str:
+        """按 turn_index 读历史事实（分叉快照回灌）；无行空串。"""
+        turns = self.rows.get(session_id, {})
+        entry = turns.get(turn_index)
+        return entry[1] if entry is not None else ""
+
     def append(
         self, session_id: str, turn_index: int,
         payload: JsonValue, rendered: str,

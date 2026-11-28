@@ -18,9 +18,33 @@ from packages.agent_core.types import (
     State,
     TerminalKind,
 )
-from packages.contracts.enums import AgentEventKind
+from packages.contracts.enums import AgentEventKind, SessionState
 
-__all__ = ["make_terminal_event_emitter"]
+__all__ = ["make_ask_user_event_emitter", "make_terminal_event_emitter"]
+
+
+def make_ask_user_event_emitter(deps: Deps):
+    """构造 ``Callable[[session_id, run_id, payload], None]``：直发 ASK_USER 事件帧。
+
+    补 ADR-024 N1 question 事件化缺口：run() 主循环的 LLM ask_user 与确定性
+    命中分支（terminal_event_emitter）都发澄清事件，但 validate_chain 语义
+    挂起与扇出子任务澄清此前只回写会话状态、不发事件帧——前端实时路径
+    拿不到挂起信息。本工厂供 dispatcher 在这两处补发（同一 seq 域）。
+    """
+    def emit(session_id: str, run_id: str, payload: JsonObject) -> None:
+        seq = (
+            deps.seq_allocator.next(session_id)
+            if deps.seq_allocator is not None
+            else events_seq.next_seq(deps.event_bus.all(), session_id)
+        )
+        events_seq.emit(
+            seq, SessionState.AWAITING_INPUT, Decision(DecisionKind.DONE),
+            bus=deps.event_bus, session_id=session_id, run_id=run_id,
+            trace_id=f"trace-ask-{run_id}", payload=payload,
+            now=deps.clock.now(), kind=AgentEventKind.ASK_USER.value,
+        )
+
+    return emit
 
 
 def make_terminal_event_emitter(deps: Deps):

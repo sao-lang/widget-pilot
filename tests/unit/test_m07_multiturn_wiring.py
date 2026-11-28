@@ -160,3 +160,97 @@ def test_fact_store_read_failure_is_tolerated(monkeypatch: object) -> None:
     dispatcher.process_one()
     assert captured == [""]  # 读失败容错为空，不阻断
     assert sessions.get(sid).state is SessionState.COMPLETED
+
+
+def test_fork_fact_snapshot_ref_reads_historical_row(monkeypatch: object) -> None:
+    """M6 修复：fork 任务带 fact_summary_ref → 读分叉点历史行，不读会话最新。"""
+    sessions = SessionService(InMemorySessionStore(), audit=AuditLedger())
+    sid = sessions.create("u1", "t", "4x4").id
+    row = sessions.submit_message(sid, "u1", "改农历", [])
+    run_id = row.run_id or "r-fork"
+    fact_store = InMemoryFactSummaryStore()
+    fact_store.append(sid, 1, {}, "分叉点快照：grid=4x4")
+    fact_store.append(sid, 2, {}, "最新事实：grid=2x2（fork 之后别人写的）")
+    queue = _OneShotQueue({
+        "session_id": sid, "user_id": "u1", "run_id": run_id,
+        "description": "改回深色", "grid": "4x4",
+        "fact_summary_ref": f"facts/{sid}/1",
+    })
+
+    captured: list[str] = []
+
+    def fake_run(session_id: str, run_id: str, inp: Input | str, deps: Deps,
+                 cost_sink: object = None) -> State:
+        captured.append(getattr(inp, "fact_summary", ""))
+        state = State.initial(session_id, run_id, "", grid="4x4")
+        return state.bump(
+            terminal=Terminal(kind=TerminalKind.DONE, bundle_ref="b-fork")
+        )
+
+    monkeypatch.setattr(disp_module, "run", fake_run)  # type: ignore[attr-defined]
+    dispatcher = _dispatcher(fact_store, queue, sessions, fake_run)
+    dispatcher.process_one()
+
+    # 读的是分叉点快照（turn 1），不是 turn 2 的最新事实
+    assert captured == ["分叉点快照：grid=4x4"]
+
+
+def test_fact_ref_reflexively_written_from_used_snapshot() -> None:
+    """M6 修复：载荷无 fact_summary_ref 时，task_turn 落本轮真实使用的快照引用。"""
+    from dataclasses import dataclass, field
+
+    from services.orchestrator.memory.fact_summary_store import (
+        decode_fact_ref,
+    )
+    from services.orchestrator.tasks.pg_stores import TaskTurnData
+
+    @dataclass
+    class _RecTurnStore:
+        rows: list[TaskTurnData] = field(default_factory=list)
+
+        def append(self, turn: TaskTurnData) -> None:
+            self.rows.append(turn)
+
+        def list_by_task(self, task_id: str) -> list[TaskTurnData]:
+            return [r for r in self.rows if r.task_id == task_id]
+
+    sessions = SessionService(InMemorySessionStore(), audit=AuditLedger())
+    sid = sessions.create("u1", "t", "4x4").id
+    clock = FakeClock()
+    deps = Deps(
+        model=object(),  # type: ignore[arg-type]
+        checkpoint_store=InMemoryCheckpointStore(),
+        idempotency_store=InMemoryIdempotencyStore(),
+        event_bus=InMemoryEventBus(),
+        clock=clock,
+        lease_provider=FakeLeaseProvider(clock),
+        owner="test",
+    )
+
+    def pass_validator(description: str, fields: TaskFields) -> ValidationResult:
+        return ValidationResult(ok=True, grid=GridSpec._4X4)
+
+    d = Dispatcher(
+        queue=_OneShotQueue({}),  # type: ignore[arg-type]
+        deps=deps, sessions=sessions, validator=pass_validator,
+        fact_summary_store=InMemoryFactSummaryStore(),
+    )
+    task = {"session_id": sid, "user_id": "u1", "run_id": "r-idx",
+            "description": "改农历", "task_id": "task-turn-1"}
+    turn_store = _RecTurnStore()
+
+    class _MinTaskStore:
+        def allocate_turn(self, task_id: str) -> int:
+            return 1
+
+        def update_state(self, task_id: str, state: str, **kw: object) -> None:
+            return None
+
+    d._task_store = _MinTaskStore()  # type: ignore[assignment]
+    # 直测 _write_task_turn 的 ref 组合逻辑（fact_index>0 且载荷无 ref → 编码）
+    d._task_turn_store = turn_store  # type: ignore[assignment]
+    d._write_task_turn("task-turn-1", sid, "r-idx", task, State.initial(sid, "r-idx", "改农历"),
+                       fact_index=1)
+    assert turn_store.rows
+    ref = turn_store.rows[0].fact_summary_ref
+    assert ref is not None and decode_fact_ref(ref) == (sid, 1)

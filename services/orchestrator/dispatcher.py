@@ -44,6 +44,7 @@ from services.orchestrator.memory.fact_summary import (
     build_fact_summary,
     render_fact_summary,
 )
+from services.orchestrator.memory.fact_summary_store import encode_fact_ref
 from services.orchestrator.memory.ports import FactSummaryStorePort
 from services.orchestrator.reasoning import ReasoningStage
 from services.orchestrator.reasoning_events import ReasoningSink
@@ -480,6 +481,12 @@ class Dispatcher:
         self._occurrence_sink = occurrence_sink
         self._reasoning_sink_factory = reasoning_sink_factory
         self._llm_artifact_sink = llm_artifact_sink
+        # question 事件化补漏（ADR-024 N1）：validate_chain 语义挂起与扇出子任务
+        # 澄清此前只回写状态不发事件帧；生产由 worker 注入，缺省从 deps 装配
+        # （deps 有 event_bus/seq_allocator 即可直发，测试形态同样生效）。
+        from services.orchestrator.dispatcher_events import make_ask_user_event_emitter
+
+        self._ask_user_emitter = make_ask_user_event_emitter(deps)
         # Coordinator fan-in 事件的原子 seq 分配器：统一 seq 域（2026-11-27）——
         # 优先复用 deps 注入的实例（与 run 内核/护栏同计数器）；deps 未注入时
         # 按队列 Redis URL 构造（同 key 同域），两者皆无则 fan-in fail-fast。
@@ -787,9 +794,17 @@ class Dispatcher:
             )
         else:
             # 语义挂起（规格缺失/冲突、role 歧义）：转 AWAITING_INPUT（C2/C3）
-            self._sessions.mark_awaiting_input(
-                session_id, user_id, reason or ReasonCode.SPEC_MISSING.value, ref
-            )
+            reason = reason or ReasonCode.SPEC_MISSING.value
+            self._sessions.mark_awaiting_input(session_id, user_id, reason, ref)
+            # question 事件化（ADR-024 N1）：挂起必须发 ASK_USER 事件帧，
+            # 前端实时路径才拿得到挂起原因（与 run() 内 ask_user 同 kind）。
+            self._ask_user_emitter(session_id, run_id, {
+                "question": reason,
+                "reason": reason,
+                "choices": [],
+                "missing_slots": [],
+                "evidence_ref": ref,
+            })
         return result  # 已回写终态/挂起，调用方据此跳过 run()
 
     def _plan_with_cost(
@@ -955,9 +970,15 @@ class Dispatcher:
         return True
 
     def _write_task_turn(
-        self, task_id: str, session_id: str, run_id: str, task: Task, state: State
+        self, task_id: str, session_id: str, run_id: str, task: Task, state: State,
+        *, fact_index: int = 0,
     ) -> None:
-        """ADR-009：迭代修改写一条 task_turn（turn_id 幂等，PG 失败由 store fail-closed）。"""
+        """ADR-009：迭代修改写一条 task_turn（turn_id 幂等，PG 失败由 store fail-closed）。
+
+        ``fact_index`` 是本轮 run 实际使用的事实快照序号（M6 修复）：载荷缺
+        fact_summary_ref 时按本轮真实读取的快照编码，让下一次 fork 能读回
+        「本轮看到的上下文」而不是空引用。
+        """
         store = self._task_store
         turn_store = self._task_turn_store
         if store is None or turn_store is None:
@@ -983,8 +1004,11 @@ class Dispatcher:
         parent_turn_id = _task_str(task.get(_FIELD_PARENT_TURN)) or None
         # 复审修复：单一事实源派生 id，与 pg_branch 预置轮同 key（不再内联两套规则）。
         turn_id_value = derive_turn_id(task_id, turn_index, branch_id)
-        # ADR-012 B9/B13：事实摘要引用从任务载荷透传（分叉点快照），成本按 run_id 归因
-        fact_ref = _task_str(task.get(_FIELD_FACT_REF)) or None
+        # ADR-012 B9/B13：事实摘要引用从任务载荷透传（分叉点快照），成本按 run_id 归因；
+        # 载荷缺省（首轮）按本轮真实读取的快照编码（M6 修复：引用链不再恒空）。
+        fact_ref = _task_str(task.get(_FIELD_FACT_REF)) or (
+            encode_fact_ref(session_id, fact_index) if fact_index > 0 else None
+        )
         cost_ref = run_id  # cost_ledger.run_id 唯一，按 run_id 归因到本轮（不虚构 evidence_ref 列）
         turn = TaskTurnData(
             task_id=task_id,
@@ -1231,6 +1255,26 @@ class Dispatcher:
                 if needs_clarification_answer(task):
                     session_row = self._sessions.get(session_id)
                     clarification_answer = session_row.clarification_answer
+                # ADR-009/ADR-012：事实读取容错为空串（省略该段，不阻断任务）。
+                # fork 任务带 fact_summary_ref → 读分叉点快照；否则读最新行。
+                fact_index, fact_text = 0, ""
+                fact_ref_raw = _task_str(task.get(_FIELD_FACT_REF))
+                if fact_ref_raw:
+                    from services.orchestrator.memory.fact_summary_store import (
+                        decode_fact_ref,
+                    )
+
+                    decoded = decode_fact_ref(fact_ref_raw)
+                    if decoded is not None and self._fact_summary_store is not None:
+                        try:
+                            fact_text = self._fact_summary_store.read_at(*decoded)
+                            fact_index = decoded[1]
+                        except Exception as exc:  # noqa: BLE001 - 事实读取失败只省略
+                            logger.warning("fact snapshot read failed; omit segment: %s", exc)
+                if not fact_text:
+                    fact_index, fact_text = _read_fact_summary_with_index(
+                        self._fact_summary_store, session_id
+                    )
                 run_input = Input(
                     text=_task_str(task.get(_FIELD_DESC)),
                     grid=_task_str(task.get(_FIELD_GRID)) or None,
@@ -1251,9 +1295,9 @@ class Dispatcher:
                     ),
                     clarification_answer=clarification_answer,
                     context_user_id=user_id,  # v1.6：记忆端口读取的租户键
-                    fact_summary=_read_fact_summary(
-                        self._fact_summary_store, session_id
-                    ),  # ADR-009：读失败容错为空串（省略该段，不阻断任务）
+                    fact_summary=fact_text,
+                    # ADR-009/ADR-012 M6：fork 任务带分叉点快照引用 → 读历史行，
+                    # 不读会话最新（从历史分支续跑的上下文回灌语义才成立）。
                 )
                 # v1.6：生产由 worker 注入真实记忆检索端口（B1/B6/B8），测试不注入则省略数据槽。
                 if self._input_enricher is not None:
@@ -1301,7 +1345,10 @@ class Dispatcher:
                 # ADR-009：迭代任务写 task_turn（每轮独立 run_id，旧版本不删）。
                 target_task_id = _task_str(task.get(_FIELD_TARGET_TASK))
                 if target_task_id and self._task_turn_store is not None:
-                    self._write_task_turn(target_task_id, session_id, run_id, task, state)
+                    self._write_task_turn(
+                        target_task_id, session_id, run_id, task, state,
+                        fact_index=fact_index,
+                    )
                 if task_id and self._task_store is not None:
                     terminal = state.terminal
                     done = terminal is not None and terminal.kind is TerminalKind.DONE
@@ -1360,6 +1407,20 @@ class Dispatcher:
                 if task_id and parent:
                     # B3（review）：子任务不各自写会话终态，交 Coordinator fan-in
                     # 在所有子任务终态后幂等裁决（唯一 done + 部分失败 notice）。
+                    if terminal is None and state.phase is SessionState.AWAITING_INPUT:
+                        # question 事件化（ADR-024 N1）：子任务澄清挂起此前不发
+                        # 事件帧（S39 根源之一——前端看不到挂起中的反问）。
+                        from services.orchestrator.request_context import (
+                            clarification_payload_var,
+                        )
+
+                        payload = clarification_payload_var.get() or json.dumps({
+                            "reason": state.spec.reason or "SPEC_MISSING",
+                            "question": state.spec.question,
+                            "choices": [],
+                            "missing_slots": [],
+                        }, ensure_ascii=False)
+                        self._ask_user_emitter(session_id, state.run_id, json.loads(payload))
                     self._fan_in_if_complete(session_id, user_id, parent)
                 else:
                     self._write_back(

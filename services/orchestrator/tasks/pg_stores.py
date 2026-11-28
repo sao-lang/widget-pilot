@@ -10,7 +10,6 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import cast
-from uuid import NAMESPACE_URL, uuid5
 
 from sqlalchemy import CursorResult, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -85,19 +84,10 @@ def _text(value: object) -> str:
 
 
 def turn_id(task_id: str, turn_index: int, branch_id: str = "main") -> str:
-    """轮次 id 稳定派生（ADR-012，复审修复统一为单一事实源）：
-    main 沿用旧式 uuid5(task_id,turn_index) 兼容存量；分支轮次用
-    uuid5(task_id,branch_id,turn_index) 避免跨分支撞 id。
+    """轮次 id 稳定派生（ADR-012）：委托 packages.contracts.ids 单一事实源。"""
+    from packages.contracts.ids import derive_turn_id
 
-    fork 预置轮（pg_branch.append_turn）与 dispatcher 执行轮（_write_task_turn）
-    必须共用本函数，否则同一逻辑轮派生出两个 id + 两个 turn_index。
-    """
-    key = (
-        f"wp:turn:{task_id}:{turn_index}"
-        if branch_id == "main"
-        else f"wp:turn:{task_id}:{branch_id}:{turn_index}"
-    )
-    return str(uuid5(NAMESPACE_URL, key))
+    return derive_turn_id(task_id, turn_index, branch_id)
 
 
 # 兼容既有内部调用点（本模块历史私有名）。
