@@ -1,6 +1,6 @@
 {
-  "version": "v1.0",
-  "generated": "2026-11-25",
+  "version": "v1.1",
+  "generated": "2026-11-28 长尾扩容（审计批次句式族：修改美化/取消变体/附件用途/散乱描述/跨周期）",
   "taxonomy": {
     "intent": [
       "create",
@@ -1150,6 +1150,742 @@
         "host": "home",
         "grid": "4x4",
         "data": "external",
+        "style": "none",
+        "attach_role": "none",
+        "ambiguity": "none"
+      }
+    },
+    {
+      "id": "L01",
+      "scene": "修改·美化",
+      "text": "把那个时钟的整体风格调得更清新好看些",
+      "components": {
+        "intent": "modify",
+        "operation": "none",
+        "target": "last",
+        "host": "none",
+        "grid": "none",
+        "data": "none",
+        "style": "palette",
+        "attach_role": "none",
+        "ambiguity": "none"
+      }
+    },
+    {
+      "id": "L02",
+      "scene": "修改·美化",
+      "text": "把桌面上那个日历的配色换成暖色系，看起来高级一点",
+      "components": {
+        "intent": "modify",
+        "operation": "none",
+        "target": "last",
+        "host": "desktop",
+        "grid": "none",
+        "data": "none",
+        "style": "palette",
+        "attach_role": "none",
+        "ambiguity": "none"
+      }
+    },
+    {
+      "id": "L03",
+      "scene": "修改·美化",
+      "text": "把待办清单的标题字放大一点，整体做得简约些",
+      "components": {
+        "intent": "modify",
+        "operation": "none",
+        "target": "last",
+        "host": "none",
+        "grid": "none",
+        "data": "none",
+        "style": "layout",
+        "attach_role": "none",
+        "ambiguity": "none"
+      }
+    },
+    {
+      "id": "L04",
+      "scene": "修改·美化",
+      "text": "给天气卡片换一个清爽的背景色调，别太大",
+      "components": {
+        "intent": "modify",
+        "operation": "none",
+        "target": "last",
+        "host": "none",
+        "grid": "none",
+        "data": "none",
+        "style": "palette",
+        "attach_role": "none",
+        "ambiguity": "none"
+      }
+    },
+    {
+      "id": "L05",
+      "scene": "修改·美化",
+      "text": "把这个卡片的边框改成圆角，看起来可爱一些",
+      "components": {
+        "intent": "modify",
+        "operation": "none",
+        "target": "last",
+        "host": "none",
+        "grid": "none",
+        "data": "none",
+        "style": "radius",
+        "attach_role": "none",
+        "ambiguity": "none"
+      }
+    },
+    {
+      "id": "L06",
+      "scene": "修改·美化",
+      "text": "桌面那个待办清单整体风格调得极简一点，间距紧凑些",
+      "components": {
+        "intent": "modify",
+        "operation": "none",
+        "target": "last",
+        "host": "desktop",
+        "grid": "none",
+        "data": "none",
+        "style": "layout",
+        "attach_role": "none",
+        "ambiguity": "none"
+      }
+    },
+    {
+      "id": "L07",
+      "scene": "修改·美化",
+      "text": "把秒表控件的数字放大一点，做成深色主题",
+      "components": {
+        "intent": "modify",
+        "operation": "none",
+        "target": "last",
+        "host": "none",
+        "grid": "none",
+        "data": "none",
+        "style": "theme",
+        "attach_role": "none",
+        "ambiguity": "none"
+      }
+    },
+    {
+      "id": "L08",
+      "scene": "修改·美化",
+      "text": "把日程卡片做得更精美一些，配色走高级灰",
+      "components": {
+        "intent": "modify",
+        "operation": "none",
+        "target": "last",
+        "host": "none",
+        "grid": "none",
+        "data": "none",
+        "style": "palette",
+        "attach_role": "none",
+        "ambiguity": "none"
+      }
+    },
+    {
+      "id": "L09",
+      "scene": "修改·规格",
+      "text": "把那个时钟改成 24 小时制，秒数放大一点",
+      "components": {
+        "intent": "modify",
+        "operation": "none",
+        "target": "last",
+        "host": "none",
+        "grid": "none",
+        "data": "none",
+        "style": "none",
+        "attach_role": "none",
+        "ambiguity": "none"
+      }
+    },
+    {
+      "id": "L10",
+      "scene": "修改·规格",
+      "text": "把日历从 4x4 改成 2x2，保留农历显示",
+      "components": {
+        "intent": "modify",
+        "operation": "none",
+        "target": "last",
+        "host": "none",
+        "grid": "2x2",
+        "data": "none",
+        "style": "none",
+        "attach_role": "none",
+        "ambiguity": "none"
+      }
+    },
+    {
+      "id": "L11",
+      "scene": "修改·规格",
+      "text": "把主屏上的天气卡片换成 4x2 的横版布局",
+      "components": {
+        "intent": "modify",
+        "operation": "none",
+        "target": "last",
+        "host": "desktop",
+        "grid": "4x2",
+        "data": "none",
+        "style": "none",
+        "attach_role": "none",
+        "ambiguity": "none"
+      }
+    },
+    {
+      "id": "L12",
+      "scene": "修改·规格",
+      "text": "把那个倒计时改成 3x3 的方块，加上星期显示",
+      "components": {
+        "intent": "modify",
+        "operation": "none",
+        "target": "last",
+        "host": "none",
+        "grid": "3x3",
+        "data": "none",
+        "style": "none",
+        "attach_role": "none",
+        "ambiguity": "none"
+      }
+    },
+    {
+      "id": "L13",
+      "scene": "修改·规格",
+      "text": "桌面上来一个时钟，显示时和分，最好带农历",
+      "components": {
+        "intent": "create",
+        "operation": "none",
+        "target": "new",
+        "host": "desktop",
+        "grid": "none",
+        "data": "time",
+        "style": "none",
+        "attach_role": "none",
+        "ambiguity": "none"
+      }
+    },
+    {
+      "id": "L14",
+      "scene": "取消·变体",
+      "text": "先别做了，改天再说",
+      "components": {
+        "intent": "delete",
+        "operation": "none",
+        "target": "last",
+        "host": "none",
+        "grid": "none",
+        "data": "none",
+        "style": "none",
+        "attach_role": "none",
+        "ambiguity": "none"
+      }
+    },
+    {
+      "id": "L15",
+      "scene": "取消·变体",
+      "text": "撤销刚才的修改",
+      "components": {
+        "intent": "delete",
+        "operation": "none",
+        "target": "last",
+        "host": "none",
+        "grid": "none",
+        "data": "none",
+        "style": "none",
+        "attach_role": "none",
+        "ambiguity": "none"
+      }
+    },
+    {
+      "id": "L16",
+      "scene": "取消·变体",
+      "text": "取消，不要这个天气卡片了",
+      "components": {
+        "intent": "delete",
+        "operation": "none",
+        "target": "last",
+        "host": "none",
+        "grid": "none",
+        "data": "none",
+        "style": "none",
+        "attach_role": "none",
+        "ambiguity": "none"
+      }
+    },
+    {
+      "id": "L17",
+      "scene": "取消·变体",
+      "text": "把那个日历取消掉，不做了",
+      "components": {
+        "intent": "delete",
+        "operation": "none",
+        "target": "last",
+        "host": "none",
+        "grid": "none",
+        "data": "none",
+        "style": "none",
+        "attach_role": "none",
+        "ambiguity": "none"
+      }
+    },
+    {
+      "id": "L18",
+      "scene": "取消·变体",
+      "text": "先不做了，暂时不需要这个待办清单",
+      "components": {
+        "intent": "delete",
+        "operation": "none",
+        "target": "last",
+        "host": "none",
+        "grid": "none",
+        "data": "none",
+        "style": "none",
+        "attach_role": "none",
+        "ambiguity": "none"
+      }
+    },
+    {
+      "id": "L19",
+      "scene": "附件·底图",
+      "text": "用我上传的图片作为 2x2 卡片的底图，图片下方显示今日待办",
+      "components": {
+        "intent": "create",
+        "operation": "none",
+        "target": "new",
+        "host": "none",
+        "grid": "2x2",
+        "data": "none",
+        "style": "none",
+        "attach_role": "background",
+        "ambiguity": "none"
+      }
+    },
+    {
+      "id": "L20",
+      "scene": "附件·底图",
+      "text": "用这张图当背景做一个 4x2 的日程卡片，整体清新一些",
+      "components": {
+        "intent": "create",
+        "operation": "none",
+        "target": "new",
+        "host": "none",
+        "grid": "4x2",
+        "data": "none",
+        "style": "palette",
+        "attach_role": "background",
+        "ambiguity": "none"
+      }
+    },
+    {
+      "id": "L21",
+      "scene": "附件·底图",
+      "text": "用第一张图做底图，第二张图放头像，做一个 4x2 的个人卡片",
+      "components": {
+        "intent": "create",
+        "operation": "none",
+        "target": "new",
+        "host": "none",
+        "grid": "4x2",
+        "data": "none",
+        "style": "none",
+        "attach_role": "background",
+        "ambiguity": "none"
+      }
+    },
+    {
+      "id": "L22",
+      "scene": "附件·视频",
+      "text": "把我视频第 1 到 2 秒的片段做成循环播放的背景，做一个 2x2 背景卡片",
+      "components": {
+        "intent": "create",
+        "operation": "none",
+        "target": "new",
+        "host": "none",
+        "grid": "2x2",
+        "data": "none",
+        "style": "none",
+        "attach_role": "background",
+        "ambiguity": "none"
+      }
+    },
+    {
+      "id": "L23",
+      "scene": "附件·视频",
+      "text": "截取视频第 3 秒的画面作为 2x2 天气卡片的背景图",
+      "components": {
+        "intent": "create",
+        "operation": "none",
+        "target": "new",
+        "host": "none",
+        "grid": "2x2",
+        "data": "none",
+        "style": "none",
+        "attach_role": "background",
+        "ambiguity": "none"
+      }
+    },
+    {
+      "id": "L24",
+      "scene": "附件·CSS",
+      "text": "按我上传的样式文件做一个 2x2 天气卡片，风格照着文件来",
+      "components": {
+        "intent": "create",
+        "operation": "none",
+        "target": "new",
+        "host": "none",
+        "grid": "2x2",
+        "data": "none",
+        "style": "none",
+        "attach_role": "style_ref",
+        "ambiguity": "none"
+      }
+    },
+    {
+      "id": "L25",
+      "scene": "附件·JSON",
+      "text": "按这个 JSON 配置生成机房卡片，2x2",
+      "components": {
+        "intent": "create",
+        "operation": "none",
+        "target": "new",
+        "host": "none",
+        "grid": "2x2",
+        "data": "none",
+        "style": "none",
+        "attach_role": "style_ref",
+        "ambiguity": "none"
+      }
+    },
+    {
+      "id": "L26",
+      "scene": "附件·规格",
+      "text": "按我上传的说明文件做一个控件，都按文件里的来",
+      "components": {
+        "intent": "create",
+        "operation": "none",
+        "target": "new",
+        "host": "none",
+        "grid": "none",
+        "data": "none",
+        "style": "none",
+        "attach_role": "style_ref",
+        "ambiguity": "none"
+      }
+    },
+    {
+      "id": "L27",
+      "scene": "附件·CSV",
+      "text": "用上传的温度数据做一个 2x2 环境监测卡片，显示最新温度",
+      "components": {
+        "intent": "create",
+        "operation": "none",
+        "target": "new",
+        "host": "none",
+        "grid": "2x2",
+        "data": "none",
+        "style": "none",
+        "attach_role": "data_source",
+        "ambiguity": "none"
+      }
+    },
+    {
+      "id": "L28",
+      "scene": "附件·CSV",
+      "text": "把我上传的表格数据做成 4x2 待办清单，按日期排序",
+      "components": {
+        "intent": "create",
+        "operation": "none",
+        "target": "new",
+        "host": "none",
+        "grid": "4x2",
+        "data": "none",
+        "style": "none",
+        "attach_role": "data_source",
+        "ambiguity": "none"
+      }
+    },
+    {
+      "id": "L29",
+      "scene": "散乱·多功能",
+      "text": "我想要一个能看时间的东西，最好也有日期，还要能倒计时，放在桌面",
+      "components": {
+        "intent": "create",
+        "operation": "none",
+        "target": "new",
+        "host": "desktop",
+        "grid": "none",
+        "data": "time",
+        "style": "none",
+        "attach_role": "none",
+        "ambiguity": "none"
+      }
+    },
+    {
+      "id": "L30",
+      "scene": "散乱·多功能",
+      "text": "桌面上来一个时钟，显示时和分，风格简约一点",
+      "components": {
+        "intent": "create",
+        "operation": "none",
+        "target": "new",
+        "host": "desktop",
+        "grid": "none",
+        "data": "time",
+        "style": "layout",
+        "attach_role": "none",
+        "ambiguity": "none"
+      }
+    },
+    {
+      "id": "L31",
+      "scene": "散乱·多功能",
+      "text": "想要个 2x3 的小组件，能显示今天的天气和明天的日程，清新点",
+      "components": {
+        "intent": "create",
+        "operation": "none",
+        "target": "new",
+        "host": "none",
+        "grid": "2x3",
+        "data": "none",
+        "style": "palette",
+        "attach_role": "none",
+        "ambiguity": "none"
+      }
+    },
+    {
+      "id": "L32",
+      "scene": "散乱·多功能",
+      "text": "锁屏放一个 2x2 的电量卡片，顺便显示日期",
+      "components": {
+        "intent": "create",
+        "operation": "none",
+        "target": "new",
+        "host": "lock",
+        "grid": "2x2",
+        "data": "none",
+        "style": "none",
+        "attach_role": "none",
+        "ambiguity": "none"
+      }
+    },
+    {
+      "id": "L33",
+      "scene": "散乱·多功能",
+      "text": "来一个 4x4 的大日历，能翻月，显示农历和节假日",
+      "components": {
+        "intent": "create",
+        "operation": "none",
+        "target": "new",
+        "host": "none",
+        "grid": "4x4",
+        "data": "static",
+        "style": "none",
+        "attach_role": "none",
+        "ambiguity": "none"
+      }
+    },
+    {
+      "id": "L34",
+      "scene": "散乱·多功能",
+      "text": "做一个 2x2 的倒计时卡片，距离周末还有几天那种",
+      "components": {
+        "intent": "create",
+        "operation": "none",
+        "target": "new",
+        "host": "none",
+        "grid": "2x2",
+        "data": "time",
+        "style": "none",
+        "attach_role": "none",
+        "ambiguity": "none"
+      }
+    },
+    {
+      "id": "L35",
+      "scene": "真实·时钟",
+      "text": "做一个 2x2 时钟控件，显示真实当前时间到秒，24 小时制",
+      "components": {
+        "intent": "create",
+        "operation": "none",
+        "target": "new",
+        "host": "none",
+        "grid": "2x2",
+        "data": "time",
+        "style": "none",
+        "attach_role": "none",
+        "ambiguity": "none"
+      }
+    },
+    {
+      "id": "L36",
+      "scene": "真实·时钟",
+      "text": "桌面上放一个 4x2 的世界时钟，能同时看北京和东京时间",
+      "components": {
+        "intent": "create",
+        "operation": "none",
+        "target": "new",
+        "host": "desktop",
+        "grid": "4x2",
+        "data": "time",
+        "style": "none",
+        "attach_role": "none",
+        "ambiguity": "none"
+      }
+    },
+    {
+      "id": "L37",
+      "scene": "真实·倒计时",
+      "text": "做一个 2x2 倒计时控件，精确到秒，桌面用",
+      "components": {
+        "intent": "create",
+        "operation": "none",
+        "target": "new",
+        "host": "desktop",
+        "grid": "2x2",
+        "data": "time",
+        "style": "none",
+        "attach_role": "none",
+        "ambiguity": "none"
+      }
+    },
+    {
+      "id": "L38",
+      "scene": "真实·秒表",
+      "text": "来一个 2x2 的秒表，能开始暂停和清零",
+      "components": {
+        "intent": "create",
+        "operation": "none",
+        "target": "new",
+        "host": "none",
+        "grid": "2x2",
+        "data": "time",
+        "style": "none",
+        "attach_role": "none",
+        "ambiguity": "none"
+      }
+    },
+    {
+      "id": "L39",
+      "scene": "新建·变体",
+      "text": "主屏幕放一个 4x2 的任务清单，显示今天要做的三件事",
+      "components": {
+        "intent": "create",
+        "operation": "none",
+        "target": "new",
+        "host": "home",
+        "grid": "4x2",
+        "data": "none",
+        "style": "none",
+        "attach_role": "none",
+        "ambiguity": "none"
+      }
+    },
+    {
+      "id": "L40",
+      "scene": "新建·变体",
+      "text": "负一屏来个 2x2 的快递进度卡片，显示最新一条物流",
+      "components": {
+        "intent": "create",
+        "operation": "none",
+        "target": "new",
+        "host": "neg1",
+        "grid": "2x2",
+        "data": "none",
+        "style": "none",
+        "attach_role": "none",
+        "ambiguity": "none"
+      }
+    },
+    {
+      "id": "L41",
+      "scene": "新建·变体",
+      "text": "做一个 2x2 的新闻卡片，滚动显示头条标题",
+      "components": {
+        "intent": "create",
+        "operation": "none",
+        "target": "new",
+        "host": "none",
+        "grid": "2x2",
+        "data": "static",
+        "style": "none",
+        "attach_role": "none",
+        "ambiguity": "none"
+      }
+    },
+    {
+      "id": "L42",
+      "scene": "新建·变体",
+      "text": "桌面上加一个 2x4 的股票看板，显示我关注的几只",
+      "components": {
+        "intent": "create",
+        "operation": "none",
+        "target": "new",
+        "host": "desktop",
+        "grid": "2x4",
+        "data": "static",
+        "style": "none",
+        "attach_role": "none",
+        "ambiguity": "none"
+      }
+    },
+    {
+      "id": "L43",
+      "scene": "新建·变体",
+      "text": "来一个 2x2 的备忘便签，点一下就能编辑内容",
+      "components": {
+        "intent": "create",
+        "operation": "none",
+        "target": "new",
+        "host": "none",
+        "grid": "2x2",
+        "data": "static",
+        "style": "none",
+        "attach_role": "none",
+        "ambiguity": "none"
+      }
+    },
+    {
+      "id": "L44",
+      "scene": "新建·变体",
+      "text": "放一个 3x2 的番茄钟在桌面，能开始和重置",
+      "components": {
+        "intent": "create",
+        "operation": "none",
+        "target": "new",
+        "host": "desktop",
+        "grid": "3x2",
+        "data": "static",
+        "style": "none",
+        "attach_role": "none",
+        "ambiguity": "none"
+      }
+    },
+    {
+      "id": "L45",
+      "scene": "新建·变体",
+      "text": "做一个 2x2 的心率卡片，显示最近一次测量值",
+      "components": {
+        "intent": "create",
+        "operation": "none",
+        "target": "new",
+        "host": "none",
+        "grid": "2x2",
+        "data": "static",
+        "style": "none",
+        "attach_role": "none",
+        "ambiguity": "none"
+      }
+    },
+    {
+      "id": "L46",
+      "scene": "新建·变体",
+      "text": "锁屏来一个 1x2 的日期小挂件，显示今天星期几",
+      "components": {
+        "intent": "create",
+        "operation": "none",
+        "target": "new",
+        "host": "lock",
+        "grid": "1x2",
+        "data": "static",
         "style": "none",
         "attach_role": "none",
         "ambiguity": "none"

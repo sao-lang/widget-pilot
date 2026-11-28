@@ -104,6 +104,8 @@ _WIDGET_OBJECT = re.compile(
 _LOCAL_INTENT_CONTINUE = re.compile(r"继续|接着|接着做|续做")
 _LOCAL_INTENT_CANCEL = re.compile(
     r"取消(?!按钮|键|栏)|撤销|不做了|别做了|先别做|先不做了|停掉|终止"
+    # 「不要 X 了」放弃语义（金样本 L16）；「不要显示秒数」类移除指令无「了」不命中
+    r"|不要.{0,20}了"
 )
 
 
@@ -170,6 +172,13 @@ def _explicit_slots(description: str) -> dict[str, str]:
     return out
 
 
+_MAIN_ACTION_VERB = re.compile(
+    r"做(?!得)|生成|创建|来个|来一|放个|放一|建个|装个|加个|加上"
+)
+"""主句锚定只认**生成动词**（不含改/换/取消等意图词——那些由 is_modify/
+cancel 分支自己裁决；混入会让取消句自封主句，S3 复合句防线失效）。"""
+
+
 def _intent_category(description: str) -> str:
     """描述 → 内部 IntentCategory value（v2fix：分句优先，从句不翻主句）。
 
@@ -186,9 +195,12 @@ def _intent_category(description: str) -> str:
     ]
     # 主句优先：含 grid/生成动词的分句才是用户真正要做的事，
     # 「先取消旧的，再做个2x2天气卡片」应判生成而非取消（S3）。
+    # 主句判定用**动词/网格**锚定（金样本 L18 教训）：数据+名词共现大模式
+    # （「暂时不需要这个待办清单」）是话题提及不是动作——纯名词句翻不了主句，
+    # 否则取消/修改句会被 noun 提及顶成 GENERATION。
     def is_main(sentence: str) -> bool:
         return bool(
-            any(re.search(p, sentence, re.IGNORECASE) for p in WIDGET_GENERATION_PATTERNS)
+            _MAIN_ACTION_VERB.search(sentence)
             or re.search(r"\d\s*[x×]\s*\d|[二两三四五六七八九十]\s*行", sentence)
         )
 

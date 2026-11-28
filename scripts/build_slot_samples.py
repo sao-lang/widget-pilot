@@ -68,8 +68,8 @@ def main() -> int:
             "slots": slots,
         })
     payload = {
-        "version": "v1",
-        "source": "docs/samples/widget-description-corpus.json v1.0",
+        "version": "v1.1",
+        "source": "docs/samples/widget-description-corpus.json v1.1",
         "embedding_model": "paraphrase-multilingual-MiniLM-L12-v2 (quantized ONNX)",
         "samples": out_samples,
     }
