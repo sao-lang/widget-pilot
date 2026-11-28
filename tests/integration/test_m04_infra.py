@@ -197,7 +197,11 @@ class TestRedisInfra:
                 )
             )
         events = bus.window("s1", n=10)
-        assert [e.seq for e in events] == [3, 4, 5]
+        # XTRIM approximate（§10.2-4）：截断是近似语义（保留可超 maxlen），
+        # 窗口契约只要求尾部最新事件在窗口内且有序，不要求精确条数。
+        seqs = [e.seq for e in events]
+        assert seqs == sorted(seqs)
+        assert seqs[-3:] == [3, 4, 5]
 
     def test_idempotency_setnx(self) -> None:
         """SETNX 幂等：首次占位 None，commit 后命中复用（A5）。"""

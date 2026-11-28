@@ -319,23 +319,30 @@ def build_export(view: TraceViewModel) -> tuple[bytes, str]:  # purity-exempt: d
         for key, value in span.attrs.items():
             if key.endswith("_ref") and isinstance(value, str) and "/" in value:
                 manifest_refs.append(f"{key}={value}")
-    export = {
+    now = datetime.now(UTC).isoformat()
+    # 幂等键纪律（V17）：content_hash 只覆盖确定性内容——exported_at/verified_at
+    # 等时间戳只进 payload 不进 hash，否则两次导出 hash 恒不同、export_ref 永不
+    # 复用（实测存量缺陷：幂等断言必挂）。
+    canonical = {
         "format_version": "1.0",
         "trace_id": view.trace_id,
         "session_id": view.session_id,
         "run_ids": view.run_ids,
         "view": json.loads(view.model_dump_json()),
         "events": [e.model_dump() for e in view.events],  # 事件摘要全量（payload 内联）
-        "hash_chain": {
-            "chain_ok": view.hash_chain_ok,
-            "verified_at": datetime.now(UTC).isoformat(),
-        },
+        "hash_chain": {"chain_ok": view.hash_chain_ok},
         "manifest_refs": sorted(set(manifest_refs)),
         "exported_by": "m18",
-        "exported_at": datetime.now(UTC).isoformat(),
+    }
+    content_hash = hashlib.sha256(
+        json.dumps(canonical, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    ).hexdigest()
+    export = {
+        **canonical,
+        "hash_chain": {**canonical["hash_chain"], "verified_at": now},
+        "exported_at": now,
     }
     payload = json.dumps(export, ensure_ascii=False, sort_keys=True).encode("utf-8")
-    content_hash = hashlib.sha256(payload).hexdigest()
     return payload, content_hash
 
 
