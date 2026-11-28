@@ -25,6 +25,7 @@ import json
 import logging
 from collections.abc import Callable
 from dataclasses import replace
+from typing import Final
 from uuid import uuid4
 
 from packages.agent_core.injection import Deps
