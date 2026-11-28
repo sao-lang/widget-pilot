@@ -272,6 +272,20 @@ async def main() -> None:
         raise RuntimeError("cost_ledger 注入失败：build_deps 未挂载成本账本")
     cost_ledger = deps.cost_ledger  # 闭包内局部收窄（Python 闭包不保留外部 guard 收窄）
 
+    from typing import cast as _cast
+
+    from services.orchestrator.model_cache import CacheStore, CachedModelGateway
+
+    _cache_store = _cast(CacheStore, __import__("redis").from_url(redis_url))
+
+    def _cached_model():
+        """规划调用的缓存视图（WIDGETPILOT_PLAN_CACHE=off 关闭，排查用）。"""
+        import os as _os
+
+        if _os.getenv("WIDGETPILOT_PLAN_CACHE", "on").strip().lower() == "off":
+            return deps.model
+        return CachedModelGateway(deps.model, _cache_store)
+
     def _cost_sink(state: State) -> None:
         """终态落成本账（B7 + M10 C3/B4）：user_id 与 preference_version 从真实会话/
         偏好读，检索快照回灌复现指纹（M10 §9.0b #4）。
@@ -413,7 +427,10 @@ async def main() -> None:
         input_enricher=_enrich_input, cost_sink=_cost_sink,
         fact_summary_store=PgFactSummaryStore(dsn),  # ADR-009：多轮事实真实 PG 存储
         task_store=task_store,
-        plan_llm=GatewayPlanLLM(deps.model),
+        # §5.2-2 响应缓存只包规划端口（单一正确切面）：规划是幂等单调用、
+        # PEL 重放高频；生成循环绝不缓存——同 prompt 重放会冻结 REPAIR 回边
+        # 语义（实测 E2E：全量包缓存致扇出/摘要 E2E 非终态）。
+        plan_llm=GatewayPlanLLM(_cached_model()),
         task_turn_store=task_turn_store,
         deterministic_runner=deterministic_runner,  # type: ignore[arg-type]
         terminal_event_emitter=make_terminal_event_emitter(deps),

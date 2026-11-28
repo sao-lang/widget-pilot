@@ -195,7 +195,7 @@ def build_e2e() -> dict:
         input_enricher=_enrich_input, cost_sink=_cost_sink,
         fact_summary_store=PgFactSummaryStore(PG_DSN),
         task_store=PgGenerationTaskStore(PG_DSN),
-        plan_llm=GatewayPlanLLM(deps.model),
+        plan_llm=GatewayPlanLLM(deps.model),  # 测试装配不包缓存（单测内 Redis 缺席）
         task_turn_store=PgTaskTurnStore(PG_DSN),
         # ADR-024 v2：信息准备通道对齐生产接线（解释/附件工具链/修改定位 →
         # interp_context 拼进 prompt 交主 LLM）——场景矩阵必须覆盖 llm-prepared

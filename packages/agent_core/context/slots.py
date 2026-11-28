@@ -275,6 +275,10 @@ def _conclusion_message(state: State, fact_summary: str = "", max_tokens: int = 
     if state.excluded_approaches:
         conclusions["excluded_approaches"] = list(state.excluded_approaches)
     body = json.dumps(conclusions, ensure_ascii=False, default=str)
+    # 用户澄清回答必须进 prompt（实测 bug：答案此前只落 State、模型从未看到，
+    # resume 全靠模型采样抖动撞过；缓存化后确定性复现挂起才暴露）。
+    if getattr(state, "clarification_answer", None):
+        body += "\n用户澄清回答：" + str(state.clarification_answer)
     if fact_summary:
         # 有界裁剪：按行从尾部保留，预算内才追加；prefix（spec JSON）从不改。
         budget = max(1, max_tokens)

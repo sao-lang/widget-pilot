@@ -1,21 +1,21 @@
 {
   "quest": "memory",
-  "session_id": "220c8479-0396-4e9b-86e7-64e03efd4163",
-  "run_id": "997a4670-3df8-4d43-b17d-742df44be156",
+  "session_id": "151c98c9-eb36-4c18-b33c-2d42f6c84a70",
+  "run_id": "527200ef-ab83-46b0-9262-2eb8a4b7da3d",
   "processed": 1,
   "final_state": "FAILED",
   "reason_code": "NO_VERIFIED_BUNDLE",
-  "duration_s": 19.3,
+  "duration_s": 29.0,
   "events": 10,
   "seq_contiguous": true,
   "cost_ledger_rows": 1,
   "cost": {
-    "tokens": 2486,
+    "tokens": 2677,
     "iterations": 1,
     "tool_calls": 0,
     "sandbox_minutes": 0.0,
     "model_tier": "standard",
-    "generation_path": "llm-only"
+    "generation_path": "llm-prepared"
   },
   "bundle_ref": "",
   "bundle_verified": false,
