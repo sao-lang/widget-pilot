@@ -21,7 +21,7 @@ import { Button, NavBar, TextArea, Toast } from "antd-mobile";
 
 import ReasoningPanel from "../components/ReasoningPanel.tsx";
 import TurnBranchPanel, { type BranchInfo } from "../components/TurnBranchPanel.tsx";
-import { apiFetch, apiPost } from "../lib/apiClient.ts";
+import { apiFetch, apiPost, uploadAttachment } from "../lib/apiClient.ts";
 import { useEventStream } from "../lib/useEventStream.ts";
 import type { AgentEventLike } from "../state/session-view.ts";
 import { useUiStore } from "../state/ui-store.ts";
@@ -379,6 +379,10 @@ export default function SessionPage({ sessionId }: { sessionId: string }) {
   // 输入区 / 受理指示
   const [gridDraft, setGridDraft] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  // ADR-024 N1 前端上传 UI：附件先传 /api/attachments，随消息提交 attachment_ids
+  const [pendingAttachments, setPendingAttachments] = useState<{ id: string; name: string }[]>([]);
+  const [uploadingCount, setUploadingCount] = useState(0);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [pendingRun, setPendingRun] = useState(false); // 202 后的受理指示（非乐观切态）
   const submitBaselineSeqRef = useRef(0);
   const inputRef = useRef<HTMLDivElement | null>(null);
@@ -404,7 +408,8 @@ export default function SessionPage({ sessionId }: { sessionId: string }) {
   const sentinelRef = useRef<HTMLDivElement | null>(null);
 
   const sessionState = snapshot?.state ?? (pendingRun ? "RUNNING" : "");
-  const canSubmit = SUBMITTABLE_STATES.has(sessionState) && draft.trim() !== "";
+  const canSubmit = SUBMITTABLE_STATES.has(sessionState)
+    && (draft.trim() !== "" || pendingAttachments.length > 0);
   // 快照级异常（O15 用户可见面）：终态/挂起且带原因码时展示异常卡；
   // 事件流里已有 error/interrupted 终态条目时不重复展示。
   const hasStreamTerminal = view.events.some(
@@ -466,6 +471,24 @@ export default function SessionPage({ sessionId }: { sessionId: string }) {
 
   /* ---- IO 动作（全部显式等待响应，不乐观切换不可逆状态） ---- */
 
+  /** 选择文件 → 逐个上传（multipart 直传 /api/attachments），失败即报错不静默。 */
+  const onFilesPicked = useCallback(async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setUploadingCount((n) => n + files.length);
+    try {
+      for (const file of Array.from(files)) {
+        const uploaded = await uploadAttachment(sessionId, file, `附件 ${file.name}`);
+        setPendingAttachments((prev) => [...prev, { id: uploaded.attachmentId, name: file.name }]);
+      }
+      Toast.show({ content: "附件已上传" });
+    } catch (err) {
+      toastError(err);
+    } finally {
+      setUploadingCount((n) => Math.max(0, n - files.length));
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  }, [sessionId]);
+
   /** 提交描述：202 已受理 → 清空草稿、切等待指示、重连 SSE 收事件。 */
   const submit = useCallback(async () => {
     if (!canSubmit || submitting) return;
@@ -473,21 +496,26 @@ export default function SessionPage({ sessionId }: { sessionId: string }) {
     try {
       await apiPost<{ runId?: unknown; state?: unknown }>(
         `/api/sessions/${encodeURIComponent(sessionId)}/messages`,
-        { description: draft.trim(), grid: gridDraft === null ? undefined : gridDraft },
+        {
+          description: draft.trim() || "按我上传的附件生成控件",
+          grid: gridDraft === null ? undefined : gridDraft,
+          attachment_ids: pendingAttachments.map((a) => a.id),
+        },
       );
       // 202 ≠ 成功：绝不显示「完成」，只标记受理并等待事件流
       Toast.show({ content: "已收到你的需求，开始生成" });
       submitBaselineSeqRef.current = view.lastSeq;
-      setMyMessages((prev) => [...prev, draft.trim()]);
+      setMyMessages((prev) => [...prev, draft.trim() || `[附件] ${pendingAttachments.map((a) => a.name).join("、")}`]);
       setPendingRun(true);
       setDraft("");
+      setPendingAttachments([]);
       stream.reconnect();
     } catch (err) {
       toastError(err);
     } finally {
       setSubmitting(false);
     }
-  }, [canSubmit, submitting, sessionId, draft, gridDraft, view.lastSeq, setDraft, stream]);
+  }, [canSubmit, submitting, sessionId, draft, gridDraft, view.lastSeq, setDraft, stream, pendingAttachments]);
 
   // 首个新事件到达即撤掉受理指示（真实事件接管进度展示）
   useEffect(() => {
@@ -1025,6 +1053,49 @@ export default function SessionPage({ sessionId }: { sessionId: string }) {
           boxShadow: THEME.shadow,
         }}
       >
+        {/* 附件上传（ADR-024 N1）：图片/视频/CSV/JSON/文本，随消息提交 */}
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 8, alignItems: "center" }}>
+          <button
+            type="button"
+            aria-label="添加附件"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={uploadingCount > 0}
+            style={{
+              padding: "5px 12px", borderRadius: 999, fontSize: 13,
+              border: "1px solid #d9dbe8", background: "#fff", color: THEME.textMain,
+            }}
+          >
+            {uploadingCount > 0 ? `上传中…` : "+ 附件"}
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            accept="image/*,video/mp4,text/csv,application/json,text/plain"
+            style={{ display: "none" }}
+            onChange={(e) => void onFilesPicked(e.target.files)}
+          />
+          {pendingAttachments.map((a) => (
+            <span
+              key={a.id}
+              style={{
+                display: "inline-flex", alignItems: "center", gap: 4,
+                padding: "3px 10px", borderRadius: 999, fontSize: 12,
+                background: "#eef1fb", color: THEME.primary,
+              }}
+            >
+              {a.name}
+              <button
+                type="button"
+                aria-label={`移除附件 ${a.name}`}
+                onClick={() => setPendingAttachments((prev) => prev.filter((x) => x.id !== a.id))}
+                style={{ border: "none", background: "none", color: THEME.textSub, cursor: "pointer", padding: 0 }}
+              >
+                ×
+              </button>
+            </span>
+          ))}
+        </div>
         <TextArea
           placeholder="描述你想要的桌面控件，例如：做一个 4x4 月视图日历，能翻月"
           value={draft}

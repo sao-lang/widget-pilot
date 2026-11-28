@@ -125,6 +125,50 @@ export function apiPost<T>(path: string, body?: unknown): Promise<T> {
 }
 
 /**
+ * 附件上传（M05，ADR-024 N1 前端上传 UI）：multipart 表单直传生产端点。
+ * 后端契约：POST /api/attachments（file + session_id + description），
+ * 响应信封 data.attachment_id / kind / role / clarify_hint。
+ */
+export async function uploadAttachment(
+  sessionId: string,
+  file: File,
+  description: string,
+): Promise<{ attachmentId: string; kind: string; role: string; clarifyHint: string }> {
+  const token = getToken();
+  const headers = new Headers();
+  if (token !== null && token !== "") {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+  const form = new FormData();
+  form.append("file", file);
+  form.append("session_id", sessionId);
+  form.append("description", description);
+  const resp = await fetch("/api/attachments", { method: "POST", headers, body: form });
+  const body: unknown = await resp.json().catch(() => ({}));
+  const rec = asRecord(body);
+  const data = asRecord(rec?.data);
+  const attachmentId = typeof data?.attachment_id === "string" ? data.attachment_id : "";
+  if (!resp.ok || attachmentId === "") {
+    const message = typeof rec?.message === "string" ? rec.message : `HTTP ${resp.status}`;
+    throw new ApiError({
+      code: typeof rec?.code === "string" ? rec.code : "MODEL_ERROR",
+      message,
+      traceId: typeof rec?.traceId === "string" ? rec.traceId : "",
+      retryable: false,
+      evidenceRef: null,
+      status: resp.status,
+    });
+  }
+  return {
+    attachmentId,
+    kind: typeof data?.kind === "string" ? data.kind : "",
+    role: typeof data?.role === "string" ? data.role : "",
+    clarifyHint: typeof data?.clarify_hint === "string" ? data.clarify_hint : "",
+  };
+}
+
+
+/**
  * 文本响应读取（2026-11-27 控件墙产物内容下发）：带鉴权取非 JSON 响应体。
  * 401 与 apiFetch 同语义清登录态；非 2xx 抛 ApiError（无信封可解，按状态码构造）。
  */
