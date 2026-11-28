@@ -87,7 +87,10 @@ def validate_semantic(
     # step2：描述充分性（空/过短/缺「控件类型 + 关键特征」槽位 → 不足，给具体建议）
     # B1（v1.8）：澄清态跳过——规格已由用户回答确定，描述不再复检，防止
     # 「答 4x4→描述不足→再挂起」死循环（clarify_count 2 次后 422 卡死）。
-    if not grid_confirmed:
+    # ADR-024 v2 N4：修改/继续类意图（grid_optional=True）同样跳过充分性复检——
+    # 修改的规格继承自目标 bundle，用户的增量描述（"把时钟改成 24 小时制"）
+    # 不必满足「生成级关键特征」检查；实测 S42/S43 prelude 曾被 INPUT_INVALID 拒。
+    if not grid_confirmed and not grid_optional:
         if len(description.strip()) < MIN_DESCRIPTION_LEN:
             return SemanticResult(
                 ok=False,

@@ -109,6 +109,19 @@ def main() -> None:
     def drive(sid: str, text: str, grid: str | None, att_ids: list[str],
               clarify_answer: str | None = None,
               interrupt_first: bool = False) -> dict:
+        # 复用会话自愈（2026-11-28 S15/S28 根因）：上一场景若 AWAITING_INPUT
+        # 挂起（模型反问），本场景提交会撞状态机。先以「按推荐方案继续」回答
+        # 收口到终态，再驱动本场景消息。
+        for _ in range(2):  # 模型可能连续反问，最多自愈 2 轮
+            if sessions.get(sid).state != "AWAITING_INPUT":
+                break
+            sessions.answer_clarification(sid, "u-real", f"q-auto-{sid[:8]}", "按推荐方案继续")
+            task = {"session_id": sid, "user_id": "u-real", "run_id": sessions.get(sid).run_id or "",
+                    "description": "按推荐方案继续", "grid": "", "clarification_reply": "1"}
+            env["queue"].enqueue(task)
+            for _ in range(MAX_CONSUME):
+                if env["dispatcher"].process_one() == 0:
+                    break
         """提交→循环消费→采集（多控件扇出需多次 process_one）。
 
         clarify_answer：首轮 AWAITING_INPUT 时经 SessionService.answer_clarification

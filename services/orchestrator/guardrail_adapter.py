@@ -294,6 +294,8 @@ def build_validator(
         l1_intent = _l1_rule_intent(description) or IntentCategory.WIDGET_GENERATION
         # R2（复审）：澄清重入标记透传——grid_confirmed 由此决定，不依赖 grid 解析成功。
         clarification_reply = str(fields.get("clarification_reply", "")) == "1"
+        # ADR-006：扇出子任务标记透传（子任务描述是规划片段，跳过充分性复检）。
+        child_task = str(fields.get("child_task", "")) == "1"
 
         # B1（v1.6）：从 M07 偏好 Store 读高置信 preferred_grids 注入校验链，
         # 使 D-12「记忆读了就用」在生产生效。回调未注入则不传（无内存降级）。
@@ -318,6 +320,7 @@ def build_validator(
                 budget_left=_DEFAULT_BUDGET_LEFT,  # M11 未接：宽裕默认，不误拒
                 clarified_grid=clarified_grid,
                 clarification_reply=clarification_reply,
+                child_task=child_task,
                 preferred_grids=preferred_grids,
                 event_sink=event_sink,
                 on_fallback=lambda reason: logger.warning(

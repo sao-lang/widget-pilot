@@ -788,6 +788,7 @@ class Dispatcher:
                 task.get(_FIELD_CLARIFICATION_REPLY, "")
             ),
             "user_id": user_id,  # B1：偏好读取租户键
+            "child_task": "1" if _task_str(task.get(_FIELD_TASK_INDEX)) else "",
         }
         result = self._validator(str(task.get(_FIELD_DESC, "")), fields)
         if result.ok:

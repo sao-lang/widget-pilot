@@ -137,6 +137,7 @@ def validate_chain(
     on_fallback: Callable[[str], None] | None = None,  # 降级告警回调（接 M11）
     clarified_grid: GridSpec | None = None,
     clarification_reply: bool = False,  # R2（v1.8 复审）：澄清重入标记，跳过描述充分性
+    child_task: bool = False,  # ADR-006：扇出子任务标记，跳过描述充分性（父任务已过校验）
 ) -> ValidationResult:
     """执行完整校验链，返回放行 / 挂起 / 拒绝结论。
 
