@@ -37,8 +37,11 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
-MAX_INTERP_CHARS = 6000
-"""interp_context 渲染文本硬上限（超长尾部截断，保护 prompt 预算）。"""
+MAX_INTERP_CHARS = 16000
+"""任务简报整体预算：修改场景要携带目标控件当前 TSX（典型 3-8KB），需放大。"""
+
+_MAX_TARGET_TSX_CHARS = 10000
+"""修改简报携带的目标控件当前源码预算；超出尾部截断（简报如实标注）。"""
 
 MAX_IMAGE_ASSETS = 4
 _MAX_INLINE_IMAGE_BYTES = 64 * 1024
@@ -238,6 +241,9 @@ _PURPOSE_KINDS: tuple[tuple[str, str], ...] = (
     ("识别", "image"), ("片段", "video"), ("截帧", "video"),
 )
 
+# 旧版 TSX 中物化写死的图片 data URL（还原成占位符用；非此形态不动）
+_DATA_URL_RE = re.compile(r"data:image/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+")
+
 
 def render_interp_context(ctx: JsonObject) -> str:
     """任务简报渲染（确定性，同输入字节一致）：主 LLM 看完即可直接写代码。
@@ -261,8 +267,25 @@ def render_interp_context(ctx: JsonObject) -> str:
             f"目标控件：bundle_id={target.get('bundle_id', '')}，"
             f"grid={target.get('grid', '') or '（沿用目标现状）'}，"
             f"当前内容：{_clip(str(target.get('content', '')), 200)}{caps_text}"
-            "——输出该控件的完整新版 TSX（整体重写，不是片段）"
         )
+        # 当前源码：修改重写的唯一事实基础（旧版布局/样式/逻辑都在这里）。
+        tsx = str(target.get("tsx", "") or "")
+        if tsx:
+            truncated = "…[源码超预算截断]" if len(tsx) >= _MAX_TARGET_TSX_CHARS else ""
+            lines.append(
+                "目标控件当前 TSX 源码（以此为基础整体重写——用户未提及的部分"
+                "必须原样保留其结构与行为，不要凭空重造）：\n```tsx\n"
+                + tsx + truncated + "\n```"
+            )
+            lines.append(
+                "源码中的 {{IMG:restore-N}} 占位符是旧版图片素材：保留或按需"
+                "调整位置，系统物化时会替换回真实图片（不要删除、不要编造 data URL）"
+            )
+        else:
+            lines.append(
+                "（当前源码不可读——按上方内容摘要重写，能力与 grid 沿用目标现状）"
+            )
+        lines.append("输出该控件的完整新版 TSX（整体重写，不是片段）")
 
     instances = ctx.get("instances")
     inst_list = instances if isinstance(instances, list) else []
@@ -338,8 +361,21 @@ def render_interp_context(ctx: JsonObject) -> str:
     return _clip("\n".join(lines), MAX_INTERP_CHARS)
 
 
-def _target_summary(bundle: JsonObject) -> JsonObject:
-    """目标 bundle → 修改上下文摘要（bundle_id/grid/内容文本）。"""
+def _target_summary(
+    bundle: JsonObject, asset_reader: AssetReader | None = None
+) -> tuple[JsonObject, dict[str, str]]:
+    """目标 bundle → 修改上下文摘要 + 从旧版源码还原的图片素材表。
+
+    修改场景主 LLM 必须看到**当前 TSX 源码**才能忠实整体重写（元数据摘要
+    不够——旧版布局/样式/逻辑都在源码里）。源码存于 bundle.source.content_ref
+    （带 hash 的对象引用），经 asset_reader 读取；读不到时如实留空（简报标注
+    按内容摘要重写，不编造）。
+
+    旧版 TSX 里的图片是物化后写死的 data URL（base64 会撑爆 prompt 且重复
+    占预算）——逐个还原成 ``{{IMG:restore-N}}`` 占位符，还原出的 {占位符:
+    data URL} 随返回值交回 ctx.image_assets，物化时再确定性替换回去（同一
+    素材不丢像素）。非 data URL 形态不动。
+    """
     spec = bundle.get("spec")
     grid = ""
     content_parts: list[str] = []
@@ -354,16 +390,36 @@ def _target_summary(bundle: JsonObject) -> JsonObject:
                 if isinstance(slot, dict):
                     content_parts.append(str(slot.get("content", "")))
     caps: list[str] = []
-    if isinstance(spec, dict):
-        raw_caps = spec.get("capabilities")
-        if isinstance(raw_caps, list):
-            caps = [str(c) for c in raw_caps]
+    raw_caps = spec.get("capabilities") if isinstance(spec, dict) else None
+    if isinstance(raw_caps, list):
+        caps = [str(c) for c in raw_caps]
+
+    # 当前源码读取 + data URL → 占位符还原（不可信数据纪律：只还原形态，
+    # 不解析内容；读失败/超预算如实降级，不阻断修改链路）。
+    tsx = ""
+    restored: dict[str, str] = {}
+    source = bundle.get("source")
+    content_ref = (
+        str(source.get("content_ref", "")) if isinstance(source, dict) else ""
+    )
+    if content_ref and "#sha256:" in content_ref:
+        try:
+            raw = asset_reader.get(content_ref) if asset_reader is not None else None
+        except Exception:  # noqa: BLE001 - 源码读失败降级元数据摘要
+            raw = None
+        if isinstance(raw, (bytes, bytearray, memoryview)):
+            tsx = bytes(raw).decode("utf-8", errors="replace")
+            for i, url in enumerate(dict.fromkeys(_DATA_URL_RE.findall(tsx)), start=1):
+                name = f"restore-{i}"
+                restored[name] = url
+                tsx = tsx.replace(url, f"{{{{IMG:{name}}}}}")
     return cast(JsonObject, {
         "bundle_id": str(bundle.get("bundle_id", "")),
         "grid": grid,
         "content": " / ".join(p for p in content_parts if p),
         "capabilities": caps,
-    })
+        "tsx": _clip(tsx, _MAX_TARGET_TSX_CHARS) if tsx else "",
+    }), restored
 
 
 class SessionQuery(Protocol):
@@ -441,6 +497,7 @@ def run_deterministic(
 
     # 修改/继续意图：先定位会话内目标 widget（不定位就等于改错对象）。
     target_summary: JsonObject | None = None
+    restored_assets: dict[str, str] = {}
     if fill is not None and fill.intent_id in ("WIDGET_MODIFY", "WIDGET_CONTINUE"):
         if target_store is None:
             base.update(branch="clarification", question_kind="target",
@@ -463,7 +520,7 @@ def run_deterministic(
                         target_choices=target["choices"])  # type: ignore[assignment]
             return base
         if isinstance(target, dict):
-            target_summary = _target_summary(target)
+            target_summary, restored_assets = _target_summary(target, asset_reader)
         else:
             base.update(branch="clarification", question_kind="target",
                         missing_slots=["target_bundle"])
@@ -499,6 +556,10 @@ def run_deterministic(
         chain_map = merged_slots.get("chain_by_attachment")
         chain_map = chain_map if isinstance(chain_map, dict) else {}
         image_assets = collect_image_assets(attachments, derived_refs, asset_reader)
+        # 修改场景：目标控件旧版源码里还原出的图片素材并入素材表——旧版
+        # TSX 里的 {{IMG:restore-N}} 占位符物化时才能被确定性替换回像素。
+        if target_summary is not None:
+            image_assets = {**image_assets, **restored_assets}
         attachments_brief: list[JsonValue] = []
         purpose_assigned = False
         for att in attachments:

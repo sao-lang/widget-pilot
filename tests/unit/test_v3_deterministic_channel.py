@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import base64
 from dataclasses import dataclass
 from typing import cast
 
@@ -287,3 +288,84 @@ def test_spec_contract_validates_and_builds_manifest() -> None:
     manifest = build_manifest(spec, recipe_id="llm-primary")
     assert manifest["grid"] == "2x2"
     assert manifest["model"] == "deterministic"
+
+
+# ---------- ADR-024 v2 修改场景：目标控件当前 TSX 进任务简报 ----------
+
+def test_modify_target_carries_current_tsx_and_restored_assets() -> None:
+    """修改已有控件：简报必须带旧版 TSX（data URL 还原成占位符并回灌素材表）。"""
+    from services.deterministic.channel import render_interp_context, run_deterministic
+
+    png_url = "data:image/png;base64," + base64.b64encode(_PNG).decode()
+    old_tsx = (
+        'import React from "react";\n'
+        'const banner = "{{IMG:restore-1}}";\n'
+        f'const legacy = "{png_url}";\n'
+        "export default function Widget() { return <div>{banner}{legacy}</div>; }\n"
+    )
+    bundles = [{
+        **_bundles()[0],
+        "bundle_id": "b-old",
+        "source": {"path": "widget.tsx", "content_ref": "code/s/widget.tsx#sha256:" + "d" * 64},
+        "spec": {"intent": "任务清单", "grid": "4x2", "capabilities": ["static_data"]},
+    }]
+
+    class _Reader:
+        def get(self, ref: str) -> bytes:
+            assert ref.startswith("code/s/widget.tsx#sha256:")
+            return old_tsx.encode("utf-8")
+
+    result = run_deterministic(
+        "把那个任务清单的标题改大一点",
+        user_id="u1", session_id="sess",
+        target_store=_TargetStore(bundles),
+        asset_reader=_Reader(),
+    )
+    assert result["branch"] == "prepared"
+    ctx = cast(JsonObject, result["interp_context"])
+    assert ctx["task_type"] == "modify"
+
+    # 旧版 data URL 被还原成 restore 占位符；还原出的素材进 image_assets
+    # （物化时替换回像素——修改后图片不丢）。
+    assets = cast(JsonObject, ctx["image_assets"])
+    assert "restore-1" in assets
+    assert assets["restore-1"] == png_url
+
+    target = cast(JsonObject, ctx["target"])
+    assert "{{IMG:restore-1}}" in str(target["tsx"])
+    assert png_url not in str(target["tsx"])  # base64 不进 prompt
+
+    text = render_interp_context(ctx)
+    assert "当前 TSX 源码" in text
+    assert "整体重写" in text and "原样保留" in text
+    assert "不要删除、不要编造 data URL" in text
+
+
+def test_modify_target_without_readable_source_degrades_honestly() -> None:
+    """源码读不到（无 reader/读失败）：简报如实标注按摘要重写，不编造源码。"""
+    from services.deterministic.channel import render_interp_context, run_deterministic
+
+    bundles = [{
+        **_bundles()[0],
+        "bundle_id": "b-nosrc",
+        "source": {"content_ref": "code/s/widget.tsx#sha256:" + "e" * 64},
+        "spec": {"intent": "时钟", "grid": "2x2"},
+    }]
+
+    class _Boom:
+        def get(self, ref: str) -> bytes:
+            raise RuntimeError("object store unavailable")
+
+    for reader in (None, _Boom()):
+        result = run_deterministic(
+            "把那个时钟改成 24 小时制",
+            user_id="u1", session_id="sess",
+            target_store=_TargetStore(bundles),
+            asset_reader=reader,
+        )
+        ctx = cast(JsonObject, result["interp_context"])
+        target = cast(JsonObject, ctx["target"])
+        assert target["tsx"] == ""
+        text = render_interp_context(ctx)
+        assert "当前源码不可读" in text
+        assert "```tsx" not in text
