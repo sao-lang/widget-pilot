@@ -423,6 +423,44 @@ async def main() -> None:
         llm_artifact_sink=llm_artifact_sink,
     )
 
+    # §11.2-1 熔断控制件：消费前置检查——OPEN 时任务留队列不消费，
+    # 冷却到点放 HALF_OPEN 探测，探测连续成功自动恢复（见 circuit_breaker）。
+    from services.control_plane.governance.circuit_breaker import CircuitBreaker
+
+    breaker = CircuitBreaker()
+    last_notice_ts = 0.0
+
+    def _emit_breaker_notice(state: str) -> None:
+        """熔断状态变化发 notice 事件（节流：同一 OPEN 期间只发一次）。"""
+        import time as _t
+
+        nonlocal last_notice_ts
+        if _t.monotonic() - last_notice_ts < 60:
+            return
+        last_notice_ts = _t.monotonic()
+        try:
+            from packages.agent_core.types import AgentEvent
+            from packages.contracts.enums import AgentEventKind, SessionState
+
+            seq = (
+                deps.seq_allocator.next(f"breaker-{owner}")
+                if deps.seq_allocator is not None
+                else 1
+            )
+            deps.event_bus.emit(
+                AgentEvent(
+                    seq=seq, session_id=f"breaker-{owner}", run_id="",
+                    ts=deps.clock.now().isoformat(),
+                    kind=AgentEventKind.NOTICE.value,
+                    phase=SessionState.RUNNING.value,
+                    payload={"notice": "CIRCUIT_OPEN", "state": state,
+                             "reason": breaker.trip_reason},
+                    trace_id=f"trace-breaker-{owner}",
+                )
+            )
+        except Exception as exc:  # noqa: BLE001 - notice 失败不影响闸门决策
+            print(f"[orchestrator] breaker notice emit failed: {exc}", flush=True)
+
     print(
         f"[orchestrator] worker started owner={owner} (real orchestration loop)",
         flush=True,
@@ -431,6 +469,12 @@ async def main() -> None:
     last_hb = time.monotonic()
     last_scan = time.monotonic()
     while True:
+        # §11.2-1 消费前置熔断闸门：OPEN 时任务留队列不消费（不 ACK 不丢，
+        # 恢复扫描/PEL 语义不变），冷却到点自动放探测。
+        if not breaker.allow_request():
+            _emit_breaker_notice(breaker.state)
+            await asyncio.sleep(1.0)
+            continue
         # consume 是同步阻塞（Redis XREADGROUP 短 block）；放线程池避免卡住事件循环
         # 复审 Major：单任务失败（run() 抛错）只记日志继续——任务留 PEL 由重投/死信
         # 处理，不能击穿主循环导致进程崩溃-重启循环。
@@ -438,7 +482,11 @@ async def main() -> None:
             processed = await loop.run_in_executor(None, dispatcher.process_one)
         except Exception as exc:  # noqa: BLE001 - 单任务容错，主循环必须存活
             print(f"[orchestrator] task failed (left in PEL): {exc}", flush=True)
+            breaker.record_failure()  # §11.2-1：失败入滑动窗口，超阈自动 OPEN
             processed = 0
+        else:
+            if processed:
+                breaker.record_success()  # HALF_OPEN 探测连续成功自动恢复 CLOSED
         now = time.monotonic()
         if now - last_hb >= HEARTBEAT_INTERVAL_S:
             hb_path.parent.mkdir(parents=True, exist_ok=True)

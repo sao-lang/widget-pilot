@@ -311,6 +311,17 @@ def build_deps(
                 "拒绝静默降级为 fake（生产必须真实调用 LLM）"
             )
         gateway = _EnvModelGateway(endpoint, api_key, model)
+    # §5.2-2 prompt 响应缓存：run 内确定性重放（PEL 重投/replay）命中缓存省
+    # 全价重调；键含 run_id——用户重试新 run 真实重掷不失效（ADR-009 v0.3）。
+    from typing import cast as _cast
+
+    import redis as _redis
+
+    from services.orchestrator.model_cache import CachedModelGateway, CacheStore
+
+    gateway = CachedModelGateway(
+        gateway, _cast(CacheStore, _redis.from_url(redis_url)),
+    )
     # ADR-003 / Q2 + ADR-014：composition root 单次注册全部能力（首批 + 14 个
     # 媒体工具）并冻结；视觉理解复用同一 ModelGateway（Q9）。已冻结时跳过。
     from packages.agent_core.tools.registry import is_frozen
@@ -334,7 +345,6 @@ def build_deps(
             attachments=PgAttachmentStore(dsn),
         )
         register_capabilities(
-            gateway=gateway,
             blob_reader=make_s3_blob_reader(attachment_store),
             derived_writer=attachment_store,
             session_query=session_query,
