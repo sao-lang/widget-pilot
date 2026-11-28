@@ -130,3 +130,28 @@ def test_cached_gateway_replay_hits_and_new_run_misses(monkeypatch) -> None:
     gw.complete(msgs, "standard", False)
     gw.complete(msgs, "standard", False)  # 无 run 上下文 → 键同 → 命中
     assert len(calls) == 1 and gw.hits == 1
+
+
+# ---------- §2.2-3 挂起 TTL 升级 ----------
+
+def test_stale_suspension_predicate_matches_ttl_semantics() -> None:
+    """§2.2-3 TTL 判定（纯谓词）：AWAITING 超时命中；其他状态/新鲜挂起不命中。"""
+    from datetime import UTC, datetime, timedelta
+    from types import SimpleNamespace
+
+    from packages.contracts.enums import SessionState
+    from services.orchestrator.worker import _is_stale_suspension
+
+    cutoff = datetime.now(UTC) - timedelta(hours=48)
+    stale = SimpleNamespace(state=SessionState.AWAITING_INPUT,
+                            updated_at=cutoff - timedelta(hours=1))
+    fresh = SimpleNamespace(state=SessionState.AWAITING_INPUT,
+                            updated_at=cutoff + timedelta(hours=1))
+    running = SimpleNamespace(state=SessionState.RUNNING,
+                              updated_at=cutoff - timedelta(hours=1))
+    completed = SimpleNamespace(state=SessionState.COMPLETED,
+                                updated_at=cutoff - timedelta(hours=1))
+    assert _is_stale_suspension(stale, cutoff) is True
+    assert _is_stale_suspension(fresh, cutoff) is False
+    assert _is_stale_suspension(running, cutoff) is False
+    assert _is_stale_suspension(completed, cutoff) is False

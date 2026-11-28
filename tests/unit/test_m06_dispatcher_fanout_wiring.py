@@ -424,3 +424,126 @@ def test_child_task_on_awaiting_session_processed():
     assert store.states.get("child-t1") == "DONE"  # 子任务正常执行
     # 会话保持 AWAITING（complete 仅接受 RUNNING，澄清流程负责收口）
     assert svc.get(sid).state.value == "AWAITING_INPUT"
+
+
+# ---------- §A/§C：fan-in 部分挂起透传 + partial_notice ----------
+
+def _fanin_dispatcher_with_children(sessions, task_store, children_states):
+    """构造带子任务行的 Aggregator（复用文件内既有替身风格）。"""
+    from types import SimpleNamespace
+
+    for i, st in enumerate(children_states, start=1):
+        task_store.rows.append(SimpleNamespace(
+            id=f"child-{i}", session_id="s1", parent_run_id="r-parent",
+            state=st, result_ref="b-1" if st == "DONE" else "",
+            reason_code="NO_VERIFIED_BUNDLE" if st == "FAILED" else "",
+            task_index=i, current_bundle_ref="b-1" if st == "DONE" else "",
+        ))
+    return task_store
+
+
+def test_fanin_partial_awaiting_surfaces_to_session() -> None:
+    """部分子任务澄清挂起（其余终态）→ 会话级 AWAITING（不再静默 RUNNING）。"""
+    from types import SimpleNamespace
+
+    from packages.contracts.enums import SessionState as _SS
+    from services.control_plane.governance.circuit_breaker import CircuitBreaker  # noqa: F401
+    from services.orchestrator.dispatch.fanout_planner import Aggregator
+
+    class _Sessions:
+        def __init__(self) -> None:
+            self.state = _SS.RUNNING
+            self.await_args = None
+
+        def get(self, session_id):
+            return SimpleNamespace(state=self.state)
+
+        def mark_awaiting_input(self, sid, uid, reason, ref):
+            self.await_args = (sid, uid, reason, ref)
+            self.state = _SS.AWAITING_INPUT
+
+    class _Store:
+        def __init__(self, rows):
+            self.rows = rows
+
+        def list_by_session(self, session_id):
+            return self.rows
+
+    rows = [SimpleNamespace(
+        id=f"child-{i}", session_id="s1", parent_run_id="r-parent",
+        state=state, result_ref="b-1" if state == "DONE" else "",
+        reason_code="", task_index=i,
+        current_bundle_ref="b-1" if state == "DONE" else "",
+    ) for i, state in enumerate(["DONE", "AWAITING_INPUT"], start=1)]
+
+    sessions = _Sessions()
+    agg = Aggregator(deps=SimpleNamespace(event_bus=None), sessions=sessions,
+                     task_store=_Store(rows), seq_allocator=object())
+    handled = agg.fan_in_if_complete("s1", "u1", "r-parent")
+    assert handled is True
+    assert sessions.await_args is not None
+    assert "CLARIFICATION_REQUIRED" in sessions.await_args[2]
+    assert sessions.state == "AWAITING_INPUT"
+
+
+def test_fanin_partial_notice_lists_all_bundles() -> None:
+    """2 成功 1 失败 → COMPLETED + partial notice 带全部 bundle_refs。"""
+    from types import SimpleNamespace
+
+    from services.orchestrator.dispatch.fanout_planner import Aggregator
+
+    emitted: list[tuple[str, dict]] = []
+
+    from packages.contracts.enums import SessionState as _SS
+
+    class _Sessions:
+        def __init__(self) -> None:
+            self.completed_with = None
+            self.state_val = _SS.RUNNING
+
+        def get(self, session_id):
+            return SimpleNamespace(state=self.state_val)
+
+        def complete(self, sid, ref):
+            self.completed_with = ref
+
+        def fail(self, sid, reason, ref):
+            self.completed_with = ("FAILED", reason)
+
+    class _Store:
+        def __init__(self, rows):
+            self.rows = rows
+
+        def list_by_session(self, session_id):
+            return self.rows
+
+    rows = [SimpleNamespace(
+        id=f"child-{i}", session_id="s1", parent_run_id="r-parent",
+        state=state, result_ref=ref, reason_code=rc, task_index=i,
+        current_bundle_ref=ref,
+    ) for i, (state, ref, rc) in enumerate([
+        ("DONE", "b-1", ""), ("DONE", "b-2", ""), ("FAILED", "", "NO_VERIFIED_BUNDLE"),
+    ], start=1)]
+
+    sessions = _Sessions()
+
+    class _Bus:
+        def emit(self, event):
+            emitted.append((event.kind, event.payload))
+
+    class _Alloc:
+        def __init__(self) -> None:
+            self._n = 0
+
+        def next(self, key):
+            self._n += 1
+            return self._n
+
+    agg = Aggregator(deps=SimpleNamespace(event_bus=_Bus()), sessions=sessions,
+                     task_store=_Store(rows), seq_allocator=_Alloc())
+    handled = agg.fan_in_if_complete("s1", "u1", "r-parent")
+    assert handled is True
+    assert sessions.completed_with == "b-1"  # 主产物指针语义不变
+    partials = [p for k, p in emitted if k == "notice" and "bundle_refs" in p]
+    assert partials and partials[0]["bundle_refs"] == ["b-1", "b-2"]
+    assert partials[0]["failed_tasks"][0]["taskId"] == "child-3"

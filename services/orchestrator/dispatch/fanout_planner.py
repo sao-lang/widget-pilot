@@ -34,6 +34,7 @@ from services.orchestrator.tasks.states import TaskState
 
 if TYPE_CHECKING:
     from packages.agent_core.injection import SeqAllocator
+    from services.orchestrator.tasks.coordinator import TaskResult
     from services.orchestrator.tasks.fanout import FanoutResult
     from services.orchestrator.tasks.ports import PlanningFacts
 
@@ -243,8 +244,13 @@ class Aggregator:
         """ADR-006/007 Coordinator fan-in：全部子任务终态时幂等裁决会话终态。
 
         子任务不各自写会话终态（否则第 2 个 complete 撞 only-RUNNING 冲突）。
-        这里查 generation_task 全量，未全终态返回 False；全终态调用确定性
-        fan_in，单条会话级 done/error + 部分失败 notice，并回写一次会话状态。
+        这里查 generation_task 全量：
+        - 全终态 → 确定性 fan_in，单条会话级 done/error + 部分失败 notice，
+          并回写一次会话状态；
+        - 非终态但**未终态子任务全部处于澄清挂起**（S39/dino 族）→ 会话级
+          AWAITING_INPUT 透传（此前静默留 RUNNING——前端拿不到挂起态，
+          多控件场景确定性悬置，实测 dino/summary E2E 方差的根因之一）；
+        - 其余（仍有子任务在跑/排队）→ False 等后续聚合。
         """
         store = self._task_store
         if store is None:
@@ -260,7 +266,7 @@ class Aggregator:
             fan_in,
         )
         from services.orchestrator.tasks.events import TypedEventEmitter
-        from services.orchestrator.tasks.states import TaskState
+        from services.orchestrator.tasks.states import TaskState, is_terminal
 
         results = tuple(
             TaskResult(
@@ -274,6 +280,31 @@ class Aggregator:
         )
         verdict = fan_in(results, expected_total=len(children))
         if not verdict.terminal:
+            # §A 部分挂起透传：未终态子任务全是 AWAITING_INPUT → 会话级挂起
+            # （幂等：会话已 AWAITING 则跳过）。会话仍 RUNNING 时才写。
+            awaiting = [
+                r for r in results
+                if r.state is TaskState.AWAITING_INPUT
+            ]
+            if awaiting and all(
+                is_terminal(r.state) or r.state is TaskState.AWAITING_INPUT
+                for r in results
+            ):
+                row_now = self._sessions.get(session_id)
+                if row_now.state is SessionState.RUNNING:
+                    first = awaiting[0]
+                    self._sessions.mark_awaiting_input(
+                        session_id, user_id,
+                        ReasonCode.CLARIFICATION_REQUIRED.value,
+                        f"fanout/{session_id}/{parent_run_id}/{first.task_id}",
+                    )
+                    logger.info(
+                        "fan-in partial awaiting surfaced to session: "
+                        "session=%s parent=%s awaiting_tasks=%s",
+                        session_id, parent_run_id,
+                        [r.task_id for r in awaiting],
+                    )
+                    return True
             return False
         # 幂等：只有 RUNNING 会话可写终态；重复 fan-in（重投）时 complete 抛
         # ConflictError，这里先读状态跳过，保证"唯一会话级 done"。
@@ -316,6 +347,15 @@ class Aggregator:
             if row.state is SessionState.RUNNING:
                 if bundles:
                     self._sessions.complete(session_id, bundles[0])
+                    # §4.2-C partial_notice（结构化）：会话 bundle_ref 只能指主
+                    # 产物，其余成功产物与失败清单经 notice 事件给控件墙分开展示
+                    # ——用户不再只拿到第一个成功产物（bundle_ref 语义不变）。
+                    if len(bundles) > 1 or any(
+                        r.state is not TaskState.DONE for r in results
+                    ):
+                        self._emit_partial_notice(
+                            emitter, session_id, parent_run_id, bundles, results
+                        )
                 else:
                     logger.warning(
                         "fan-in all DONE but no verified bundle; fail not fake-green: "
@@ -340,3 +380,31 @@ class Aggregator:
                 f"coordinator/{session_id}/{parent_run_id}",
             )
         return True
+
+    def _emit_partial_notice(
+        self,
+        emitter: object,
+        session_id: str,
+        parent_run_id: str,
+        bundles: list[str],
+        results: tuple[TaskResult, ...],
+    ) -> None:
+        """§4.2-C partial_notice：成功产物全清单 + 失败任务清单（notice 事件）。"""
+        from services.orchestrator.tasks.states import TaskState
+
+        try:
+            payload = {
+                "code": "PARTIAL_SUCCESS" if any(
+                    r.state is not TaskState.DONE for r in results
+                ) else "MULTI_BUNDLE",
+                "bundle_refs": bundles,
+                "failed_tasks": [
+                    {"taskId": r.task_id, "reason_code": r.reason_code}
+                    for r in results
+                    if r.state is not TaskState.DONE
+                ],
+            }
+            emitter.emit("notice", payload)  # type: ignore[attr-defined]
+        except Exception as exc:  # noqa: BLE001 - notice 失败不影响会话终态
+            logger.warning("partial notice emit failed: session=%s err=%s",
+                           session_id, exc)

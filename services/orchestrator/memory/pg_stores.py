@@ -426,6 +426,47 @@ class PgPreferenceStore:
             _upsert_preference(session, pref)
             return len(rows)
 
+    def rebuild_chain_per_user(self) -> int:
+        """一次性迁移：旧全局链（单 _GENESIS 锚）→ per-user 链（§1.3-A 部署注记）。
+
+        按 (user_id, id) 全序重算每行 row_hash（链锚 = chain_genesis(user_id)），
+        只改 row_hash 列（事件不可变字段不动）。幂等：per-user 链上重算结果
+        与现值一致时 0 行更新。返回实际改写行数。
+        """
+        with session_scope(self._factory) as session:
+            session.execute(select(func.pg_advisory_xact_lock(_PREF_ADVISORY_KEY, 0)))
+            rows = session.scalars(
+                select(PreferenceEventRow).order_by(
+                    PreferenceEventRow.user_id, PreferenceEventRow.id
+                )
+            ).all()
+            expected: dict[str, str] = {}
+            rewritten = 0
+            for row in rows:
+                event = _event_from_row(cast(Mapping[str, object], {
+                    "user_id": row.user_id,
+                    "session_id": row.session_id,
+                    "field_name": row.field_name,
+                    "old_value": row.old_value,
+                    "new_value": row.new_value,
+                    "source": row.source,
+                    "source_weight": row.source_weight,
+                    "decision": row.decision,
+                    "trace_id": row.trace_id,
+                    "created_at": row.created_at,
+                    "superseded_at": row.superseded_at,
+                    "revoked_at": row.revoked_at,
+                    "bundle_ref": row.bundle_ref,
+                    "row_hash": row.row_hash,
+                }))
+                prev = expected.get(row.user_id, chain_genesis(row.user_id))
+                new_hash = _event_hash(event, prev)
+                if row.row_hash != new_hash:
+                    row.row_hash = new_hash
+                    rewritten += 1
+                expected[row.user_id] = new_hash
+        return rewritten
+
     def verify_event_chain(self, user_id: str | None = None) -> bool:
         """验链（§1.3-A 分段消费）：按 user 分链复算 prev_hash 衔接与行哈希。
 

@@ -135,8 +135,13 @@ def test_child_clarification_writes_awaiting_not_failed() -> None:
     assert child is not None and child.state == TaskState.AWAITING_INPUT.value
 
 
-def test_child_clarification_does_not_fail_session() -> None:
-    """子任务挂起不应触发 fan_in 把会话判 FAILED（fan_in 应返回 terminal=False）。"""
+def test_child_clarification_surfaces_to_session_awaiting() -> None:
+    """子任务挂起不判 FAILED 且**透传为会话级 AWAITING**（2026-11-28 §A）。
+
+    旧语义：静默留 RUNNING（前端拿不到挂起态，多控件场景确定性悬置）。
+    新语义：未终态子任务全为澄清挂起 → fan-in 上抛会话级挂起（S39 收口），
+    绝不 FAILED；重投时幂等跳过。
+    """
     _store, svc, session, queue, deps, task_store = _setup(child_task=True)
     dispatcher = Dispatcher(
         queue=cast("object", queue), deps=deps, sessions=svc,  # type: ignore[arg-type]
@@ -144,6 +149,6 @@ def test_child_clarification_does_not_fail_session() -> None:
         deterministic_runner=_clarification_runner,
     )
     assert dispatcher.process_one() == 1
-    assert svc.get(session.id).state is SessionState.RUNNING, \
-        f"会话被误判终态: {svc.get(session.id).state}"
+    assert svc.get(session.id).state is SessionState.AWAITING_INPUT, \
+        f"子任务澄清挂起应透传会话级 AWAITING: {svc.get(session.id).state}"
     assert queue.acked == 1

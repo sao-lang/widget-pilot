@@ -15,9 +15,9 @@ import json
 import os
 import time
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from sqlalchemy import select
 
@@ -115,6 +115,53 @@ def enrich_input_ports(
         procedure_port=procedure_port,
         retrieval_port=retrieval_port,
     )
+
+
+_SUSPEND_TTL_HOURS: Final[float] = 48.0
+"""AWAITING_INPUT 悬置 TTL（§2.2-3）：超时升级为 FAILED(CLARIFICATION_LIMIT)
+（ADR-009 v0.3 下 FAILED 可重试——用户不回应的会话不再无限占用状态机）。"""
+
+
+def _is_stale_suspension(row: object, cutoff: datetime) -> bool:
+    """§2.2-3 TTL 纯判定：AWAITING_INPUT 且 updated_at 早于 cutoff（其余不命中）。"""
+    from packages.contracts.enums import SessionState
+
+    return (
+        getattr(row, "state", None) is SessionState.AWAITING_INPUT
+        and getattr(row, "updated_at", None) is not None
+        and row.updated_at < cutoff  # type: ignore[operator]
+    )
+
+
+def expire_suspended_sessions(dsn: str, *, ttl_hours: float = _SUSPEND_TTL_HOURS) -> list[str]:
+    """§2.2-3 挂起 TTL 升级：AWAITING_INPUT 超 48h → FAILED(CLARIFICATION_LIMIT)。
+
+    与恢复扫描共用同一 30s 循环（文档口径）；复用 fail 的租户/状态机校验。
+    Returns: 被升级的 session_id 列表（notice 事件消费方）。
+    """
+    cutoff = datetime.now(UTC) - timedelta(hours=ttl_hours)
+    from services.control_plane.models import Session as SessionOrm
+    from services.control_plane.sessions.service import SessionService
+
+    with session_scope(make_session_factory(dsn)) as session:
+        orm_rows = session.scalars(
+            select(SessionOrm).where(SessionOrm.state == "AWAITING_INPUT")
+        ).all()
+    # ORM 行收窄为 SessionRow dataclass（SessionOrm.to_row 口径，同 pg_stores）
+    rows = [r.to_row() for r in orm_rows]
+    stale_ids = [r.id for r in rows if _is_stale_suspension(r, cutoff)]
+    from services.control_plane.audit.pg_ledger import PgAuditLedger
+
+    sessions = SessionService(PgSessionStore(dsn), audit=PgAuditLedger(dsn))
+    expired: list[str] = []
+    for sid in stale_ids:
+        try:
+            sessions.fail(str(sid), "CLARIFICATION_LIMIT",
+                          f"suspended-ttl/{sid}/{ttl_hours}h")
+            expired.append(str(sid))
+        except Exception as exc:  # noqa: BLE001 - 单会话升级失败不阻断扫描
+            print(f"[orchestrator] suspend-ttl fail {sid}: {exc}", flush=True)
+    return expired
 
 
 def scan_expired_tasks(dsn: str) -> list[Task]:
@@ -519,6 +566,13 @@ async def main() -> None:
                 queue.replay_expired(scan_expired_tasks(dsn))
             except Exception as exc:  # noqa: BLE001 - 后台扫描容错，主循环继续
                 print(f"[orchestrator] scan_expired failed: {exc}", flush=True)
+            try:
+                # §2.2-3：挂起 TTL 升级（48h 无回应 → FAILED(CLARIFICATION_LIMIT)，可重试）
+                expired = expire_suspended_sessions(dsn)
+                for sid in expired:
+                    print(f"[orchestrator] suspended session expired: {sid}", flush=True)
+            except Exception as exc:  # noqa: BLE001 - 扫描容错，主循环继续
+                print(f"[orchestrator] suspend-ttl scan failed: {exc}", flush=True)
             last_scan = now
         if processed == 0:
             await asyncio.sleep(0.2)  # 空转让出 CPU（consume 自带 1s block）

@@ -1,24 +1,24 @@
 {
   "music": {
     "quest": "music",
-    "session_id": "bf0f38e1-9699-44af-aa16-70d00c39bfa8",
-    "run_id": "51e2422b-06d0-417a-a969-76b9b5677561",
+    "session_id": "3316fa85-47df-4e34-86cb-4da99247d2f9",
+    "run_id": "c9d82d1d-1057-48b9-8a1b-97918f915843",
     "processed": 1,
     "final_state": "COMPLETED",
     "reason_code": null,
-    "duration_s": 10.9,
+    "duration_s": 10.1,
     "events": 11,
     "seq_contiguous": true,
     "cost_ledger_rows": 1,
     "cost": {
-      "tokens": 2031,
+      "tokens": 1982,
       "iterations": 1,
       "tool_calls": 0,
-      "sandbox_minutes": 0.05751666666666667,
+      "sandbox_minutes": 0.0567,
       "model_tier": "standard",
       "generation_path": "llm-prepared"
     },
-    "bundle_ref": "acf837f4a762409baec8fb3e731c768c",
+    "bundle_ref": "5749480cd8974bbaaa2b09111f826257",
     "bundle_verified": true
   },
   "usage": {
