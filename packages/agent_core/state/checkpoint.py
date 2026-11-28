@@ -81,8 +81,10 @@ def decode_state_bytes(objects: ObjectStore, ref: str) -> bytes:
         return raw
     base = json.loads(decode_state_bytes(objects, str(doc["base_ref"])).decode("utf-8"))
     merged = dict(doc.get("snapshot", {}))
-    spec = dict(merged.get("spec", {}))
-    base_messages = list((base.get("spec", {}) or {}).get("messages", []))
+    spec = dict(merged.get("spec", {}) or {})
+    base_spec = base.get("spec", {}) or {}
+    base_messages_raw = base_spec.get("messages", [])
+    base_messages = [m for m in base_messages_raw] if isinstance(base_messages_raw, list) else []
     append = doc.get("spec_messages_append", [])
     if isinstance(append, list):
         base_messages.extend(append)
@@ -94,8 +96,9 @@ def decode_state_bytes(objects: ObjectStore, ref: str) -> bytes:
 def _latest_state_ref(store: CheckpointStore, run_id: str) -> str | None:
     """取该 run 最新 checkpoint 行的 state_ref（O(1) 查询；无行 None）。"""
     extras = cast(CheckpointStoreExtras, store)
-    if hasattr(store, "rows_for"):
-        rows = store.rows_for(run_id)
+    rows_for = getattr(store, "rows_for", None)
+    if callable(rows_for):
+        rows = cast("list[CheckpointRow]", rows_for(run_id))
     elif hasattr(store, "rows"):
         rows = extras.rows.get(run_id, [])
     else:
@@ -172,8 +175,9 @@ def chain_valid(store: CheckpointStore, run_id: str) -> bool:
     或任一环断裂即校验失败。
     """
     extras = cast(CheckpointStoreExtras, store)
-    if hasattr(store, "rows_for"):
-        raw_rows = store.rows_for(run_id)
+    rows_for = getattr(store, "rows_for", None)
+    if callable(rows_for):
+        raw_rows = cast("list[CheckpointRow]", rows_for(run_id))
     elif hasattr(store, "rows"):
         raw_rows = extras.rows.get(run_id, [])
     else:

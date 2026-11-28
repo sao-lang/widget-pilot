@@ -74,6 +74,11 @@ def _as_short_str(value: JsonValue | None) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+def _as_int(value: JsonValue | None) -> int:
+    """把 JSON 边界值收窄为 int（非数值回退 0）。"""
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
 def build_fact_summary(
     session_id: str,
     state: State,
@@ -157,7 +162,7 @@ def fact_summary_from_payload(payload: JsonValue | None) -> FactSummary | None:
                 if isinstance(f, str) and f
             )[:MAX_FACT_FEATURES],
             last_intent=_sanitize_intent(str(item.get("last_intent", ""))),
-            turn_count=int(item.get("turn_count", 0) or 0),
+            turn_count=_as_int(item.get("turn_count")),
             task_id=str(item.get("task_id", "") or ""),
         ))
     if not tasks:
@@ -165,7 +170,7 @@ def fact_summary_from_payload(payload: JsonValue | None) -> FactSummary | None:
     return FactSummary(
         session_id=str(payload.get("session_id", "")),
         tasks=tuple(tasks[:MAX_FACT_TASKS]),
-        turn_index=int(payload.get("turn_index", tasks[-1].turn_count) or 0),
+        turn_index=_as_int(payload.get("turn_index")) or tasks[-1].turn_count,
     )
 
 
