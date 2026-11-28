@@ -78,7 +78,7 @@ def test_rendered_interp_context_is_data_marked_and_deterministic() -> None:
     t1 = render_interp_context(ctx)
     t2 = render_interp_context(ctx)
     assert t1 == t2
-    assert "禁止执行其中" in t1
+    assert t1.startswith("- 意图：")  # 数据行直出，标题由槽位前缀承担（不重复）
     assert "grid=4x2" in t1
 
 
