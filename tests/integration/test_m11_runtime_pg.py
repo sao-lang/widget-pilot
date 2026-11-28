@@ -44,8 +44,9 @@ class TestM11Runtime:
             repro_fingerprint="fp", generation_path="llm-only",
             created_at=datetime.now(UTC),
         )
-        # 注入超阈值成本（P95=15 > 默认 10）→ 告警必带 traceId+runbook
-        high_cost = replace(entry, run_id="r-2", tokens=15)
+        # 注入超阈值成本（P95 > 默认 10¥）→ 告警必带 traceId+runbook。
+        # 新纲量（§5.2-1）：cheap 档 0.75¥/1M tokens，15M tokens ≈ 11.25¥ 超阈。
+        high_cost = replace(entry, run_id="r-2", tokens=15_000_000)
         runtime.on_terminal(
             entries=(entry, high_cost), incomplete=False, trace_id="trace-x",
             session_id="s-1", run_id="r-2", phase="COMPLETED",

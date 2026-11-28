@@ -76,8 +76,16 @@ def _metrics(**overrides: JsonValue) -> JsonObject:
 
 
 def _report_with_impact(metrics: JsonObject) -> dict:
+    """构造带 D 阶段指标的 runner 报告（含版本握手字段，同 runner.js 口径）。"""
+    from services.sandbox_runner.impact import (
+        expected_thresholds_hash,
+        load_impact_thresholds,
+    )
+
     report = sandbox_report(bridge_events=[])
     report["device_impact"] = metrics
+    report["runner_version"] = "1"
+    report["thresholds_hash"] = expected_thresholds_hash(load_impact_thresholds())
     return report
 
 
@@ -351,3 +359,51 @@ def test_run_sandbox_gate_off_skips_impact_cases(monkeypatch: pytest.MonkeyPatch
     assert result.passed is True
     names = [c.name for c in result.cases]
     assert not any(name.startswith("device_impact_") for name in names)
+
+
+# ---------- §6.2-4 版本握手：镜像过期 fail-closed ----------
+
+def test_runner_handshake_ok_with_matching_version_and_hash() -> None:
+    """runner 上报正确版本 + 注入阈值 hash → 握手通过。"""
+    from services.sandbox_runner.impact import (
+        expected_thresholds_hash,
+        load_impact_thresholds,
+        runner_handshake_failed,
+    )
+
+    thresholds = load_impact_thresholds()
+    report = {"runner_version": "1", "thresholds_hash": expected_thresholds_hash(thresholds)}
+    assert runner_handshake_failed(report, thresholds) is False
+
+
+def test_runner_handshake_fails_on_old_image_or_drifted_thresholds() -> None:
+    """旧镜像（缺字段/旧版本）或阈值 hash 不符 → 握手失败（fail-closed）。"""
+    from services.sandbox_runner.impact import (
+        expected_thresholds_hash,
+        load_impact_thresholds,
+        runner_handshake_failed,
+    )
+
+    thresholds = load_impact_thresholds()
+    assert runner_handshake_failed({}, thresholds) is True  # 旧镜像：无握手字段
+    assert runner_handshake_failed(
+        {"runner_version": "0", "thresholds_hash": expected_thresholds_hash(thresholds)},
+        thresholds,
+    ) is True
+    assert runner_handshake_failed(
+        {"runner_version": "1", "thresholds_hash": "0" * 64}, thresholds,
+    ) is True
+
+
+def test_expected_thresholds_hash_matches_runner_json_stringify() -> None:
+    """Python hash 口径与 runner.js JSON.stringify 一致（sorted keys + 紧凑分隔）。"""
+    import hashlib
+    import json
+
+    from services.sandbox_runner.impact import expected_thresholds_hash
+
+    thresholds = {"max_ticks_per_second": 6, "cpu_budget_wall_ms": 5000, "z": 1}
+    expected = hashlib.sha256(
+        json.dumps(thresholds, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    assert expected_thresholds_hash(thresholds) == expected

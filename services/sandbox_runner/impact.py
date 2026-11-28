@@ -112,6 +112,32 @@ def load_impact_thresholds(path: Path | None = None) -> dict[str, int]:
     return thresholds
 
 
+SANDBOX_RUNNER_VERSION = "1"
+"""D 阶段版本握手常量：与 infra/sandbox/runner.js 的 RUNNER_VERSION 同源。
+runner 上报不匹配的版本/阈值 hash → Python fail-closed 判失败（非遥测降级），
+防止旧镜像让 DEVICE_IMPACT 阶段静默形同虚设（ADR-023 §6.2-4）。"""
+
+
+def expected_thresholds_hash(thresholds: Mapping[str, int]) -> str:
+    """注入阈值的 sha256（与 runner.js 对 JSON.stringify 后的 hash 同口径）。"""
+    import hashlib
+    import json as _json
+
+    return hashlib.sha256(
+        _json.dumps(dict(thresholds), sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+
+
+def runner_handshake_failed(
+    report: Mapping[str, JsonValue], thresholds: Mapping[str, int]
+) -> bool:
+    """True = 版本/阈值握手失败（缺字段、版本不符、hash 不符）。"""
+    return (
+        report.get("runner_version") != SANDBOX_RUNNER_VERSION
+        or report.get("thresholds_hash") != expected_thresholds_hash(thresholds)
+    )
+
+
 def parse_device_impact_metrics(raw: object) -> dict[str, JsonValue] | None:
     """收窄 runner 上报的原始指标；形状非法返回 None（遥测降级，不判失败）。"""
     if not isinstance(raw, dict):

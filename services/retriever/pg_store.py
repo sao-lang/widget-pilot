@@ -19,6 +19,9 @@ from packages.agent_core.types import Candidate
 from services.control_plane.audit.pg_ledger import PgAuditLedger
 from services.control_plane.db import make_session_factory, session_scope
 from services.control_plane.models import CorpusItem
+
+_CANDIDATES_HARD_LIMIT = 200
+"""candidates() 硬上限（§4.1 P0）：按质量分降序截断，防语料增长全表加载。"""
 from services.retriever.domain import (
     CorpusDraft,
     IngestionDecision,
@@ -170,6 +173,11 @@ class PgCorpusStore:
             stmt = stmt.where(CorpusItem.widget_type == query.widget_type)
         for cap in query.capability:
             stmt = stmt.where(CorpusItem.capability.contains([cap]))
+        # 硬上限（§4.1 P0）：硬过滤是召回前的粗筛，下游融合链只取 top-k；
+        # 无 LIMIT 会随语料增长全表加载，属成本缺陷。
+        stmt = stmt.order_by(CorpusItem.quality_score.desc()).limit(
+            _CANDIDATES_HARD_LIMIT
+        )
         with session_scope(self._factory) as session:
             rows = session.scalars(stmt).all()
         return [

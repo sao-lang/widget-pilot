@@ -12,8 +12,17 @@
 // packages/contracts/device-apis.json impact_thresholds），runner 只采集不判阈值。
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { Worker } = require('worker_threads');
 const esbuild = require('esbuild');
+
+// ADR-023 §6.2-4 版本握手：runner 上报版本号 + 注入阈值 hash，Python 侧
+// fail-closed 校验——镜像过期时 DEVICE_IMPACT 阶段不再静默形同虚设。
+const RUNNER_VERSION = '1';
+
+function sha256Hex(text) {
+  return crypto.createHash('sha256').update(text, 'utf8').digest('hex');
+}
 
 const APP_DIR = '/app';
 // worker 软 deadline：widget 卡死（忙循环/死锁）时强杀转结构化失败。
@@ -583,6 +592,8 @@ function buildReport(window, grid, mountRoot, postRoot, errors, events, deviceCa
       maxChildWidth: postRoot.maxWidthPx,
       maxChildHeight: postRoot.maxHeightPx,
     });
+    report.runner_version = RUNNER_VERSION;
+    report.thresholds_hash = sha256Hex(JSON.stringify(payload.device_impact.thresholds || {}));
   }
   return report;
 }

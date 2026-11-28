@@ -53,6 +53,7 @@ from services.sandbox_runner.impact import (
     evaluate_device_impact,
     load_impact_thresholds,
     parse_device_impact_metrics,
+    runner_handshake_failed,
 )
 from services.sandbox_runner.ports import (
     DockerCliRunner,
@@ -249,6 +250,11 @@ def run_sandbox(
                         "recorded as non-failing case %s",
                         TELEMETRY_DEGRADED_CASE,
                     )
+                elif runner_handshake_failed(report, load_impact_thresholds()):
+                    # §6.2-4 版本握手 fail-closed：旧镜像/阈值不同源时 D 阶段
+                    # 判失败（SANDBOX_TEST_FAILED），绝不静默放过设备影响检测。
+                    case_specs.append(("runner_handshake", False))
+                    impact_ok = False
                 else:
                     impact_cases = evaluate_device_impact(
                         impact_metrics,
