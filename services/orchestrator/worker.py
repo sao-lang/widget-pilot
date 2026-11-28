@@ -274,7 +274,7 @@ async def main() -> None:
 
     from typing import cast as _cast
 
-    from services.orchestrator.model_cache import CacheStore, CachedModelGateway
+    from services.orchestrator.model_cache import CachedModelGateway, CacheStore
 
     _cache_store = _cast(CacheStore, __import__("redis").from_url(redis_url))
 

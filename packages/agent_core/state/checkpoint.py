@@ -105,7 +105,7 @@ def _latest_state_ref(store: CheckpointStore, run_id: str) -> str | None:
         return None
     if not rows:
         return None
-    return str(sorted(rows, key=lambda r: r["rev"])[-1]["state_ref"])
+    return str(max(rows, key=lambda r: r["rev"])["state_ref"])
 
 
 def _encode_state_payload(
