@@ -30,7 +30,7 @@ def test_e2e_g02_clock(e2e) -> None:
     text, grid = _QUESTS["g02"]
     r = run_case(e2e, "g02", text, grid)
     write_results("b4_e2e_partial.json", {"g02": r, "usage": read_usage_summary()})
-    assert r["processed"] == 1
+    assert r["processed"] >= 1  # 多控件扇出需多次消费（ADR-006）
     assert r["final_state"] in _TERMINAL_STATES, f"非确定性终态：{r}"
 
 
@@ -38,7 +38,7 @@ def test_e2e_dino_custom(e2e) -> None:
     text, grid = _QUESTS["dino"]
     r = run_case(e2e, "dino", text, grid)
     write_results("b4_e2e_partial.json", {"dino": r, "usage": read_usage_summary()})
-    assert r["processed"] == 1
+    assert r["processed"] >= 1  # 多控件扇出需多次消费（ADR-006）
     assert r["final_state"] in _TERMINAL_STATES, f"非确定性终态：{r}"
 
 
@@ -46,7 +46,7 @@ def test_e2e_g16_countdown(e2e) -> None:
     text, grid = _QUESTS["g16"]
     r = run_case(e2e, "g16", text, grid)
     write_results("b4_e2e_partial.json", {"g16": r, "usage": read_usage_summary()})
-    assert r["processed"] == 1
+    assert r["processed"] >= 1  # 多控件扇出需多次消费（ADR-006）
     assert r["final_state"] in _TERMINAL_STATES, f"非确定性终态：{r}"
 
 
@@ -54,7 +54,7 @@ def test_e2e_music_clarify(e2e) -> None:
     text, grid = _QUESTS["music"]
     r = run_case(e2e, "music", text, grid)
     write_results("b4_e2e_partial.json", {"music": r, "usage": read_usage_summary()})
-    assert r["processed"] == 1
+    assert r["processed"] >= 1  # 多控件扇出需多次消费（ADR-006）
     assert r["final_state"] in _TERMINAL_STATES, f"非确定性终态：{r}"
 
 

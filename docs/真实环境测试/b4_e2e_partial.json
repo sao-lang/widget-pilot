@@ -1,17 +1,17 @@
 {
-  "dino": {
-    "quest": "dino",
-    "session_id": "d1f92840-53cc-46a4-bf47-e4bb7ec2e4dc",
-    "run_id": "ae900925-3ff7-41e6-8d93-9638c7d05943",
+  "music": {
+    "quest": "music",
+    "session_id": "fcb16eed-54d2-4c1b-ade3-71d9b2de0992",
+    "run_id": "1e214a2f-5115-4405-887b-481639a5e84b",
     "processed": 1,
     "final_state": "FAILED",
     "reason_code": "NO_VERIFIED_BUNDLE",
-    "duration_s": 24.8,
-    "events": 28,
-    "seq_contiguous": false,
+    "duration_s": 7.6,
+    "events": 10,
+    "seq_contiguous": true,
     "cost_ledger_rows": 1,
     "cost": {
-      "tokens": 2202,
+      "tokens": 1785,
       "iterations": 1,
       "tool_calls": 0,
       "sandbox_minutes": 0.0,

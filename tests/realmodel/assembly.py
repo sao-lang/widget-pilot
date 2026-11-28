@@ -184,7 +184,6 @@ def build_e2e() -> dict:
     llm_artifact_sink = build_llm_artifact_sink(
         dsn=PG_DSN, redis_url=REDIS_URL,
         jwt_secret=os.getenv("JWT_SECRET"),
-        model_gateway=deps.model,
     )
 
     dispatcher = Dispatcher(
@@ -263,7 +262,16 @@ def run_case(env: dict, qid: str, text: str, grid: str | None) -> dict:
         "attachment_ids": [],
     })
     t0 = _t.monotonic()
-    processed = env["dispatcher"].process_one()
+    # 多控件扇出（ADR-006）：父任务 fan-out 后子任务需继续消费直到会话终态。
+    # 有界循环（防挂起死循环）：AWAITING_INPUT 也是合法终态即停。
+    processed = 0
+    for _ in range(12):
+        got = env["dispatcher"].process_one()
+        if got == 0:
+            break
+        processed += got
+        if sessions.get(sid).state in ("COMPLETED", "FAILED", "AWAITING_INPUT", "CANCELLED"):
+            break
     duration = round(_t.monotonic() - t0, 1)
     final = sessions.get(sid)
     client = redis_mod.from_url(REDIS_URL)

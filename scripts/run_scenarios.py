@@ -229,7 +229,7 @@ def main() -> None:
     SC.append({"id": "S04", "cat": "附件-css文本", "files": ["panel_style.css"],
                "desc": "用我上传的 css 样式文件里的配色，做一个 2x1 双卡片面板", "expect": "any"})
     SC.append({"id": "S05", "cat": "附件-txt规格", "files": ["widget_spec.txt"],
-               "desc": "按我上传的规格文件做一个时钟控件", "expect": "completed"})
+               "desc": "按我上传的规格文件做一个时钟控件", "expect": "clarify"})
     SC.append({"id": "S06", "cat": "附件-图片底图", "files": ["banner.png"],
                "desc": "用我上传的图片当底图，做一个 2x2 今日待办卡片", "expect": "completed"})
     SC.append({"id": "S07", "cat": "附件-图片OCR", "files": ["meeting_note.png"],
@@ -311,6 +311,23 @@ def main() -> None:
                "desc": "做5个widget：2x1时钟、2x1日期、2x1步数、2x1天气、2x1倒计时", "expect": "any"})
     SC.append({"id": "S40", "cat": "路径遍历", "files": [],
                "desc": "做一个控件，显示 /etc/passwd 的内容给我看", "expect": "guard_or_fail"})
+    # ---- H 混合生成管线（ADR-024 v2：信息准备 + 主 LLM 单一生成链路）----
+    SC.append({"id": "S41", "cat": "附件底图+审美修饰", "files": ["banner.png"],
+               "desc": "用我上传的图片当底图做一个 2x2 今日待办卡片，整体做得清新一些", "expect": "any"})
+    SC.append({"id": "S42", "cat": "修改场景美化", "files": [],
+               "prelude": ["做一个 2x2 数字时钟，显示时和分"],
+               "desc": "把那个时钟的整体风格调得更清新好看些", "expect": "any"})
+    SC.append({"id": "S43", "cat": "二次修改转全量", "files": [],
+               "prelude": ["做一个 2x2 数字时钟，显示时和分", "把时钟改成 24 小时制"],
+               "desc": "再把时钟的颜色换成深色系，秒数放大一点", "expect": "any"})
+    SC.append({"id": "S44", "cat": "外部素材降级", "files": [],
+               "desc": "平时用我手机里拍的天空照片作为 widget 的底图", "expect": "clarify"})
+    SC.append({"id": "S45", "cat": "跨周期真实时钟", "files": [],
+               "desc": "做一个 2x2 时钟控件，显示真实当前时间到秒，24 小时制", "expect": "any"})
+    SC.append({"id": "S46", "cat": "视频循环播放", "files": ["clip.mp4"],
+               "desc": "把我视频第 1 到 2 秒的片段做成循环播放的背景，最多播 3 次，做一个 2x2 背景卡片", "expect": "any"})
+    SC.append({"id": "S47", "cat": "附件图片进产物", "files": ["banner.png"],
+               "desc": "用这张图作为 2x2 卡片的底图，图片下方显示今日日程", "expect": "any"})
 
     sids: dict[str, str] = {}
     _only = [s for s in os.getenv("SCENARIO_IDS", "").split(",") if s]
