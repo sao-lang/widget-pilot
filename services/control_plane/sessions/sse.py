@@ -75,8 +75,24 @@ class RedisEventSource:
         """
         if not session_id:
             return []  # 无 session 无法定位 Redis Stream key
+        window = self._window_of(session_id, self._window_n)
+        if not window:
+            return []
+        # §10.2-2 gap 协议：客户端游标落在窗口之前（XTRIM 截断/长时间离线）→
+        # 先发一帧 history_gap，前端收到后触发一次 history 全量拉取合并——
+        # 静默丢事件变显式可恢复（不再无标记断档）。
+        min_seq = min(int(getattr(e, "seq", 0)) for e in window)
         result: list[SSEEvent] = []
-        for event in self._window_of(session_id, self._window_n):
+        if last_event_id > 0 and last_event_id < min_seq - 1:
+            result.append(
+                {
+                    "seq": min_seq - 1,
+                    "kind": "history_gap",
+                    "payload": {"from": last_event_id, "to": min_seq - 1},
+                    "branchId": None,
+                }
+            )
+        for event in window:
             seq = getattr(event, "seq", 0)
             if seq > last_event_id:
                 result.append(

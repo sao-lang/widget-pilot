@@ -143,3 +143,32 @@ def test_build_deps_injects_pg_history(monkeypatch) -> None:
     bus = deps.event_bus
     assert getattr(bus, "_history", None) is not None, \
         "build_deps 的 event_bus 必须注入 PgEventHistoryStore（ADR-008 双写）"
+
+
+def test_since_window_gap_emits_history_gap_frame() -> None:
+    """§10.2-2 gap 协议：游标落在窗口前 → 先发 history_gap 帧（显式可恢复）。"""
+    from packages.agent_core.types import AgentEvent
+
+    def _ev(seq: int) -> AgentEvent:
+        return AgentEvent(
+            seq=seq, session_id="s1", run_id="r1", ts="2026-01-01T00:00:00+00:00",
+            kind="checkpoint", phase="RUNNING", payload={}, trace_id="t1",
+        )
+
+    # 窗口 [100,101,102]，客户端游标 50（落后窗口起点）→ gap 帧 from=50 to=99
+    src = RedisEventSource(lambda session_id, n: [_ev(100), _ev(101), _ev(102)], 500)  # type: ignore[arg-type]
+    events = src.since(50, "s1")
+    assert events[0]["kind"] == "history_gap"
+    assert events[0]["payload"] == {"from": 50, "to": 99}
+    assert [e["seq"] for e in events[1:]] == [100, 101, 102]
+
+    # 游标=99（正好衔接窗口起点）→ 无 gap（99 与 100 连续，无丢失）
+    events2 = src.since(99, "s1")
+    assert all(e["kind"] != "history_gap" for e in events2)
+    # 游标=90（91~99 已被截断）→ 有 gap（丢失必须显式）
+    events2b = src.since(90, "s1")
+    assert events2b and events2b[0]["kind"] == "history_gap"
+
+    # 游标=0（首次连接）→ 无 gap（全量回放语义）
+    events3 = src.since(0, "s1")
+    assert all(e["kind"] != "history_gap" for e in events3)

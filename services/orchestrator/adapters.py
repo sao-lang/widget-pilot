@@ -515,11 +515,15 @@ class RedisEventBus:
                 "seq": event.seq,
                 "kind": event.kind,  # AgentEvent.kind 已是 AgentEventKind 的 wire 字符串
                 "payload": event.payload,
+                # §10.2-1 修帧：branchId 进流帧——ADR-012 分支归因在实时路径
+                # （回放+tail）此前整体失效（_decode_tail_frame 读 branchId 恒 None）。
+                "branchId": event.branch_id or None,
             },
             default=str,
         )
         client.xadd(key, {"data": payload})
-        client.xtrim(key, maxlen=self._window_n, approximate=False)
+        # §10.2-4：XTRIM 改 approximate（每条 emit 精确 trim 是 O(窗口) 开销）
+        client.xtrim(key, maxlen=self._window_n, approximate=True)
 
     def window(self, session_id: str, n: int) -> list[AgentEvent]:
         """返回该会话最近 n 条事件（XREVRANGE 取尾部）。"""

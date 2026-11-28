@@ -108,3 +108,33 @@ def test_history_limit_cap():
     svc = EventHistoryService(FakeEventHistory())
     with pytest.raises(ValueError):
         svc.history("s1", limit=201)
+
+
+# ---------- §10.2 修帧：branchId 进流帧 + XTRIM approximate ----------
+
+def test_emit_frame_carries_branch_id() -> None:
+    """XADD 流帧带 branchId——实时路径（回放+tail）分支归因不再恒 None。"""
+    import json
+
+    from packages.agent_core.types import AgentEvent
+
+    class _Redis:
+        def __init__(self) -> None:
+            self.frames: list[str] = []
+
+        def xadd(self, key, fields):
+            self.frames.append(fields["data"])
+            return "1-1"
+
+        def xtrim(self, key, maxlen, approximate):
+            return 0
+
+    bus = RedisEventBus("redis://unused", 500, make_event_decoder(), client=_Redis())
+    ev = AgentEvent(
+        seq=7, session_id="s1", run_id="r1", ts="2026-01-01T00:00:00+00:00",
+        kind="checkpoint", phase="RUNNING", payload={"rev": 1}, trace_id="t1",
+        branch_id="br-42",
+    )
+    bus.emit(ev)
+    frame = json.loads(bus._client.frames[0])
+    assert frame["branchId"] == "br-42"
