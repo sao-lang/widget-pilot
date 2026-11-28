@@ -12,17 +12,8 @@
 // packages/contracts/device-apis.json impact_thresholds），runner 只采集不判阈值。
 const fs = require('fs');
 const path = require('path');
-const crypto = require('crypto');
 const { Worker } = require('worker_threads');
 const esbuild = require('esbuild');
-
-// ADR-023 §6.2-4 版本握手：runner 上报版本号 + 注入阈值 hash，Python 侧
-// fail-closed 校验——镜像过期时 DEVICE_IMPACT 阶段不再静默形同虚设。
-const RUNNER_VERSION = '1';
-
-function sha256Hex(text) {
-  return crypto.createHash('sha256').update(text, 'utf8').digest('hex');
-}
 
 const APP_DIR = '/app';
 // worker 软 deadline：widget 卡死（忙循环/死锁）时强杀转结构化失败。
@@ -78,7 +69,14 @@ async function compileTsx(source) {
 // 报告形状与原单线程版完全一致（stages.compile/render/bridge + interactions +
 // device_calls + logs + snapshot），D 阶段启用时追加 device_impact 原始指标。
 // ---------------------------------------------------------------------------
-const WORKER_CODE = `'use strict';
+const WORKER_CODE = `
+// ADR-023 §6.2-4 版本握手：worker 内上报版本号 + 注入阈值 hash（作用域在 worker 内）
+const RUNNER_VERSION = '1';
+function sha256Hex(text) {
+  const crypto = require('crypto');
+  return crypto.createHash('sha256').update(text, 'utf8').digest('hex');
+}
+'use strict';
 const { parentPort, MessageChannel } = require('worker_threads');
 
 // ADR-023 阈值兜底（同值副本）：运行时真值经 payload.device_impact.thresholds
@@ -461,6 +459,7 @@ function impactMetrics(sim, root) {
 }
 
 function runRender(jsdomModule, payload, compiled) {
+  const thresholdsHash = sha256Hex(JSON.stringify((payload.device_impact && payload.device_impact.thresholds) || {}));
   const { JSDOM, VirtualConsole } = jsdomModule;
   const logs = [];
   const impactEnabled = Boolean(payload.device_impact && payload.device_impact.enabled === true);
@@ -543,16 +542,16 @@ function runRender(jsdomModule, payload, compiled) {
           postRoot.textChars = after.rootTextChars;
           postRoot.maxWidthPx = after.maxChildWidth;
           postRoot.maxHeightPx = after.maxChildHeight;
-          resolve(buildReport(window, grid, mountRoot, postRoot, errors, events, deviceCalls, sim, dom, impactEnabled, logs, compiled));
+          resolve(buildReport(window, grid, mountRoot, postRoot, errors, events, deviceCalls, sim, dom, impactEnabled, logs, compiled, thresholdsHash));
         }, 30);
       } else {
-        resolve(buildReport(window, grid, mountRoot, postRoot, errors, events, deviceCalls, sim, dom, impactEnabled, logs, compiled));
+        resolve(buildReport(window, grid, mountRoot, postRoot, errors, events, deviceCalls, sim, dom, impactEnabled, logs, compiled, thresholdsHash));
       }
     }, 30);
   });
 }
 
-function buildReport(window, grid, mountRoot, postRoot, errors, events, deviceCalls, sim, dom, impactEnabled, logs, compiled) {
+function buildReport(window, grid, mountRoot, postRoot, errors, events, deviceCalls, sim, dom, impactEnabled, logs, compiled, thresholdsHash) {
   const interactions = Object.keys(INTERACTION_SELECTORS).map((name) => {
     const element = window.document.querySelector(INTERACTION_SELECTORS[name]);
     if (!element) return { name, passed: true, applicable: false };
@@ -593,7 +592,7 @@ function buildReport(window, grid, mountRoot, postRoot, errors, events, deviceCa
       maxChildHeight: postRoot.maxHeightPx,
     });
     report.runner_version = RUNNER_VERSION;
-    report.thresholds_hash = sha256Hex(JSON.stringify(payload.device_impact.thresholds || {}));
+    report.thresholds_hash = thresholdsHash;
   }
   return report;
 }

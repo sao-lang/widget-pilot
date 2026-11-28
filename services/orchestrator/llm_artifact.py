@@ -208,8 +208,18 @@ def build_llm_artifact_sink(
             session_id=session_id, run_id=run_id, pipeline=pipeline,
         )
         if not is_validation_passed(validation):
+            case_names = [
+                f"{c.name}={c.passed}"
+                for c in (validation.sandbox_test.cases if validation.sandbox_test else ())
+            ]
+            guard_rules = [
+                getattr(v, "rule_id", str(v))
+                for v in ((validation.output_guard.violations if validation.output_guard else ())
+                          + (validation.contract_check.violations if validation.contract_check else ()))
+            ]
             logger.info(
-                "llm artifact gates failed (%s)", validation.reason_code,
+                "llm artifact gates failed (%s) cases=%s violations=%s",
+                validation.reason_code, case_names, guard_rules[:10],
             )
             return None
         # 修改请求：以目标 bundle 追加版本链；目标消失/越权（rework None）时
