@@ -732,6 +732,13 @@ class Dispatcher:
                     logger.warning("fact summary write failed; continue: %s", exc)
         else:
             # FAILED / HANDOFF：原因码 + 证据引用缺一不可（A14）
+            # 生成中取消（ADR-024 §4.2-B）：用户 cancel 已把会话置 CANCELLED，
+            # run() 到边界的 USER_CANCELLED 终态不再覆盖（用户取消语义优先，
+            # 不因回写顺序把 CANCELLED 改写成 FAILED）。
+            row_now = self._sessions.get(session_id)
+            if row_now.state is SessionState.CANCELLED:
+                logger.info("session already cancelled by user; keep CANCELLED (run=%s)", state.run_id)
+                return
             reason = state.terminal.reason_code or "HUMAN_REQUIRED"
             evidence = state.terminal.evidence_ref or (
                 f"{_EVIDENCE_PREFIX}/{session_id}/{state.run_id}"

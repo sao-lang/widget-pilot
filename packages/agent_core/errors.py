@@ -20,6 +20,8 @@ BUSINESS_FAILURE: frozenset[str] = frozenset({
     "INPUT_INVALID", "INTENT_OUT_OF_SCOPE", "HUMAN_REQUIRED",
     # v1.3 ADR-001：规格获取与澄清相关归入业务失败
     "SPEC_MISSING", "CLARIFICATION_REQUIRED", "CLARIFICATION_LIMIT",
+    # ADR-024 §4.2-B：用户取消是确定性业务终态（不可重试、不走退避）
+    "USER_CANCELLED",
 })
 
 # 基础设施故障：模型 429/5xx、网络抖动、沙箱启动失败（走有上限退避）

@@ -354,8 +354,18 @@ def run(session_id: str, run_id: str, user_input: Input | str, deps: Deps, cost_
         while (not state.terminal
                and state.phase != SessionState.AWAITING_INPUT
                and state.iteration < MAX_ITER):
-            # 4. 纯函数决策
-            decision: Decision = decide(state)
+            # 4. 纯函数决策（前置于 decide 的取消检查：ADR-024 §4.2-B 生成中
+            # 取消——每个 super-step 边界查取消标记，命中即确定性 FAILED
+            # (USER_CANCELLED) 终态，已耗成本照常落账，不中断证据链）。
+            if deps.cancel_check is not None and deps.cancel_check(run_id):
+                state = state.bump(spec=state.spec.model_copy(
+                    update={"evidence": f"cancel/{run_id}"}))
+                decision = Decision(
+                    DecisionKind.FAILED,
+                    reason_code=ReasonCode.USER_CANCELLED.value,
+                )
+            else:
+                decision = decide(state)
             # 统一 seq 域（2026-11-27）：分配本迭代首条事件（CHECKPOINT）的 seq，
             # 供 span 对齐与中间态快照；后续 cost/done 由 send(None) 逐条分配。
             # 旧实现只 INCR 一次而 send 本地 +1 预占 2~3 条，与其它 emit 端撞号。

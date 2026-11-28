@@ -140,6 +140,15 @@ def create_prod_app() -> FastAPI:
         PgBranchStore(dsn), PgBranchAudit(audit),
         task_enqueuer=task_queue.enqueue,  # ADR-012 §6：分叉后真入队新一轮
     )
+    from typing import cast as _cast
+
+    from services.orchestrator.cancel import CancelStore, mark_cancelled
+
+    _cancel_client = _redis.from_url(redis_url)
+
+    def _cancel_sink(run_id: str) -> None:
+        mark_cancelled(_cast(CancelStore, _cancel_client), run_id)
+
     app = create_m04_app(
         user_store,
         session_store,
@@ -159,7 +168,8 @@ def create_prod_app() -> FastAPI:
         edit_validator=edit_validator,  # ADR-012 §8：edit 同步护栏校验
         governance_stores=governance,  # M11 治理 REST 挂载
         trace_dsn=dsn,  # M18 trace 只读路由（/api/traces/*，dsn 供聚合查询）
-        eval_dsn=dsn,  # M19 评测体系路由（/api/evals/*：数据集/实验卡）
+        eval_dsn=dsn,  # M19 评测体系路由（/api/evals/*：数据集/实验卡）,
+        cancel_sink=_cancel_sink,
     )
     health = create_health_app("control-plane", 8000)
 

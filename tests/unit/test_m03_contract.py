@@ -68,7 +68,7 @@ def test_T14_event_required_fields():
 
 # ---- T15：17 个 ReasonCode 恰好归入 business/infra 一类，不重不漏 ----
 def test_T15_reason_code_count():
-    assert len(ReasonCode) == 17
+    assert len(ReasonCode) == 18  # v2: +USER_CANCELLED（生成中取消，ADR-024 §4.2-B）
 
 
 def test_T15_partition_exhaustive_and_disjoint():

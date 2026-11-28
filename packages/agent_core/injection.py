@@ -10,6 +10,7 @@ model gateway / OTel 全部以 Protocol 注入，保证 §8.1 可用内存替身
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from types import TracebackType
@@ -295,3 +296,6 @@ class Deps:
     seq_allocator: SeqAllocator | None = None
     """统一 seq 分配器（2026-11-27 真实接入修复）；生产注入 RedisSeqAllocator，
     与护栏桥接/扇出同域；None 时 run() 回退旧 bus 内存计数（仅测试形态）。"""
+    cancel_check: Callable[[str], bool] | None = None
+    """生成中取消检查端口（ADR-024 §4.2-B）：按 run_id 查取消标记，True=用户已
+    取消；None 时不启用（测试形态）。run() 在每个 super-step 边界检查。"""

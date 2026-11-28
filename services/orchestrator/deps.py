@@ -15,7 +15,7 @@ from __future__ import annotations
 import hashlib
 import os
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, cast
 
 if TYPE_CHECKING:
     from services.orchestrator.cost.ports import CostLedgerPort
@@ -335,9 +335,18 @@ def build_deps(
             derived_writer=attachment_store,
             session_query=session_query,
         )
+    # ADR-024 §4.2-B 生成中取消：run() 每 super-step 边界查取消标记
+    import redis as _redis
+
     from services.control_plane.traces.span_sink import PgSpanTracer
+    from services.orchestrator.cancel import CancelStore, is_cancelled
     from services.orchestrator.capability_audit_adapter import ProductionCapabilityAudit
     from services.orchestrator.capability_guard_adapter import ProductionCapabilityGuard
+
+    _cancel_client = _redis.from_url(redis_url)
+
+    def _cancel_check(run_id: str) -> bool:
+        return is_cancelled(cast(CancelStore, _cancel_client), run_id)
 
     return Deps(
         tracer=PgSpanTracer(dsn),  # M18：真实 span 采集（run_trace_context 打归属）
@@ -353,4 +362,5 @@ def build_deps(
         capability_audit=ProductionCapabilityAudit(dsn),  # ADR-003 未完成项3：能力请求留证
         cost_ledger=cost_ledger,
         seq_allocator=seq_allocator,  # B7：成本账本端口（worker 注入真实 PG 实现）
+        cancel_check=_cancel_check,  # §4.2-B：生成中取消检查端口
     )

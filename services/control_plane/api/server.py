@@ -260,6 +260,7 @@ def create_app(
     governance_stores: GovernanceStores | None = None,
     trace_dsn: str | None = None,
     eval_dsn: str | None = None,
+    cancel_sink: Callable[[str], None] | None = None,
 ) -> FastAPI:
     """构造 M04 API app（所有真实依赖必须显式注入，源码不保留测试桩）。
 
@@ -285,6 +286,8 @@ def create_app(
         governance_stores: M11 治理数据面（kill switch/告警 PG 存储）；None 时不挂载治理路由。
         trace_dsn: M18 trace 只读路由数据源（trace_span 等四表归属库）；None 时不挂载 trace 路由。
         eval_dsn: M19 评测体系路由数据源（eval_dataset/experiment_card）；None 时不挂载 eval 路由。
+        cancel_sink: 生成中取消标记端口（ADR-024 §4.2-B，按 run_id 置 Redis 键）；
+            None 时仅改会话状态、不打断进行中的 run（部署形态）。
     """
     app = FastAPI(title="WidgetPilot control-plane M04", docs_url=None, redoc_url=None)
     auth = AuthService(user_store, jwt_secret)
@@ -776,11 +779,17 @@ def create_app(
 
     @app.post("/api/sessions/{session_id}/cancel")
     def cancel(session_id: str, user: UserRow = CurrentUser) -> ApiEnvelope:
-        """取消：任意非终态→CANCELLED；越权 403。"""
+        """取消：任意非终态→CANCELLED；越权 403。
+
+        ADR-024 §4.2-B：会话置 CANCELLED 之外，同时按活动 run_id 置取消标记
+        （cancel_sink），run() 在 super-step 边界检查后确定性终止（生成中取消）。
+        """
         try:
             row = sessions.cancel(session_id, user.id)
         except ForbiddenError as exc:
             raise HTTPException(status.HTTP_403_FORBIDDEN, _CODE_FORBIDDEN) from exc
+        if cancel_sink is not None and row.run_id:
+            cancel_sink(row.run_id)
         return _ok({"state": row.state.value})
 
     @app.get("/api/sessions/{session_id}/events")
