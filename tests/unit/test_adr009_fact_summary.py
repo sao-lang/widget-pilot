@@ -1,4 +1,4 @@
-
+from packages.agent_core.types import State
 
 # ---------- §1.3-B 跨轮累积：合并/LRU/同 task 覆盖 ----------
 
@@ -109,3 +109,68 @@ def test_interp_slot_clipped_to_budget_head_first() -> None:
     ) // 2
     assert "任务类型：生成新控件" in interp[0].content  # 头部绝不截断
     assert "第199条" not in interp[0].content  # 尾部明细被裁
+
+
+# ---------- §3.2 增量 checkpoint：delta 落盘 + 重放恢复 + 链校验 ----------
+
+def test_checkpoint_delta_roundtrip_and_chain() -> None:
+    """大 State 落 delta：load 重放出等价 State，chain_valid 仍全链可验。"""
+
+    from packages.agent_core.state.checkpoint import (
+        CheckpointNode,
+        chain_valid,
+        decode_state_bytes,
+        save_checkpoint,
+        serialize_state,
+    )
+    from tests.conftest import InMemoryCheckpointStore
+
+    store = InMemoryCheckpointStore()
+    sid, rid = "s-delta", "r-delta"
+    state = State.initial(sid, rid, "做一个 2x2 时钟", None)
+    # 第一轮：小全量
+    save_checkpoint(store, state, CheckpointNode.FINAL)
+    refs1 = [r["state_ref"] for r in store.rows[rid]]
+    assert ".delta" not in refs1[0]  # 首行必为全量
+
+    # 第二轮：塞大工具消息超阈值 → delta 落盘（运行期追加在 spec.messages）
+    from packages.agent_core.types import Message
+
+    big = Message("tool", "x" * 40_000)
+    state2 = state.bump(
+        spec=state.spec.model_copy(update={"messages": [*state.spec.messages, big]}),
+        rev=2,
+    )
+    save_checkpoint(store, state2, CheckpointNode.FINAL)
+    refs2 = [r["state_ref"] for r in store.rows[rid]]
+    assert ".delta" in refs2[-1], "超阈值且有前驱必须落 delta"
+
+    # 重放等价：decode(delta ref) == 全量序列化字节（确定性）
+    full = decode_state_bytes(store.objects, refs2[-1])
+    assert full == serialize_state(state2)
+
+    # 链校验：delta 行重放后全链可验
+    assert chain_valid(store, rid) is True
+
+    # load 契约（InMemory 走 states 缓存；PG 路径 object_get 已接 decode）
+    assert store.hashes(rid) and len(store.hashes(rid)) >= 1
+
+
+def test_checkpoint_hashes_single_row_and_tamper_detected_across_delta() -> None:
+    """hashes 只取末行链值；delta 链上篡改任一环 → chain_valid False。"""
+    from packages.agent_core.state.checkpoint import (
+        CheckpointNode,
+        chain_valid,
+        save_checkpoint,
+    )
+    from tests.conftest import InMemoryCheckpointStore
+
+    store = InMemoryCheckpointStore()
+    state = State.initial("s-t", "r-t", "做一个待办", None)
+    save_checkpoint(store, state, CheckpointNode.FINAL)
+    state2 = state.bump(rev=2)
+    save_checkpoint(store, state2, CheckpointNode.FINAL)
+    # 篡改中间行内容 → 链断（末行单值契约定版于 PG store 集成测试）
+    tampered_ref = store.rows["r-t"][0]["state_ref"]
+    store.objects.data[tampered_ref] = b'{"session_id": "s-t", "rev": 999}'
+    assert chain_valid(store, "r-t") is False

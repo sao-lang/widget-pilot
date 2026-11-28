@@ -188,21 +188,36 @@ class PgCheckpointStore:
         return int(value) if value is not None else -1
 
     def hashes(self, run_id: str) -> list[str]:
-        """按 rev 排序返回 prev_hash 列（供 hash 链重算，I2）。
+        """只取**末行链值**（§3.2 增量改造：全链查询是 O(n) 写放大源）。
+
+        save_checkpoint 只需 chain[-1] 续链——prev_hash 列已冗余存储链值，
+        单行 LIMIT 1 查询即 O(1)。返回 list 以保持 CheckpointStore 协议形状。
 
         Args:
             run_id: 运行标识。
 
         Returns:
-            按 rev 升序的 prev_hash 列表（首行为空串）。
+            [末行链值]；无记录空表。
         """
         with session_scope(self._factory) as session:
-            values = session.scalars(
+            value = session.scalar(
                 select(Checkpoint.prev_hash)
                 .where(Checkpoint.run_id == run_id)
-                .order_by(Checkpoint.rev.asc())
-            ).all()
-        return [str(v) for v in values]
+                .order_by(Checkpoint.rev.desc())
+                .limit(1)
+            )
+        return [str(value)] if value is not None else []
+
+    def latest_ref(self, run_id: str) -> str | None:
+        """最新行 state_ref（增量落盘的 base_ref 来源）；无记录 None。"""
+        with session_scope(self._factory) as session:
+            value = session.scalar(
+                select(Checkpoint.state_ref)
+                .where(Checkpoint.run_id == run_id)
+                .order_by(Checkpoint.rev.desc())
+                .limit(1)
+            )
+        return str(value) if value is not None else None
 
 
 class PgLease:

@@ -149,7 +149,8 @@ class TestPgCheckpoint:
                 f"h{rev}",
             )
         assert store.latest_rev(run_id) == 3
-        assert store.hashes(run_id) == ["h1", "h2", "h3"]
+        # §3.2 增量改造：hashes 只取末行链值（save_checkpoint 只需 chain[-1] 续链）
+        assert store.hashes(run_id) == ["h3"]
 
     def test_duplicate_rev_rejected_by_pk(self) -> None:
         """重复 (run_id, rev) 触发主键冲突（I1，真实 PG 约束）。"""

@@ -123,9 +123,15 @@ class ProdCheckpointStore:
 
         Args:
             dsn: PostgreSQL 连接串。
-            objects: checkpoint state 字节存储（同时作为 load 的 object_get 源）。
+            objects: checkpoint state 字节存储（同时作为 load 的 object_get 源；
+                object_get 走 decode_state_bytes——delta 行透明重放出全量字节，
+                load/chain_valid 契约不变）。
         """
-        self._pg = PgCheckpointStore(dsn, object_get=objects.get)
+        from packages.agent_core.state.checkpoint import decode_state_bytes
+
+        self._pg = PgCheckpointStore(
+            dsn, object_get=lambda ref: decode_state_bytes(objects, ref)
+        )
         self._objects: RedisObjectStore = objects
         self.states: dict[str, State] = {}
         """run_id → 最近一次 save/load 的 State（内存便利，跨实例不依赖）。"""
@@ -136,29 +142,27 @@ class ProdCheckpointStore:
         """暴露对象存储给 save_checkpoint（写 state_ref）与 chain_valid（回读校验）。"""
         return self._objects
 
-    @property
-    def rows(self) -> dict[str, list[JsonObject]]:
-        """从 PG 组装 chain_valid 所需的行视图：run_id → 按 rev 的行列表。
+    def rows_for(self, run_id: str) -> list[JsonObject]:
+        """按 run_id 过滤的行视图（§3.2：单 run WHERE，不再全库加载）。
 
         Returns:
-            run_id → [{rev, node, state_ref, prev_hash}, ...]（按 rev 升序）；
-            各值均为 JSON 标量（node 为 StrEnum 的 wire 字符串）。
+            [{rev, node, state_ref, prev_hash}, ...]（按 rev 升序；值均为 JSON 标量）。
         """
-        result: dict[str, list[JsonObject]] = {}
         with session_scope(self._factory) as session:
-            all_rows = session.scalars(
-                select(Checkpoint).order_by(Checkpoint.run_id, Checkpoint.rev)
+            rows = session.scalars(
+                select(Checkpoint)
+                .where(Checkpoint.run_id == run_id)
+                .order_by(Checkpoint.rev)
             ).all()
-        for row in all_rows:
-            result.setdefault(str(row.run_id), []).append(
-                {
-                    "rev": int(row.rev),
-                    "node": row.node,
-                    "state_ref": str(row.state_ref),
-                    "prev_hash": str(row.prev_hash),
-                }
-            )
-        return result
+        return [
+            {
+                "rev": int(row.rev),
+                "node": row.node,
+                "state_ref": str(row.state_ref),
+                "prev_hash": str(row.prev_hash),
+            }
+            for row in rows
+        ]
 
     def save(
         self,

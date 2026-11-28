@@ -80,7 +80,7 @@ class TestProdCheckpointStore:
         store = build_checkpoint_store(PG_DSN, REDIS_URL)
         assert isinstance(store, CheckpointStore)
         assert isinstance(store.objects, ObjectStore)
-        assert hasattr(store, "states") and hasattr(store, "rows")
+        assert hasattr(store, "states") and hasattr(store, "rows_for")
 
     def test_save_checkpoint_persists_and_reloads(self) -> None:
         """save_checkpoint 经生产适配器写 PG+Redis，新实例 load 恢复同 rev。"""

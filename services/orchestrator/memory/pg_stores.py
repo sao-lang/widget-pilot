@@ -45,6 +45,7 @@ from services.orchestrator.memory.types import (
 )
 
 _GENESIS: Final[str] = "0" * 64
+_CHAIN_ANCHOR_PREFIX: Final[str] = "wp:pref-chain:"
 # 固定 bigint 写锁键：串行化偏好写入 + 事件链追加，防并发断链/丢版本。
 _PREF_ADVISORY_KEY: Final[int] = 2026112102
 _PROC_ADVISORY_KEY: Final[int] = 2026112103
@@ -186,14 +187,33 @@ def _mark_events(
     )
 
 
+def chain_genesis(user_id: str) -> str:
+    """per-user 链锚（§1.3-A 方案 A）：链首 = sha256(user_id 前缀锚)。
+
+    写入吞吐从全局串行变 per-user 串行；验链按 user 分段。旧全局链（单
+    _GENESIS 锚）在 per-user 化部署时需按 user 重建链（dev 库直接重置）。
+    """
+    import hashlib
+
+    return hashlib.sha256((_CHAIN_ANCHOR_PREFIX + user_id).encode("utf-8")).hexdigest()
+
+
+def _pref_lock(session: Session, user_id: str) -> None:
+    """per-user 事务级 advisory 锁：写吞吐 per-user 串行（不再全局一把锁）。"""
+    session.execute(
+        select(func.pg_advisory_xact_lock(_PREF_ADVISORY_KEY, func.hashtext(user_id)))
+    )
+
+
 def _append_event(session: Session, event: PreferenceEvent) -> str:
-    """追加一条事件并返回行哈希（读末行 row_hash 串成链）。"""
+    """追加一条事件并返回行哈希（per-user 链：读同 user 末行 row_hash）。"""
     last = session.execute(
         select(PreferenceEventRow.row_hash)
+        .where(PreferenceEventRow.user_id == event.user_id)
         .order_by(PreferenceEventRow.id.desc())
         .limit(1)
     ).first()
-    prev_hash = str(last.row_hash) if last else _GENESIS
+    prev_hash = str(last.row_hash) if last else chain_genesis(event.user_id)
     row_hash = _event_hash(event, prev_hash)
     session.add(
         PreferenceEventRow(
@@ -258,7 +278,7 @@ class PgPreferenceStore:
         """
         value = new_value
         with session_scope(self._factory) as session:
-            session.execute(select(func.pg_advisory_xact_lock(_PREF_ADVISORY_KEY)))
+            _pref_lock(session, user_id)
             pref = _load_preference(session, user_id)
             existing = pref.fields.get(field_name)
             decision = decide_operation(existing, source, value)
@@ -301,7 +321,7 @@ class PgPreferenceStore:
     ) -> UserPreference:
         """清除全字段或指定字段：值置空、version+1、事件保留 revoked_at。"""
         with session_scope(self._factory) as session:
-            session.execute(select(func.pg_advisory_xact_lock(_PREF_ADVISORY_KEY)))
+            _pref_lock(session, user_id)
             pref = _load_preference(session, user_id)
             targets = (
                 list(pref.fields)
@@ -349,7 +369,7 @@ class PgPreferenceStore:
             被撤销的事件条数（0 表示该 bundle 无可撤销证据）。
         """
         with session_scope(self._factory) as session:
-            session.execute(select(func.pg_advisory_xact_lock(_PREF_ADVISORY_KEY)))
+            _pref_lock(session, user_id)
             # 找该 bundle 仍有效、来源为采纳的 ADD/UPDATE 事件。
             rows = session.execute(
                 select(
@@ -406,33 +426,41 @@ class PgPreferenceStore:
             _upsert_preference(session, pref)
             return len(rows)
 
-    def verify_event_chain(self) -> bool:
-        """从 PG 读回全链：按 id 顺序复算 prev_hash 衔接与行哈希是否一致。"""
+    def verify_event_chain(self, user_id: str | None = None) -> bool:
+        """验链（§1.3-A 分段消费）：按 user 分链复算 prev_hash 衔接与行哈希。
+
+        ``user_id`` 指定则只验该 user 的链段（验链 API 按 user 分页消费）；
+        None 验全表（仍按 user 分段——全局单链已不复存在）。
+        """
         with session_scope(self._factory) as session:
-            rows = session.execute(
-                select(
-                    PreferenceEventRow.user_id,
-                    PreferenceEventRow.session_id,
-                    PreferenceEventRow.field_name,
-                    PreferenceEventRow.old_value,
-                    PreferenceEventRow.new_value,
-                    PreferenceEventRow.source,
-                    PreferenceEventRow.source_weight,
-                    PreferenceEventRow.decision,
-                    PreferenceEventRow.trace_id,
-                    PreferenceEventRow.created_at,
-                    PreferenceEventRow.superseded_at,
-                    PreferenceEventRow.revoked_at,
-                    PreferenceEventRow.bundle_ref,
-                    PreferenceEventRow.row_hash,
-                ).order_by(PreferenceEventRow.id)
-            ).all()
-        expected_prev = _GENESIS
+            stmt = select(
+                PreferenceEventRow.user_id,
+                PreferenceEventRow.session_id,
+                PreferenceEventRow.field_name,
+                PreferenceEventRow.old_value,
+                PreferenceEventRow.new_value,
+                PreferenceEventRow.source,
+                PreferenceEventRow.source_weight,
+                PreferenceEventRow.decision,
+                PreferenceEventRow.trace_id,
+                PreferenceEventRow.created_at,
+                PreferenceEventRow.superseded_at,
+                PreferenceEventRow.revoked_at,
+                PreferenceEventRow.bundle_ref,
+                PreferenceEventRow.row_hash,
+            ).order_by(PreferenceEventRow.id)
+            if user_id is not None:
+                stmt = stmt.where(PreferenceEventRow.user_id == user_id)
+            rows = session.execute(stmt).all()
+        # per-user 分段验链：每个 user 独立链（锚 = chain_genesis(user_id)）
+        expected: dict[str, str] = {}
         for row in rows:
             event = _event_from_row(cast(Mapping[str, object], row._mapping))
-            if event.row_hash != _event_hash(event, expected_prev):
+            uid = event.user_id
+            prev = expected.get(uid, chain_genesis(uid))
+            if event.row_hash != _event_hash(event, prev):
                 return False
-            expected_prev = event.row_hash
+            expected[uid] = event.row_hash
         return True
 
 
