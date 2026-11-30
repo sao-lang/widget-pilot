@@ -547,7 +547,10 @@ class Dispatcher:
         # （任务级档案、续做定位锚点），有 interp_context 即写 initial 任务书
         # （append-only，重投幂等）。
         if interp_context is not None:
-            self._ensure_task_row(task, session_id, run_id, interp_context)
+            try:
+                self._ensure_task_row(task, session_id, run_id, interp_context)
+            except Exception as exc:  # noqa: BLE001 - 档案写失败不阻断生成主链
+                logger.warning("task/brief archive write failed; continue: %s", exc)
             self._emit_continue_failure_notice(task, session_id, run_id, interp_context)
         deterministic_hit = state is not None
         if state is None:

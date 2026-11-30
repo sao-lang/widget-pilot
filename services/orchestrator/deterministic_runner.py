@@ -96,7 +96,9 @@ class _SessionTaskLocator:
 
     def __init__(self, dsn: str) -> None:
         try:
-            from services.orchestrator.tasks.pg_stores import PgGenerationTaskStore as PgTaskStore
+            from services.orchestrator.tasks.pg_stores import (
+                PgGenerationTaskStore as PgTaskStore,
+            )
 
             self._store = PgTaskStore(dsn)
         except Exception as exc:  # noqa: BLE001 - 依赖缺失降级为 None 行为

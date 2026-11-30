@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Callable
 
 from packages.agent_core.types import JsonObject, State, TerminalKind
@@ -40,7 +41,7 @@ logger = logging.getLogger(__name__)
 
 def _is_live_run(row_run_id: str, state_run_id: str) -> bool:
     """回写 run 归属判定：一致或 state_run 是 row run 的门禁重掷派生（-gN）。"""
-    return state_run_id == row_run_id or state_run_id.startswith(f"{row_run_id}-g")
+    return state_run_id == row_run_id or re.fullmatch(rf"{re.escape(row_run_id)}-g\d+", state_run_id) is not None
 
 
 class WriteBack:

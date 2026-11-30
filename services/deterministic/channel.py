@@ -155,6 +155,13 @@ def _resolve_continue_task(
                 asdict(brief_obj) if dataclasses.is_dataclass(brief_obj)
                 and not isinstance(brief_obj, type) else dict(brief_obj)
             ))
+            # 生产 TaskBriefData.payload 才是档案（slots/attachments/target 在
+            # 内层）；展平供合并器按统一形状消费（ADR-028 目标4）。
+            inner = brief.get("payload")
+            if isinstance(inner, dict):
+                brief = {**inner, "brief_id": brief.get("brief_id"),
+                         "kind": brief.get("kind"),
+                         "source_description": brief.get("source_description")}
     target: JsonObject = {
         "task_id": task_id,
         "bundle_ref": row.get("current_bundle_ref"),
@@ -683,7 +690,7 @@ def run_deterministic(
         # 未注入（缺 gateway/开关 off）保持原 fallback（诚实降级）。
         cloud_fc=cloud_fc,
     )
-    result = itp.interpret(description, attachments, {})
+    result = itp.interpret(description, attachments, {"session_id": session_id})
     branch = _branch_from(result)
 
     # rejected 必须带非空 reason_code（Terminal 不变量：FAILED 需 reason+evidence）。
