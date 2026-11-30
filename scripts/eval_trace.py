@@ -40,6 +40,7 @@ def main() -> int:
         # 按最近活动排序（trace_id 字典序 ≠ 时序）。
         stmt = (
             select(TraceSpan.trace_id, func.max(TraceSpan.start_ts).label("latest"))
+            .where(TraceSpan.trace_id.like("trace-%"))  # 排除 legacy COST 标记行
             .group_by(TraceSpan.trace_id)
             .order_by(func.max(TraceSpan.start_ts).desc())
         )
@@ -57,14 +58,15 @@ def main() -> int:
             span_ids = {s.span_id for s in spans}
             roots = [s for s in spans if not s.parent_span_id]
             if len(roots) > 1:
-                BLOCKERS.append(f"{trace_id}: 多根（{len(roots)}）——HTTP_ENTRY 应唯一")
+                BLOCKERS.append(f"{trace_id}: 多根（{len(roots)}）——DISPATCH/HTTP_ENTRY 应唯一")
             orphans = [s.span_id for s in spans
                        if s.parent_span_id and s.parent_span_id not in span_ids]
             if orphans:
                 BLOCKERS.append(f"{trace_id}: 孤儿 span {orphans[:3]}")
             node_types = {str((s.attributes or {}).get("node_type", "")) for s in spans}
-            if not any("HTTP_ENTRY" in nt or "INTERPRET" in nt for nt in node_types):
-                BLOCKERS.append(f"{trace_id}: 关键节点缺失（HTTP_ENTRY/INTERPRET）")
+            if not any("HTTP_ENTRY" in nt or "INTERPRET" in nt or "DISPATCH" in nt
+                       for nt in node_types):
+                BLOCKERS.append(f"{trace_id}: 关键节点缺失（HTTP_ENTRY/DISPATCH/INTERPRET）")
             if not any("WRITE_BACK" in nt or "CALL_MODEL" in nt for nt in node_types):
                 BLOCKERS.append(f"{trace_id}: 终端节点缺失（WRITE_BACK/CALL_MODEL）")
             for s in spans:

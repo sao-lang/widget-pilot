@@ -58,3 +58,22 @@ cd apps/web && pnpm dev   # :5173，/api 代理→127.0.0.1:8000
 
 - intent 路由/沙箱代码在途改动时不要中途起 worker（半改状态）。
 - 集成测试带 S3 环境变量后，原 MinIO 阻断的 3 例已转绿（test_m08_sandbox_pg.py 6 passed）。
+
+## ADR-028 增量（2026-11-30 实测）
+
+- 迁移：`0028_task_brief`（任务书档案表）。应用命令同上（alembic upgrade head），
+  2026-11-30 已对 widgetpilot_test 库执行成功。
+- GLiNER 本地抽取层权重：`infra/models/gliner/v1/`（onnx-community/gliner_multi
+  fp32 1.17GB，经 hf-mirror.com 下载；**int8 量化版已删除**——prompt 表示塌缩
+  实测不可用）。env：`WIDGETPILOT_GLINER_PATH`（默认 infra/models/gliner/v1）、
+  `WIDGETPILOT_GLINER_MODEL_FILE`（默认 model.onnx）。首次加载 ~4.5s，稳态
+  抽取 ~700ms（7→3 标签校准后）。
+- 云端 FC 兜底：gateway 注入即启用（worker/assembly 均已接线），cheap tier；
+  真实 API 探针 `.conductor/probes/cloud_fc_real_probe.py` 2/2 PASS。
+- 评测门禁：`scripts/eval_parse.py --object rule`（hit@1 0.70≥0.60）、
+  `scripts/eval_context.py`（PASS）、`scripts/eval_target_locate.py`（E1-E6 PASS）、
+  `scripts/eval_trace.py --dsn …`（真实 E2E 后跑，树健康 PASS）。
+- 场景矩阵增量：S53 取消续做 / S54 失败反馈 / S55 附件角色确认 / S56 频控显式引用 /
+  S57 任务快照追踪树——真跑全 PASS（驱动脚本 task 必带 trace_id，dispatcher fail-fast）。
+- SeaweedFS 启动（本会话实测可用）：
+  `cd /tmp/seaweedfs && ./weed.exe server -dir <repo>/.local/seaweedfs-data -s3 -s3.config <repo>/.local/s3.json -s3.port 9000`

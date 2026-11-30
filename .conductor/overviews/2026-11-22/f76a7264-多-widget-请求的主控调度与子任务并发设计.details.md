@@ -130,3 +130,10 @@
 - 统一管理器 `services/guardrails/interpreter/model_manager.py`：懒加载单例/内存上限记录/失败降级/健康探活 health()，禁各模块自加载。
 - `local_extractor.py` LocalExtractorInterpreter（同 Interpreter Protocol 取代 kNN）：意图=确定性词族级联（WIDGET_*），槽位=GLiNER schema 绑定实体抽取（标签=类型/宿主/内容/风格/交互/结构/数据源）→ 槽位白名单 + grid GridSpec 校验 + 值 token 边界校验（对齐 ADR-022 防线）→ 置信度=实体均分，低置信→clarification。
 - 退役删除清单：`LocalModelInterpreter`/`OnnxEmbedder`/`samples.json` kNN 样本库/`WIDGETPILOT_SLOT_TAGGER_PATH` 装配——channel/eval_zero_llm/router 消费点同步替换；test_v3_interpreter kNN 专属测试改写。
+
+## T12/T13 收口记录（2026-11-30）
+
+- 真实 E2E：S53-S57 五场景真跑 PASS（真模型/PG/Redis/SeaweedFS/迁移 0028 已应用）；任务书 continuation 落库与 DISPATCH 层级树均 DB 实证。
+- 四评测门禁全过：eval_parse 0.70≥0.60 / eval_context / eval_target_locate / eval_trace。
+- 事故记录：git checkout 误回滚未提交 dispatcher 改动→全量重放恢复（1251 passed 复验）→**当次提交 4ff771d**。纪律强化：T 大节点完成即 commit。
+- 提交：4ff771d（T1-T11 全量）。ADR-028 实现记录（含偏差与 Open 项）已落 docs/设计决策总集.md。
