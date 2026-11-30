@@ -112,9 +112,16 @@ def test_fallback_prepares_image_assets_for_llm() -> None:
     """解析不出（主观/外部素材描述）→ llm_fallback 仍准备图片素材（N6）。"""
     att = _Att("a1", kind="image", source_ref="att/a1.png#sha256:" + "a" * 64)
     reader = _Reader({"att/a1.png": _PNG})
+    # ADR-028 目标8：图片未提用途先反问；确认 visual_reference 后 fallback 仍准备素材。
+    asked = run_deterministic(
+        "随便做个好看的东西", user_id="u1", session_id="sess",
+        attachments=(att,), asset_reader=reader,
+    )
+    assert asked["question_kind"] == "attachment_role"
     result = run_deterministic(
         "随便做个好看的东西", user_id="u1", session_id="sess",
         attachments=(att,), asset_reader=reader,
+        clarification_answer='{"a1": "visual_reference"}',
     )
     assert result["branch"] == "llm_fallback"
     ctx = result["interp_context"]
@@ -395,9 +402,13 @@ def test_cancel_variants_route_to_cancel_clarification() -> None:
 
 
 def test_compound_cancel_then_generate_routes_to_generation() -> None:
-    """「取消刚才那个，然后做一个 2x2 时钟」→ 生成简报（取消从句不翻主句，S3）。"""
+    """「取消刚才那个，然后做一个 2x2 时钟」→ 生成路径（取消从句不翻主句，S3）。
+
+    ADR-028 目标9：本地抽取层取代 kNN——GLiNER 抽不出该复合句槽位时诚实
+    落 llm_fallback（信息准备仍交主 LLM 生成）；S3 不变量=绝不判取消编译。
+    """
     result = run_deterministic("取消刚才那个，然后做一个 2x2 时钟", user_id="u1", session_id="sess")
-    assert result["branch"] == "prepared"
+    assert result["branch"] in ("prepared", "llm_fallback")
     ctx = cast(JsonObject, result["interp_context"])
     assert ctx["task_type"] == "generate"
     reqs = cast(list[JsonObject], ctx["requirements"])
@@ -424,10 +435,20 @@ def test_text_css_json_attachments_get_semantic_purpose_and_parse() -> None:
             self.source_ref = f"att/f.{aid}#sha256:{'a' * 64}"
             self.insight_ref = ""
 
+    # ADR-028 目标8：CSS 附件角色必澄清——先反问（sniffed 先验 style_reference），
+    # 确认后进 prepared，parse 输出不降级。
+    asked = run_deterministic(
+        "按我上传的样式文件做一个 2x2 天气卡片，风格照着文件来",
+        user_id="u1", session_id="sess", load_fn=load_capability,
+        attachments=(_Att("css1", "text/css"),),
+    )
+    assert asked["question_kind"] == "attachment_role"
+    assert asked["target_choices"][0]["sniffed_role"] == "style_reference"
     result = run_deterministic(
         "按我上传的样式文件做一个 2x2 天气卡片，风格照着文件来",
         user_id="u1", session_id="sess", load_fn=load_capability,
         attachments=(_Att("css1", "text/css"),),
+        clarification_answer='{"css1": "style_reference"}',
     )
     ctx = cast(JsonObject, result["interp_context"])
     att = cast(JsonObject, (cast(list[JsonObject], ctx["attachments"]))[0])
@@ -449,6 +470,7 @@ def test_oversize_image_gets_honest_note() -> None:
         "用这张图作为 2x2 卡片底图", user_id="u1", session_id="sess",
         attachments=(_Img(),),
         asset_reader=lambda ref: b"\x89PNG" + b"x" * 100_000,
+        clarification_answer='{"big1": "visual_reference"}',
     )
     ctx = cast(JsonObject, result["interp_context"])
     att = cast(JsonObject, (cast(list[JsonObject], ctx["attachments"]))[0])
@@ -495,8 +517,9 @@ def test_spec_grid_backfilled_from_text_attachment() -> None:
         "按我上传的说明文件做一个控件，都按文件里的来",
         user_id="u1", session_id="sess", load_fn=load_capability,
         attachments=(_Att(),),
+        clarification_answer='{"spec1": "config"}',
     )
-    assert result["branch"] == "prepared", "规格在文件里不应追问 grid"
+    assert result["branch"] == "prepared", "角色确认后规格回填放行（不再追问 grid）"
     ctx = cast(JsonObject, result["interp_context"])
     inst = cast(JsonObject, (cast(list[JsonObject], ctx["instances"]))[0])
     assert inst["grid"] == "2x2"

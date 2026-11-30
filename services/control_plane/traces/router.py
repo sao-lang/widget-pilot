@@ -63,6 +63,26 @@ def register_trace_routes(
 
     CurrentUser = Depends(current_user)
 
+    @app.get("/api/traces")
+    def search_traces_route(
+        user: UserLike = CurrentUser,
+        since: str | None = None,
+        until: str | None = None,
+        session_id: str | None = None,
+        task_id: str | None = None,
+        node_type: str | None = None,
+        importance: str | None = None,
+        limit: int = 100,
+    ) -> ApiEnvelope:
+        """ADR-028 目标11：跨会话 trace 查询（日期/会话/任务/节点/分级筛选）。"""
+        from services.control_plane.traces.aggregator import search_traces
+
+        return _envelope(search_traces(
+            dsn, user.id, since=since, until=until, session_id=session_id,
+            task_id=task_id, node_type=node_type, importance=importance,
+            limit=limit,
+        ))
+
     @app.get("/api/traces/{trace_id}")
     def get_trace(trace_id: str, user: UserLike = CurrentUser) -> ApiEnvelope:
         """主体查询：四表聚合 TraceView（越权 403，I5）。"""

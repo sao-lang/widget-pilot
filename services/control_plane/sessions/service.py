@@ -33,6 +33,17 @@ __all__ = [
     "SessionService",
 ]
 
+_SUBMIT_STATES = frozenset(
+    (
+        SessionState.DRAFT,
+        SessionState.COMPLETED,
+        SessionState.FAILED,
+        SessionState.CANCELLED,
+        SessionState.AWAITING_INPUT,
+    )
+)
+"""新消息可提交的前置态（ADR-028：终态降任务级——CANCELLED/AWAITING 新意图优先可重入）。"""
+
 _REVISION_STATES = frozenset(
     (SessionState.AWAITING_INPUT, SessionState.PAUSED, SessionState.RUNNING)
 )
@@ -164,14 +175,15 @@ class SessionService:
         description: str,
         attachment_ids: list[str],
     ) -> SessionRow:
-        """提交描述：DRAFT|COMPLETED|FAILED→RUNNING，分配 runId（§5.2/ADR-009）。B1：先租户校验。
+        """提交描述：DRAFT|COMPLETED|FAILED|CANCELLED|AWAITING_INPUT→RUNNING，分配 runId（§5.2/ADR-009）。B1：先租户校验。
 
         ADR-009 v0.2：COMPLETED 不再是不可逆终态——同一会话可再提交控件修改消息，
         分配新 run_id（parent_run_id 语义），旧轮次事实由 FactSummary 承接。
-        ADR-009 v0.3（2026-11-28 用户拍板）：FAILED 同样可重试——失败轮次的
-        reason_code/evidence_ref 已落审计与 task_turn，新 run 重掷；失败不是
-        会话死刑，静默卡死会话才是产品断点。CANCELLED 保持终态（用户主动
-        放弃语义，重试=开新会话）。
+        ADR-009 v0.3（2026-11-28）：FAILED 同样可重试。
+        ADR-028（2026-11-30，推翻 v0.3 的 CANCELLED 终态条款）：同会话无限对话——
+        终态从会话级降级为任务级，CANCELLED 入可重入集合（新 run_id 重开，取消键
+        按 run_id 隔离不受影响）；AWAITING_INPUT 收到明确新意图=取消澄清重新路由
+        （决策7：新意图优先，被放弃的 pending 澄清随状态离开 AWAITING 自然失效）。
 
         Args:
             session_id: 会话标识。
@@ -184,14 +196,14 @@ class SessionService:
 
         Raises:
             ForbiddenError: 非会话 owner。
-            ConflictError: 会话为 CANCELLED/RUNNING/挂起态（重试只对 FAILED 放开）。
+            ConflictError: 会话为 RUNNING/PAUSED/VALIDATING（运行中改需求走
+                submit_revision，语义不混淆）。
             SessionError: description 为空。
         """
         row = self.get(session_id)
         self._assert_owner(user_id, row)
-        if row.state not in (SessionState.DRAFT, SessionState.COMPLETED,
-                             SessionState.FAILED):
-            raise ConflictError("session not in DRAFT/COMPLETED/FAILED state")
+        if row.state not in _SUBMIT_STATES:
+            raise ConflictError("session not in a submittable state")
         if not description:
             raise SessionError("description required")
         before_state = row.state

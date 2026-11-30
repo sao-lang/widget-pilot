@@ -5,12 +5,20 @@
 trace_id)，由 run() 在生成 trace_id 后设置、finally 复位）给 span 行打归属；
 上下文缺席（如纯单测直接调 tracer）时 span 退化为 NoOp——不编造归属。
 
+ADR-028 目标11（追踪完善）：
+- **层级化**：``current_span_id`` ContextVar 嵌套携带——HTTP_ENTRY 为根，
+  子 span 自动挂 parent_span_id（此前恒 None 的缺口）。
+- **node_type/importance**：span 名收编为 TraceNodeType 枚举值（contracts
+  单一事实源）；importance 三级（P0 关键路径默认 / P1 详情 / P2 调试）落
+  attributes，前端按级展开。
+
 采集失败隔离：写 PG 失败只告警不打挂 run 主链（观测失败不改变业务终态，
 与 M11 on_terminal 的隔离语义一致）。
 """
 from __future__ import annotations
 
 import logging
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import Self
 from uuid import uuid4
@@ -23,6 +31,24 @@ from services.control_plane.db import make_session_factory, session_scope
 from services.control_plane.models import TraceSpan
 
 logger = logging.getLogger(__name__)
+
+current_span_id: ContextVar[str | None] = ContextVar("current_span_id", default=None)
+"""ADR-028 层级化：当前最内层 span_id（子 span __enter__ 时取父、再覆盖）。"""
+
+_NODE_TYPES: frozenset[str] | None = None
+
+
+def _known_node_type(name: str) -> bool:
+    """span 名是否为 contracts.TraceNodeType 枚举值（懒加载避免循环导入）。"""
+    global _NODE_TYPES
+    if _NODE_TYPES is None:
+        try:
+            from packages.contracts.enums import TraceNodeType
+
+            _NODE_TYPES = frozenset(m.value for m in TraceNodeType)
+        except Exception:  # noqa: BLE001 - 枚举缺失退化为自由段
+            _NODE_TYPES = frozenset()
+    return name in _NODE_TYPES
 
 
 def _as_int(value: JsonValue) -> int | None:
@@ -57,10 +83,15 @@ class _PgSpan:
         self._span_id = f"span-{uuid4().hex[:16]}"
         self._start_ts: datetime | None = None
         self._ctx: tuple[str, str, str] | None = None
+        self._parent: str | None = None
+        self._token: object | None = None
 
     def __enter__(self) -> Self:
         self._start_ts = datetime.now(UTC)
         self._ctx = run_trace_context.get()
+        # ADR-028 层级化：嵌套 span 自动挂 parent（HTTP_ENTRY 为根）。
+        self._parent = current_span_id.get()
+        self._token = current_span_id.set(self._span_id)
         return self
 
     def set_attribute(self, key: str, value: JsonValue) -> None:
@@ -77,8 +108,10 @@ class _PgSpan:
 
         traceback 参数为 Span 协议签名载体（异常信息已在 attrs["error"] 落证）。
         """
+        if self._token is not None:
+            current_span_id.reset(self._token)
         if self._ctx is None:
-            return  # 无归属上下文（run() 之外直接调 tracer）→ 丢弃，不编造
+            return  # 无归属上下文（run() 之外直接调 tracer）-> 丢弃，不编造
         session_id, run_id, trace_id = self._ctx
         end_ts = datetime.now(UTC)
         if exc_type is not None:
@@ -90,11 +123,18 @@ class _PgSpan:
         try:
             from sqlalchemy import insert as sa_insert
 
+            # ADR-028：node_type 收编（枚举值）+ importance 三级默认落值。
+            if _known_node_type(self._name):
+                self._attrs.setdefault("node_type", self._name)
+                self._attrs.setdefault("importance", "P0")
+            else:
+                self._attrs.setdefault("node_type", self._name)
+                self._attrs.setdefault("importance", "P1")
             with session_scope(self._factory) as session:
                 session.execute(
                     sa_insert(TraceSpan).values(
                         span_id=self._span_id,
-                        parent_span_id=None,
+                        parent_span_id=self._parent,
                         trace_id=trace_id,
                         session_id=session_id,
                         run_id=run_id,
@@ -110,4 +150,4 @@ class _PgSpan:
             logger.warning("trace span write failed: %s", exc)
 
 
-__all__ = ["PgSpanTracer"]
+__all__ = ["PgSpanTracer", "current_span_id"]

@@ -1202,3 +1202,10 @@ Should（非本轮回归）：`guardrail_adapter.py:40,182` 生产未把附件 e
 - **复审 3 轮共 6 Blocker 全清**：R1（契约半同步/count 指代）→ R2（widget_bundle schema/count 换行/同句cancel）→ R3（英文指代/带grid查询）。最后一轮用白名单化一次收口，不再打黑名单补丁。
 - **门禁**：pytest **919 passed 11 skipped**（基线 898 + 21 新测试）；ruff 主范围 0；pyright 本轮文件 0 errors 0 warnings；contracts drift=[]；v2 探针 20 条复跑 V01 n=5→1、V19 判定一致、V20 CANCEL→CONTINUE。
 - 未做（pre-existing，非本轮）：`bundles/domain.py:119 to_json()` 多输出 storage_namespace 与 widget_runtime.schema.json additionalProperties:false 冲突；docs 仍写六种规格（code 不消费 docs）。
+
+---
+
+## 同会话无限对话改造（2026-11-30，场景 5 迭代 / full 档）
+
+- 任务书 `docs/改造任务书-同会话无限对话.md`：终态降任务级、CANCELLED/FAILED 可续做、任务书落库（append-only）、合并器、失败原因反馈、附件澄清协议、解析升级（P0→P2）、上下文收口、追踪完善、前端配套、评测 4 项。
+- 器官链 plan→brainstorm→impact→tdd→git→review→memory；大需求覆盖矩阵门禁必开；详情 `.details.md`。

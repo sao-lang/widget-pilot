@@ -53,3 +53,80 @@
 3. N6：rule.py interpret 前置主观/外部素材词表 → InterpretResult.fallback("SUBJECTIVE")。
 4. N5：SlotFill 加 needs_polish；channel compiled 产底稿 tsx 后走修饰端口（对齐 try_bound_rework 信封+门禁模式）；version_count≥2 直 llm_fallback；二级分段=多 slot（schema 放开+compile 产多 slot+render 遍历+tsx 区间映射）。
 5. N3/N2：compile_spec 消费 rows/palette/text → data_contract/静态数据/style；render_tsx 表格成分+props.data 运行时供给（api.py 内联）；embed_assets 放开文本类；planner 补 clip/aggregate/parse 信号+参数解析+try/except；补缺失工具（循环元数据/次数/JSON 校验/文本摘录）。
+
+## 同会话无限对话改造 · 摸底记录（2026-11-30，n02-S2-investigate）
+
+已核对文件与发现（任务书描述 vs 代码，全部一致或标注出入）：
+1. `sessions/service.py:192-194` submit_message 只收 DRAFT/COMPLETED/FAILED ✔；`:401` cancel 置终态 ✔；已有 `submit_revision`（AWAITING/PAUSED/RUNNING 重入）可复用为续做重入路径。
+2. `dispatch/write_back.py:201-207` 只防"已 CANCELLED"不防"已属新 run" ✔（竞态守卫落点确认）。
+3. `interpreter/rule.py:104` 继续词族、`:118-132` 显式槽位正则、`constants.MODIFY_INTENT_PATTERNS` 单一事实源 ✔。
+4. `deterministic/channel.py:553` 修改/继续只定位已完成 bundle（resolve_target/parse_target_hint），`:650` mime 静默推断用途 ✔。
+5. `orchestrator/cancel.py` run_id 级 Redis 键 TTL 1h ✔；`dispatcher.py:469-477` checkpoint 重掷派生 run_id + gate_feedback 先例 ✔。
+6. **出入①**：FactSummary 实际在 `services/orchestrator/memory/fact_summary.py`（build_fact_summary:82）+ `ports.py:220` FactSummaryStorePort + PG 模型 `models_fact_summary.py:19`——非任务书所写 packages/agent_core。
+7. **出入②**：`packages/agent_core/context/budget.py` ContextBudget 五槽=contract/catalog/retrieval/attachment/memory 比例配额（非"任务书槽"已存在，需新增槽）。
+8. `interpreter/router.py` 三层骨架已在：rule→local kNN→cloud 仅标注（fallback 由调用方接 run()）——P1 cloud FC 兜底落点=第三层接 gateway cheap tier。
+9. `interpreter/local_model.py` kNN=OnnxEmbedder(MiniLM 量化 ONNX)+samples.json 57 条，`_SHARED_WEIGHTS` 模块级共享——退役删除清单确认。
+10. `capability_planner.py` 附件前缀 tool.image/video/text/csv/attachment + REGISTRY 单一事实源；tool.vision.* 已排除。
+11. 前端 `SessionPage.tsx:229` 澄清卡已有选项按钮/文本输入，question_kind 未区分渲染——选任务/附件角色卡需扩展。
+12. `migrations 0015` generation_task 表已有 description/attachment_ids/reason_code/evidence_ref/current_bundle_ref/turn/last_turn_index——任务书落库可加列 task_brief 或独立表（ADR 拍板）。
+
+## 同会话无限对话 · 影响链推演到收敛（2026-11-30，n09-CHAIN）
+
+链1 状态机重入（一阶：service.py:192-194 可重入集合+cancel 置终态语义改写）→（二阶：write_back.py:201-207 run_id 竞态守卫；submit_revision(AWAITING/PAUSED/RUNNING) 与 submit_message 关系核对——续做走 submit_message 新任务，澄清重入走 submit_revision 不动）→（三阶：cancel.py Redis 键按新 run_id 天然隔离；频控计数存 Redis(session_id:task_id) TTL 跟会话；AWAITING+新意图=取消澄清 question 状态重路由——落 dispatcher 分支）。收敛依据：cancel 键 run_id 级已核实，无其他消费 CANCELLED 终态的路径（grep 会话状态消费者仅 write_back/前端禁用逻辑）。
+
+链2 任务书落库（一阶：task_brief 表+端口写入）→（二阶：任务创建入口收敛核实——dispatcher 直路/扇出子任务/恢复重掷三处入口都落库；合并器读"目标任务链最新行"）→（三阶：ContextBudget 注入任务书槽；resolve_target 扩任务行定位消费同一端口；eval fixture 直接构造行）。收敛：任务创建唯一入口在 orchestrator/tasks service（扇出与直路都经它），单点接线。
+
+链3 解析层替换（一阶：LocalExtractorInterpreter 同 Protocol 取代 LocalModelInterpreter；router 三层第三层接 gateway cheap tier）→（二阶：channel.py InterpreterRouter 注入点同步；capability_planner 拆前置+attachment_ops schema；question_kind=attachment_role 新值进 contracts）→（三阶：eval_zero_llm 口径——kNN 退役后 b1b2 样本由 extractor 消费，门禁阈值不变；tests/support fake 注入替换）。收敛：interpreter Protocol 消费者仅 router+channel 两处（已 grep 核实），无其他实现者需同步。
+
+链4 契约（enums.source.json 单点→gen:all 四源同步→contracts:check）：新增 node_type/question_kind/importance/task_brief schema/attachment_ops 全走既有机制，无手工源（openapi/schema/ts 均生成物）。收敛。
+
+链5 追踪（一阶：server.py:666 HTTP_ENTRY 根 span）→（二阶：interpreter/channel/dispatch/write_back 补 span，parent_span_id 从 ContextVar 层级传递）→（三阶：span_sink 落值；traces/router.py 查询 API 扩参数；前端 trace 列表页消费同一 API）。收敛：traces 读 API 已有四端点先例，扩展无新机制。
+
+链6 测试面（38+ tests/unit 由 contracts/interpreter 接口联动）：kNN 删除影响 test_v3_interpreter/local_model 相关测试与 ADR-022 验收口径——按 ADR-028 退役语义同步改写测试而非保留双轨；run_scenarios 新场景 5 类扩展；realmodel 前必须停生产 worker。
+
+## T1 设计 · 任务书 schema + 迁移方案（2026-11-30，n11）
+
+**契约**（enums.source.json 新增枚举，gen:all 四源同步）：
+- `QuestionKind`: slot/intent/target/session_query/cancel + 新值 select_task（选任务澄清）/attachment_role（附件角色澄清）
+- `TraceNodeType`: HTTP_ENTRY/INTERPRET/PREPARE/CLARIFY/RESOLVE_TARGET/DISPATCH/CALL_MODEL/LOAD_CAPABILITY/REPAIR/WRITE_BACK/COST/TERMINAL
+- `SpanImportance`: P0/P1/P2
+- `BriefKind`: initial/merged/continuation；`BriefTaskType`: create/modify/continue/cancel/query
+- `AttachmentRole` 扩 config/ignore 两值（任务书 role:data|style|config|ignore 映射既有 data_source/style_reference）
+- 新文件 `packages/contracts/task_brief.schema.json`：brief_id/task_id/session_id/kind/task_type/parent_brief_id/source_description/slots/attachments[{id,role?,confidence?}]/target{task_id,bundle_ref}?/interp_context/failure_summary?/created_at
+
+**迁移 0028_task_brief**：表 task_brief(id PK, task_id, session_id, kind, task_type, parent_brief_id?, source_description, payload JSONB 完整任务书, created_at) + 索引 (task_id)/(session_id,created_at)；append-only 靠"只 INSERT 无 UPDATE 路径"（代码纪律+单测锁定）。generation_task 表不动。
+
+## T2 设计 · 状态机改造点清单（2026-11-30，n14）
+
+1. `service.py submit_message` 可重入集合：{DRAFT,COMPLETED,FAILED} → {DRAFT,COMPLETED,FAILED,CANCELLED,AWAITING_INPUT}。CANCELLED=ADR-028 决策1（推翻 ADR-009 v0.3）；AWAITING_INPUT=决策7（新意图优先，澄清被放弃，clarify_answer 不清、pending 问题随状态离开 AWAITING 自然失效）。RUNNING/PAUSED/VALIDATING 仍拒（走 submit_revision）。docstring 同步。
+2. `write_back.py` 竞态守卫：write_back() 入口（终态分支前）读 row_now，校验 `row_now.run_id == state.run_id`——不一致（旧 run 迟到回写）只写审计 decision=STALE_WRITE_BACK_SKIPPED（新增 AuditActions 常量）不覆盖状态；CANCELLED 且 run_id 一致 → 保持既有"keep CANCELLED"语义。守卫同时保护 fail/complete/awaiting 三路。
+3. 频控（同任务续做 ≤5 次）落点在 T3 续做路由（定位后计数 task_brief continuation 行），T2 只留状态机本体。
+
+## T3 设计 · 续做路由（2026-11-30，n17）
+
+1. **TaskBriefStore**（services/orchestrator/tasks/brief_store.py）：TaskBriefData + Port(append/latest_for_task/count_continuations/has_for_task) + PgTaskBriefStore（append-only，on_conflict_do_nothing）；brief_id=f"brf_{task_id}"（每任务一份，幂等）。
+2. **channel.py WIDGET_CONTINUE 任务行路由**：task_locator（TaskStorePort.list_by_session 适配）定位 DONE/FAILED/CANCELLED/AWAITING_INPUT 任务行；多候选无法消歧 → question_kind="select_task" 澄清（choices=任务列表 state/description/failure_summary/created_at）；单候选 → 读 latest brief → ctx.task_type="continue"、ctx.target={task_id,bundle_ref,failure_summary,brief}；FAILED 目标 failure_summary=reason_code（LLM 结构化）+ failure_reason_text 文案（人类可读）。频控 count_continuations≥5（MAX_CONTINUATIONS_PER_TASK）→ continue_limit 澄清。MODIFY 保持 bundle rework 优先，bundle 空+任务行在 → 任务书合并重跑同路径。
+3. **dispatcher 直路任务落库**（任务创建时机前移）：_drive_run route 后，task_id 缺失且 interp_context 非空 → create_many 一行 generation_task + 写回 task payload；brief_store.append kind=initial（幂等 has_for_task）；ctor 增 brief_store。
+4. **失败人类可读透出**：dispatcher_events 增 make_notice_event_emitter（kind=notice）；continue 命中 FAILED 目标时 emit failure_reason_text。
+5. ReasonCode→文案映射 failure_reason_text 落 services/guardrails/constants.py（词表单一事实源惯例）。
+
+## T4 设计 · 任务书合并器（2026-11-30，n20）
+
+新文件 `services/orchestrator/tasks/brief_merge.py` 纯函数 `merge_brief_payload(target_payload, new_description, new_slots, new_attachment_ids) -> JsonObject`：
+- 规则1 覆盖同名槽位（new 非空则覆盖 target.slots 同名键）；规则2 未知槽位追加（同一次遍历天然满足）；规则3 附件引用去重保序（target payload attachments + new ids）；规则4 目标引用继承（payload.target 原样继承）。
+- 幂等：同输入两次合并结果一致（覆盖+去重天然幂等）；append-only：不改入参，返回新 dict（写库时派生 kind=merged/continuation + parent_brief_id）。
+- 接入点：dispatcher._ensure_task_row——ctx.task_type=continue（modify 任务书回退同）且 ctx.target.brief 存在时，写库 payload=合并结果（kind=continuation，parent=目标任务书 id），频控计数随 kind=continuation 行数生效。
+
+## T7 设计 · cloud FC 兜底（2026-11-30，n29）
+
+- 新 `services/guardrails/interpreter/cloud_fc.py` CloudFcInterpreter：构造注入 ModelGateway（鸭子协议，复用 gateway cheap tier——熔断/计费/追踪全继承）+ 频控（每会话 max_calls_per_session=5，键=fields.session_id 或全局；进程级，超限直接 fallback 不调云）。interpret：system=JSON 信封契约（intent+instances[].slots+missing_slots+confidence，禁 markdown 围栏）→ complete(tier="cheap") → 剥围栏 json.loads → intent 白名单校验（非法=SCHEMA_MISMATCH fallback）→ GENERATION 无 grid 不推断（补 missing grid → clarification，D-6）→ 槽位白名单过滤。
+- Router 第 3 层从"只标注"变实调：ctor 增 cloud_fc，未注入保持原 fallback（诚实降级）。
+- channel/runner 接线：run_deterministic 增 cloud_fc 透传；build_deterministic_runner(gateway=None)；worker 传 deps.model_gateway。
+- ADR-028 决策10 语义修订（0-LLM=不调云端大模型 API，本地小模型允许）已落 ADR-028。
+
+## T8 设计 · GLiNER 本地抽取层 + kNN 退役（2026-11-30，n32）
+
+- 权重：onnx-community/gliner_multi（mDeBERTa multilingual）int8 ONNX，经 hf-mirror 下载 infra/models/gliner/v1/（env WIDGETPILOT_GLINER_PATH）。缺权重/加载失败 → LAYER_UNAVAILABLE 诚实降级（ADR-022 同款 fail-safe，链路跳 cloud FC）。
+- 统一管理器 `services/guardrails/interpreter/model_manager.py`：懒加载单例/内存上限记录/失败降级/健康探活 health()，禁各模块自加载。
+- `local_extractor.py` LocalExtractorInterpreter（同 Interpreter Protocol 取代 kNN）：意图=确定性词族级联（WIDGET_*），槽位=GLiNER schema 绑定实体抽取（标签=类型/宿主/内容/风格/交互/结构/数据源）→ 槽位白名单 + grid GridSpec 校验 + 值 token 边界校验（对齐 ADR-022 防线）→ 置信度=实体均分，低置信→clarification。
+- 退役删除清单：`LocalModelInterpreter`/`OnnxEmbedder`/`samples.json` kNN 样本库/`WIDGETPILOT_SLOT_TAGGER_PATH` 装配——channel/eval_zero_llm/router 消费点同步替换；test_v3_interpreter kNN 专属测试改写。

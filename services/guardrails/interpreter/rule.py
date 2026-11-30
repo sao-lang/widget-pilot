@@ -179,6 +179,27 @@ _MAIN_ACTION_VERB = re.compile(
 cancel 分支自己裁决；混入会让取消句自封主句，S3 复合句防线失效）。"""
 
 
+def is_out_of_scope_text(description: str) -> bool:
+    """安全守门公共出口（ADR-028 目标9 P2：守门员职责单一事实源）。
+
+    规则层 interpret 与本地抽取层共用同一负向词表组合（_LOCAL_NEGATIVE /
+    capability veto / INTENT_GUARD_PATTERNS），判定语义不再两处漂移。
+    """
+    from services.guardrails.constants import (
+        CAPABILITY_VETO_PATTERNS,
+        INTENT_GUARD_PATTERNS,
+    )
+
+    capability_veto = any(
+        re.search(p, description, re.IGNORECASE) for p in CAPABILITY_VETO_PATTERNS
+    )
+    return bool(
+        _LOCAL_NEGATIVE.search(description)
+        or capability_veto
+        or any(re.search(p, description, re.IGNORECASE) for p in INTENT_GUARD_PATTERNS)
+    )
+
+
 def _intent_category(description: str) -> str:
     """描述 → 内部 IntentCategory value（v2fix：分句优先，从句不翻主句）。
 

@@ -16,6 +16,7 @@ widget 的唯一通道——沙箱 --network none，data URL 占位符由 llm_ar
 from __future__ import annotations
 
 import base64
+import json
 import logging
 import re
 from collections.abc import Callable
@@ -23,7 +24,7 @@ from typing import Protocol, TypedDict, cast
 
 from packages.agent_core.types import JsonObject, JsonValue
 from services.guardrails.constants import AESTHETIC_WORDS, CONTENT_WORDS, PURPOSE_WORDS
-from services.guardrails.interpreter.local_model import LocalModelInterpreter
+from services.guardrails.interpreter.local_extractor import LocalExtractorInterpreter
 from services.guardrails.interpreter.router import InterpreterRouter
 from services.guardrails.interpreter.rule import RuleInterpreter
 from services.guardrails.interpreter.types import InterpretResult
@@ -72,6 +73,97 @@ class TargetStore(Protocol):
     def list_by_session(
         self, user_id: str, session_id: str, state: str | None, limit: int
     ) -> list[JsonObject]: ...
+
+
+class TaskLocator(Protocol):
+    """ADR-028 目标2：任务行定位窄端口（生产 = PgTaskStore.list_by_session 适配）。"""
+
+    def list_by_session(self, session_id: str) -> list[JsonObject]: ...
+
+
+class BriefReader(Protocol):
+    """ADR-028 目标1：任务书读取窄端口（生产 = PgTaskBriefStore）。"""
+
+    def latest_for_task(self, task_id: str) -> object | None: ...
+
+    def count_continuations(self, task_id: str) -> int: ...
+
+
+def _explicit_task_id(description: str) -> str:
+    """描述中的显式任务引用（任务面板「继续做任务 t-xxx」/澄清选任务回执）。"""
+    m = re.search(r"任务\s*[:：]?\s*([A-Za-z0-9][A-Za-z0-9_-]{2,60})", description)
+    return m.group(1) if m else ""
+
+
+def _resolve_continue_task(
+    task_locator: TaskLocator, brief_reader: BriefReader | None, session_id: str,
+    explicit_task_id: str = "",
+) -> tuple[str, object]:
+    """ADR-028 目标2：继续意图定位 DB 任务行（含 CANCELLED/FAILED）+读任务书。
+
+    Returns:
+        ("ok", target_dict) 单候选命中（target 含 task_id/bundle_ref/
+        failure_summary/failure_text/brief）；
+        ("select_task", choices) 多候选需澄清；
+        ("target", None) 无候选（既有 target 反问语义）；
+        ("continue_limit", task_id) 频控达上限。
+    """
+    import dataclasses
+    from dataclasses import asdict
+
+    from services.guardrails.constants import failure_reason_text
+    from services.orchestrator.tasks.brief_store import (
+        MAX_CONTINUATIONS_PER_TASK,
+        is_continuable_state,
+    )
+
+    rows = [
+        row for row in task_locator.list_by_session(session_id)
+        if is_continuable_state(str(row.get("state", "")))
+    ]
+    if explicit_task_id:
+        rows = [row for row in rows if str(row.get("id", "")) == explicit_task_id]
+    if not rows:
+        return "target", None
+    if len(rows) > 1:
+        # 多候选先澄清（目标2）：choices=任务列表（状态+描述+失败摘要），不静默选最近
+        choices: list[JsonObject] = [
+            {
+                "task_id": str(row.get("id", "")),
+                "state": str(row.get("state", "")),
+                "description": str(row.get("description", "")),
+                "failure_summary": str(row.get("reason_code") or ""),
+                "created_at": str(row.get("created_at") or ""),
+            }
+            for row in rows
+        ]
+        return "select_task", choices
+    row = rows[0]
+    task_id = str(row.get("id", ""))
+    if brief_reader is not None and brief_reader.count_continuations(task_id) >= (
+        MAX_CONTINUATIONS_PER_TASK
+    ):
+        return "continue_limit", task_id
+    reason_code = str(row.get("reason_code") or "")
+    brief = None
+    if brief_reader is not None:
+        brief_obj = brief_reader.latest_for_task(task_id)
+        if brief_obj is not None:
+            # 兼容 dataclass 快照与 dict 形态（PgTaskBriefStore 返回 dataclass，
+            # 测试替身可能给 dict）。
+            brief = cast(JsonObject, (
+                asdict(brief_obj) if dataclasses.is_dataclass(brief_obj)
+                and not isinstance(brief_obj, type) else dict(brief_obj)
+            ))
+    target: JsonObject = {
+        "task_id": task_id,
+        "bundle_ref": row.get("current_bundle_ref"),
+        "state": str(row.get("state", "")),
+        "failure_summary": reason_code or None,
+        "failure_text": failure_reason_text(reason_code) if reason_code else "",
+        "brief": brief,
+    }
+    return "ok", target
 
 
 class AssetReader(Protocol):
@@ -294,6 +386,87 @@ def _mime_purpose(mime: str) -> str:
     return _MIME_PURPOSE.get(mime.strip().lower(), "")
 
 
+def _parse_role_confirmation(answer: str) -> dict[str, str]:
+    """解析附件角色确认答复（ADR-028 目标8：确认结果写回任务书）。
+
+    接受 JSON 对象 {"att-1": "style_reference"} 或紧凑格式 "att-1:style_reference,
+    att-2:data_source"；非法值忽略（不猜）。
+    """
+    if not answer:
+        return {}
+    confirmed: dict[str, str] = {}
+    from services.guardrails.attachment_sniff import ROLE_OPTIONS
+
+    try:
+        data = json.loads(answer)
+        if isinstance(data, dict):
+            for key, value in data.items():
+                role = str(value)
+                if role in ROLE_OPTIONS:
+                    confirmed[str(key)] = role
+            return confirmed
+    except Exception as exc:  # noqa: BLE001 - 非 JSON 走紧凑格式
+        logger.debug("role confirmation answer not JSON: %s", exc)
+    for part in re.split(r"[,;，；\s]+", answer):
+        if ":" not in part and "：" not in part:
+            continue
+        pieces = re.split(r"[:：]", part, maxsplit=1)
+        if len(pieces) != 2:
+            continue
+        att_id, role = pieces[0].strip(), pieces[1].strip()
+        if role in ROLE_OPTIONS and att_id:
+            confirmed[att_id] = role
+    return confirmed
+
+
+def _resolve_attachment_role(
+    att_id: str, kind: str, mime: str, purpose: str,
+    att: object, asset_reader: AssetReader | None,
+    confirmed: dict[str, str],
+) -> JsonObject:
+    """单附件角色判定（ADR-028 目标8）：显式用途=已确认；否则进澄清队列。
+
+    CSS/JSON 文本附件 sniffing 作强先验（必须澄清角色，不再 mime 静默兜底）。
+    """
+    from services.guardrails.attachment_sniff import ROLE_OPTIONS, sniff_text_role
+
+    if att_id in confirmed:
+        return {
+            "role": confirmed[att_id], "role_confidence": 1.0,
+            "role_source": "user_confirmed", "needs_role_confirm": False,
+            "sniffed_role": None, "options": list(ROLE_OPTIONS),
+        }
+    if purpose:
+        # 用户描述里明确提到用途 = 已确认意图（不再反问）
+        default_by_kind = {
+            "image": "visual_reference", "csv": "data_source",
+            "video": "content_extraction", "text": "content_extraction",
+        }
+        return {
+            "role": default_by_kind.get(kind, "content_extraction"),
+            "role_confidence": 0.9, "role_source": "explicit_purpose",
+            "needs_role_confirm": False, "sniffed_role": None,
+            "options": list(ROLE_OPTIONS),
+        }
+    sniffed: str | None = None
+    if mime.strip().lower() == "text/css":
+        sniffed = "style_reference"
+    elif kind == "text" and asset_reader is not None:
+        source_ref = str(getattr(att, "source_ref", "") or "")
+        if source_ref:
+            try:
+                raw = asset_reader.get(source_ref)
+                sniffed = sniff_text_role(raw.decode("utf-8", errors="replace"))
+            except Exception:  # noqa: BLE001 - 读不到内容不编造先验
+                sniffed = None
+    return {
+        "role": "unknown", "role_confidence": 0.0,
+        "role_source": "sniff" if sniffed else "none",
+        "needs_role_confirm": True, "sniffed_role": sniffed,
+        "options": list(ROLE_OPTIONS),
+    }
+
+
 def render_interp_context(ctx: JsonObject) -> str:
     """任务简报渲染（确定性，同输入字节一致）：主 LLM 看完即可直接写代码。
 
@@ -493,16 +666,22 @@ def run_deterministic(
     load_fn=None,
     interpreter: InterpreterRouter | None = None,
     session_query: SessionQuery | None = None,
+    task_locator: TaskLocator | None = None,
+    brief_reader: BriefReader | None = None,
+    clarification_answer: str = "",
+    cloud_fc=None,
 ) -> ChannelResult:
     """一条描述 → 一个通道结果 dict；不调云端模型（llm_fallback 只准备信息）。"""
     itp = interpreter or InterpreterRouter(
         rule=RuleInterpreter(
             capability_load_fn=load_fn if load_fn is not None else None,
         ),
-        # ADR-022：本地 kNN 层生产接线（rule 未命中可补槽位时兜底）。
-        # 权重缺失时 LocalModelInterpreter 内部 fail-safe（warning + LAYER_UNAVAILABLE），
-        # 不阻断确定性通道，不造假实现。
-        local_model=LocalModelInterpreter(),
+        # ADR-028 目标9（P2）：本地抽取层取代 kNN（GLiNER schema 绑定抽取；
+        # 权重缺失时内部 fail-safe LAYER_UNAVAILABLE，不造假实现）。
+        local_model=LocalExtractorInterpreter(),
+        # ADR-028 目标9（P1）：云端 FC 兜底第三层（cheap tier 结构化抽取）。
+        # 未注入（缺 gateway/开关 off）保持原 fallback（诚实降级）。
+        cloud_fc=cloud_fc,
     )
     result = itp.interpret(description, attachments, {})
     branch = _branch_from(result)
@@ -550,45 +729,76 @@ def run_deterministic(
     # 修改/继续意图：先定位会话内目标 widget（不定位就等于改错对象）。
     target_summary: JsonObject | None = None
     restored_assets: dict[str, str] = {}
+    resolved_task_type = "generate"
     if fill is not None and fill.intent_id in ("WIDGET_MODIFY", "WIDGET_CONTINUE"):
-        if target_store is None:
+        # ADR-028 目标2：CONTINUE（以及 MODIFY 无 bundle 时）优先定位 DB 任务行
+        # （含 CANCELLED/FAILED）+ 读任务书——终态降任务级，取消/失败任务可续做。
+        if task_locator is not None and (
+            fill.intent_id == "WIDGET_CONTINUE"
+            or (
+                target_store is None
+                or not target_store.list_by_session(user_id, session_id, None, 50)
+            )
+        ):
+            route, payload = _resolve_continue_task(
+                task_locator, brief_reader, session_id,
+                explicit_task_id=_explicit_task_id(description),
+            )
+            if route == "select_task":
+                base.update(branch="clarification", question_kind="select_task",
+                            missing_slots=["target_task"],
+                            target_choices=cast(list[JsonObject], payload))
+                return base
+            if route == "continue_limit":
+                base.update(branch="clarification", question_kind="continue_limit",
+                            missing_slots=["continue_limit"])
+                return base
+            if route == "target":
+                base.update(branch="clarification", question_kind="target",
+                            missing_slots=["target_task"])
+                return base
+            target_summary = cast(JsonObject, payload)
+            resolved_task_type = "continue"
+        elif target_store is None:
             base.update(branch="clarification", question_kind="target",
                         missing_slots=["target_bundle"])
-            return base
-        from services.control_plane.bundles.registry import resolve_target
-        from services.control_plane.bundles.target_hint import parse_target_hint
-
-        bundles = target_store.list_by_session(user_id, session_id, None, 50)
-        if not bundles:
-            base.update(branch="clarification", question_kind="target",
-                        missing_slots=["target_bundle"])
-            return base
-        hint = parse_target_hint(description)
-        method = str(hint.pop("method", "last"))
-        target = resolve_target(bundles, method, **hint)  # type: ignore[arg-type]
-        if isinstance(target, dict) and "choices" in target:
-            base.update(branch="clarification", question_kind="target",
-                        missing_slots=["target_bundle"],
-                        target_choices=target["choices"])  # type: ignore[assignment]
-            return base
-        if isinstance(target, dict):
-            target_summary, restored_assets = _target_summary(target, asset_reader)
-        elif isinstance(target, list):
-            # NB2「都/全部」范围词（审计 G 批次）：多目标修改需要逐包版本链
-            # 与 fan-out，当前单 run 物化管线只支持单目标——诚实反问确认范围，
-            # choices 带全部候选（不静默只改一个 = 改错一半）。
-            from services.control_plane.bundles.registry import ambiguous_choices
-
-            base.update(branch="clarification", question_kind="target",
-                        missing_slots=["target_bundle"],
-                        target_choices=ambiguous_choices(
-                            [b for b in target if isinstance(b, dict)]),
-                        reason="MULTI_TARGET_SCOPE")
             return base
         else:
-            base.update(branch="clarification", question_kind="target",
-                        missing_slots=["target_bundle"])
-            return base
+            from services.control_plane.bundles.registry import resolve_target
+            from services.control_plane.bundles.target_hint import parse_target_hint
+
+            bundles = target_store.list_by_session(user_id, session_id, None, 50)
+            if not bundles:
+                base.update(branch="clarification", question_kind="target",
+                            missing_slots=["target_bundle"])
+                return base
+            hint = parse_target_hint(description)
+            method = str(hint.pop("method", "last"))
+            target = resolve_target(bundles, method, **hint)  # type: ignore[arg-type]
+            if isinstance(target, dict) and "choices" in target:
+                base.update(branch="clarification", question_kind="target",
+                            missing_slots=["target_bundle"],
+                            target_choices=target["choices"])  # type: ignore[assignment]
+                return base
+            if isinstance(target, dict):
+                target_summary, restored_assets = _target_summary(target, asset_reader)
+            elif isinstance(target, list):
+                # NB2「都/全部」范围词（审计 G 批次）：多目标修改需要逐包版本链
+                # 与 fan-out，当前单 run 物化管线只支持单目标——诚实反问确认范围，
+                # choices 带全部候选（不静默只改一个 = 改错一半）。
+                from services.control_plane.bundles.registry import ambiguous_choices
+
+                base.update(branch="clarification", question_kind="target",
+                            missing_slots=["target_bundle"],
+                            target_choices=ambiguous_choices(
+                                [b for b in target if isinstance(b, dict)]),
+                            reason="MULTI_TARGET_SCOPE")
+                return base
+            else:
+                base.update(branch="clarification", question_kind="target",
+                            missing_slots=["target_bundle"])
+                return base
+            resolved_task_type = "modify"
 
     # 生成意图（prepared / llm_fallback）：做信息准备——产出主 LLM 可直接
     # 写代码的完整任务简报（任务类型/规格/诉求分项/附件清单/素材/能力提示/
@@ -631,23 +841,28 @@ def run_deterministic(
 
         attachments_brief: list[JsonValue] = []
         purpose_assigned = False
+        confirmed_roles = _parse_role_confirmation(clarification_answer)
         for att in attachments:
             att_id = str(getattr(att, "id", "") or "")
             kind = str(getattr(att, "kind", "") or "")
             mime = str(getattr(att, "mime", "") or "")
             # 显式用途（attachment_purpose）按语义落到对应类型的附件上；单附件直接落。
-            purpose = ""
+            explicit = ""
             if explicit_purpose and not purpose_assigned:
                 kind_hit = any(
                     kw in explicit_purpose and k == kind for kw, k in _PURPOSE_KINDS
                 )
                 if kind_hit or len(attachments) == 1:
-                    purpose = explicit_purpose
+                    explicit = explicit_purpose
                     purpose_assigned = True
-            if not purpose and att_id in ordinal_purposes:
-                purpose = ordinal_purposes[att_id]
-            if not purpose:
-                purpose = _mime_purpose(mime) or _DEFAULT_PURPOSE.get(kind, "")
+            if not explicit and att_id in ordinal_purposes:
+                explicit = ordinal_purposes[att_id]
+            # ADR-028 目标8：mime 默认只作假设展示，不再静默当确认——
+            # 用途不明/CSS/JSON 角色必澄清（question_kind=attachment_role）。
+            hypothesis = _mime_purpose(mime) or _DEFAULT_PURPOSE.get(kind, "")
+            role_info = _resolve_attachment_role(
+                att_id, kind, mime, explicit, att, asset_reader, confirmed_roles,
+            )
             outputs = [str(o) for o in chain_map.get(att_id, [])]
             placeholder = f"{{{{IMG:{att_id}}}}}" if att_id in image_assets else ""
             # D 类诚实标注（审计 D1）：图片在场却没能内联（超尺寸/读取失败）
@@ -659,14 +874,38 @@ def run_deterministic(
                 "id": att_id,
                 "kind": kind,
                 "mime": mime,
-                "purpose": purpose,
+                "purpose": explicit or hypothesis,
                 "outputs": [cast(JsonValue, o) for o in outputs],
                 "placeholder": placeholder,
                 "note": note,
+                "role": role_info["role"],
+                "role_confidence": role_info["role_confidence"],
+                "role_source": role_info["role_source"],
+                "sniffed_role": role_info["sniffed_role"],
+                "options": role_info["options"],
             })
 
+        # 附件澄清协议出口（ADR-028 目标8）：存在未确认角色的附件 → 逐附件反问。
+        pending = [
+            {
+                "attachment_id": e["id"],
+                "kind": e["kind"],
+                "mime": e["mime"],
+                "guessed_purpose": e["purpose"],
+                "sniffed_role": e["sniffed_role"],
+                "options": e["options"],
+            }
+            for e in attachments_brief
+            if isinstance(e, dict) and e.get("role") == "unknown"
+        ]
+        if pending:
+            base.update(branch="clarification", question_kind="attachment_role",
+                        missing_slots=[f"attachment_role:{e['attachment_id']}" for e in pending],
+                        target_choices=cast(list[JsonObject], pending))
+            return base
+
         ctx: JsonObject = {
-            "task_type": "modify" if target_summary is not None else "generate",
+            "task_type": resolved_task_type if target_summary is not None else "generate",
             "intent_id": fill.intent_id if fill is not None else "",
             "description": description,
             "instances": instances,

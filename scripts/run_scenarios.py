@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import uuid
 import os
 import sys
 import time
@@ -117,6 +118,7 @@ def main() -> None:
                 break
             sessions.answer_clarification(sid, "u-real", f"q-auto-{sid[:8]}", "按推荐方案继续")
             task = {"session_id": sid, "user_id": "u-real", "run_id": sessions.get(sid).run_id or "",
+                    "trace_id": f"trace-{uuid.uuid4().hex[:12]}",
                     "description": "按推荐方案继续", "grid": "", "clarification_reply": "1"}
             env["queue"].enqueue(task)
             for _ in range(MAX_CONSUME):
@@ -143,8 +145,12 @@ def main() -> None:
                 flow = {"interrupted": False, "resumed": False,
                         "interrupt_error": str(exc)[:200]}
 
+        _trace_id = f"trace-{uuid.uuid4().hex[:12]}"
+
         def _enqueue(desc: str, reply: bool) -> None:
+            # ADR-027：dispatcher 对缺失 trace_id fail-fast——驱动脚本同生产口径必带。
             task = {"session_id": sid, "user_id": "u-real", "run_id": run_id,
+                    "trace_id": _trace_id,
                     "description": desc, "grid": grid or "", "attachment_ids": att_ids}
             if reply:
                 task["clarification_reply"] = "1"
@@ -353,6 +359,27 @@ def main() -> None:
                "desc": "取消刚才那个，然后做一个 2x2 时钟，显示时和分", "expect": "any"})
     SC.append({"id": "S52", "cat": "双图序数用途", "files": ["banner.png", "meeting_note.png"],
                "desc": "用第一张图做底图，第二张图放头像，做一个 4x2 个人卡片", "expect": "any"})
+    # ---- J 续做/取消链路（ADR-028：终态降任务级 + 任务书合并 + 失败原因反馈回路）----
+    SC.append({"id": "S53", "cat": "取消后续做", "files": [],
+               "prelude": ["做一个 2x2 数字时钟，显示时和分"],
+               "desc": "继续做刚才那个任务", "expect": "any",
+               "note_expect": "取消/完成后定位任务行+读任务书重跑；interp_context.task_type=continue"})
+    SC.append({"id": "S54", "cat": "失败原因反馈回路", "files": [],
+               "prelude": ["做一个 2x2 数字时钟，显示时和分"],
+               "desc": "把那个时钟改成 4x4 的，加上秒针", "expect": "any",
+               "note_expect": "失败轮次写 FactSummary(status=failed+reason_code)；续做时失败原因可见"})
+    SC.append({"id": "S55", "cat": "附件角色确认", "files": ["panel_style.css"],
+               "desc": "按我上传的文件做一个 2x2 天气卡片", "expect": "clarify",
+               "role_confirm": "style_reference",
+               "note_expect": "CSS 附件必澄清角色（attachment_role）→ 确认后 prepared 生成"})
+    SC.append({"id": "S56", "cat": "续做频控与显式引用", "files": [],
+               "prelude": ["做一个 2x2 数字时钟，显示时和分"],
+               "desc": "继续做刚才那个任务", "expect": "any",
+               "note_expect": "任务行定位（S53 同款）+ 任务面板显式引用（继续做任务 tsk-…）可直取"})
+    SC.append({"id": "S57", "cat": "任务快照与追踪树", "files": [],
+               "prelude": ["做一个 2x2 数字时钟，显示时和分"],
+               "desc": "做一个 2x1 的倒计时卡片，5 分钟", "expect": "any",
+               "note_expect": "会话快照 tasks[] 带 description/reason_code；trace_span 层级化（HTTP_ENTRY 根+INTERPRET/WRITE_BACK）"})
 
     sids: dict[str, str] = {}
     _only = [s for s in os.getenv("SCENARIO_IDS", "").split(",") if s]
@@ -380,9 +407,13 @@ def main() -> None:
                 prelude_errs.append(f"prelude异常: {str(exc)[:120]}")
         if prelude_errs:
             note = "; ".join(prelude_errs)
+        clarify_answer = sc.get("clarify_answer")
+        if sc.get("role_confirm") and att_ids:
+            # ADR-028 目标8：附件角色确认答复（紧凑格式 att-id:role）
+            clarify_answer = f"{att_ids[0]}:{sc['role_confirm']}"
         try:
             r = drive(sid, sc["desc"], None, att_ids,
-                      clarify_answer=sc.get("clarify_answer"),
+                      clarify_answer=clarify_answer,
                       interrupt_first=bool(sc.get("interrupt_resume")))
         except Exception as exc:  # noqa: BLE001
             record(sid, sc, {"final_state": "ERROR", "error": str(exc)[:300]}, "ERROR", note)

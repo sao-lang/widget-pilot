@@ -261,6 +261,8 @@ def create_app(
     trace_dsn: str | None = None,
     eval_dsn: str | None = None,
     cancel_sink: Callable[[str], None] | None = None,
+    trace_sink: object | None = None,
+    entry_seq_allocator: object | None = None,
 ) -> FastAPI:
     """构造 M04 API app（所有真实依赖必须显式注入，源码不保留测试桩）。
 
@@ -288,6 +290,9 @@ def create_app(
         eval_dsn: M19 评测体系路由数据源（eval_dataset/experiment_card）；None 时不挂载 eval 路由。
         cancel_sink: 生成中取消标记端口（ADR-024 §4.2-B，按 run_id 置 Redis 键）；
             None 时仅改会话状态、不打断进行中的 run（部署形态）。
+        trace_sink: ADR-028 目标11 HTTP_ENTRY 根 span 的 tracer（生产 PgSpanTracer）；
+            None 时不落 HTTP_ENTRY（诚实降级，不编造归属）。
+        entry_seq_allocator: HTTP_ENTRY seq 分配器（与 worker 事件同域）。
     """
     app = FastAPI(title="WidgetPilot control-plane M04", docs_url=None, redoc_url=None)
     auth = AuthService(user_store, jwt_secret)
@@ -436,6 +441,9 @@ def create_app(
                         "task_index": getattr(r, "task_index", 0),
                         "task_total": getattr(r, "task_total", 0),
                         "state": str(getattr(r, "state", "")),
+                        # ADR-028 目标11：任务面板需要描述与失败摘要（选任务卡片）。
+                        "description": getattr(r, "description", ""),
+                        "reason_code": getattr(r, "reason_code", None),
                         "result_ref": getattr(r, "result_ref", None),
                         "current_bundle_ref": getattr(r, "current_bundle_ref", None),
                         "last_turn_index": getattr(r, "last_turn_index", 0),
@@ -684,7 +692,28 @@ def create_app(
         if revision_kind:
             # 下游据此识别修正轮次（仅两分支携带，正常路径不含该字段）。
             task_payload["revision"] = revision_kind
-        task_enqueuer(task_payload)
+        # ADR-028 目标11：HTTP_ENTRY 根 span（trace 树根；worker 侧
+        # INTERPRET/CALL_MODEL/WRITE_BACK 挂同一棵树）。控制面缺 tracer/seq
+        # allocator 时直接入队（span 不落，不编造归属）。
+        _tracer = trace_sink
+        _alloc = entry_seq_allocator
+        if _tracer is not None and _alloc is not None:
+            from packages.agent_core.loop.run import run_trace_context
+
+            _entry_token = run_trace_context.set((session_id, row.run_id or "", trace_id))
+            try:
+                with _tracer.span(
+                    "HTTP_ENTRY",
+                    seq=_alloc.next(session_id),
+                    session_id=session_id,
+                    run_id=row.run_id or "",
+                    description=run_description[:80],
+                ):
+                    task_enqueuer(task_payload)
+            finally:
+                run_trace_context.reset(_entry_token)
+        else:
+            task_enqueuer(task_payload)
         return _ok({"runId": row.run_id, "state": row.state.value, "traceId": trace_id})
 
     @app.post(

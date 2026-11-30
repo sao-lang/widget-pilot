@@ -45,6 +45,8 @@ class FactTask:
     last_intent: str
     turn_count: int
     task_id: str = ""
+    status: str = "done"  # ADR-028 目标3/7：done/failed/cancelled（失败/取消进记忆层）
+    reason_code: str = ""
 
 
 @dataclass(frozen=True)
@@ -89,6 +91,8 @@ def build_fact_summary(
     key_features: list[str] | None = None,
     prev: FactSummary | None = None,
     task_id: str = "",
+    status: str = "done",
+    reason_code: str = "",
 ) -> FactSummary:
     """从 State.spec + 输入字段纯代码抽取 FactSummary（零模型，同输入同输出）。
 
@@ -119,6 +123,8 @@ def build_fact_summary(
         last_intent=_sanitize_intent(last_intent),
         turn_count=turn_index,
         task_id=task_id,
+        status=status,
+        reason_code=reason_code,
     )
     # §1.3-B 确定性合并：同 task_id 覆盖、跨 task 追加、超上限按 turn_count
     # LRU 淘汰最旧段（只追加不改写已写行的 caching 不变量不破坏——新 summary
@@ -164,6 +170,8 @@ def fact_summary_from_payload(payload: JsonValue | None) -> FactSummary | None:
             last_intent=_sanitize_intent(str(item.get("last_intent", ""))),
             turn_count=_as_int(item.get("turn_count")),
             task_id=str(item.get("task_id", "") or ""),
+            status=str(item.get("status", "done") or "done"),
+            reason_code=str(item.get("reason_code", "") or ""),
         ))
     if not tasks:
         return None
@@ -189,5 +197,10 @@ def render_fact_summary(fact: FactSummary | None) -> str:
             parts.append("features=" + "/".join(task.key_features[:MAX_FACT_FEATURES]))
         if task.last_intent:
             parts.append(f"last_intent={task.last_intent}")
+        # ADR-028 目标3：失败/取消条目显式带原因码（续做修正上下文的来源之一）。
+        if task.status == "failed" and task.reason_code:
+            parts.append(f"status=failed({task.reason_code})")
+        elif task.status == "cancelled":
+            parts.append("status=cancelled")
         lines.append("- " + " ".join(parts) + f" (turn={task.turn_count})")
     return "历史事实：\n" + "\n".join(lines) if lines else ""

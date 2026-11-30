@@ -38,6 +38,11 @@ from services.orchestrator.tasks.ports import TaskStorePort, TaskTurnStorePort
 logger = logging.getLogger(__name__)
 
 
+def _is_live_run(row_run_id: str, state_run_id: str) -> bool:
+    """回写 run 归属判定：一致或 state_run 是 row run 的门禁重掷派生（-gN）。"""
+    return state_run_id == row_run_id or state_run_id.startswith(f"{row_run_id}-g")
+
+
 class WriteBack:
     """终态回写协作件：会话状态机迁移 + FactSummary + task_turn 三写收敛。"""
 
@@ -61,10 +66,12 @@ class WriteBack:
 
     def write_fact(
         self, session_id: str, state: State, last_intent: str, widget_type: str,
-        *, task_id: str = "",
+        *, task_id: str = "", status: str = "done", reason_code: str = "",
     ) -> None:
-        """ADR-009 §1.3-B：DONE 终态生成并落**跨轮累积**的 FactSummary（零 LLM）。
+        """ADR-009 §1.3-B：终态生成并落**跨轮累积**的 FactSummary（零 LLM）。
 
+        ADR-028 目标3/7：FAILED/CANCELLED 也写事实条目（status+reason_code），
+        失败/取消进记忆层——续做时用户与 LLM 都能拿到上一轮为什么失败。
         读取最新事实 payload → 确定性合并（同 task 覆盖 / 跨 task 追加 /
         MAX_FACT_TASKS LRU 淘汰）→ 新行追加。读失败按首轮尽力写（不阻断）。
         """
@@ -91,6 +98,8 @@ class WriteBack:
             widget_type=widget_type,
             prev=prev,
             task_id=task_id,
+            status=status,
+            reason_code=reason_code,
         )
         self._fact_summary_store.append(
             session_id, fact.turn_index,
@@ -102,12 +111,26 @@ class WriteBack:
                         "widget_type": t.widget_type, "grid": t.grid,
                         "palette": t.palette, "key_features": list(t.key_features),
                         "last_intent": t.last_intent, "turn_count": t.turn_count,
+                        "status": t.status, "reason_code": t.reason_code,
                     }
                     for t in fact.tasks
                 ],
             },
             render_fact_summary(fact),
         )
+
+    def _write_terminal_fact(
+        self, session_id: str, state: State, last_intent: str, widget_type: str,
+        *, status: str, reason_code: str, task_id: str = "",
+    ) -> None:
+        """FAILED/CANCELLED 终态事实写入（尽力而为：失败只丢证据不阻断）。"""
+        try:
+            self.write_fact(
+                session_id, state, last_intent, widget_type,
+                task_id=task_id, status=status, reason_code=reason_code,
+            )
+        except Exception as exc:  # noqa: BLE001 - 事实写失败只丢证据
+            logger.warning("terminal fact write failed; continue: %s", exc)
 
     def write_back(
         self,
@@ -131,6 +154,26 @@ class WriteBack:
                 图片占位符替换与修改目标版本链成包，None 即普通 assemble。
             task_id: 本轮归属的 generation_task id（§1.3-B 跨轮累积合并键）。
         """
+        # ADR-028 竞态守卫（保护 awaiting/done/failed 三路）：
+        # ① 用户已取消（run_id 一致）→ 保持 CANCELLED 不被任何回写覆盖，
+        #   同时把取消条目记入 FactSummary（失败/取消进记忆层，ADR-028 目标7）；
+        # ② 旧 run 迟到回写（run_id 不一致）→ 只写审计绝不覆盖新任务状态。
+        # 派生 run（门禁重掷 {run_id}-gN，dispatcher.py 同款派生）视作同一任务
+        # 合法回写，不误伤。
+        row_now = self._sessions.get(session_id)
+        if row_now.state is SessionState.CANCELLED:
+            logger.info(
+                "session already cancelled by user; keep CANCELLED (run=%s)",
+                state.run_id,
+            )
+            self._write_terminal_fact(
+                session_id, state, last_intent, widget_type,
+                status="cancelled", reason_code="USER_CANCELLED", task_id=task_id,
+            )
+            return
+        if not _is_live_run(str(row_now.run_id), state.run_id):
+            self._record_stale_write_back(session_id, user_id, row_now, state)
+            return
         if state.terminal is None:
             # 无终态但进入挂起（ask_user / AWAIT_INPUT）→ 等用户输入
             if state.phase is SessionState.AWAITING_INPUT:
@@ -195,21 +238,44 @@ class WriteBack:
                     logger.warning("fact summary write failed; continue: %s", exc)
         else:
             # FAILED / HANDOFF：原因码 + 证据引用缺一不可（A14）
-            # 生成中取消（ADR-024 §4.2-B）：用户 cancel 已把会话置 CANCELLED，
-            # run() 到边界的 USER_CANCELLED 终态不再覆盖（用户取消语义优先，
-            # 不因回写顺序把 CANCELLED 改写成 FAILED）。
-            row_now = self._sessions.get(session_id)
-            if row_now.state is SessionState.CANCELLED:
-                logger.info(
-                    "session already cancelled by user; keep CANCELLED (run=%s)",
-                    state.run_id,
-                )
-                return
+            # （竞态守卫已在方法入口统一校验 run_id/CANCELLED，此处只管落地。）
             reason = state.terminal.reason_code or "HUMAN_REQUIRED"
             evidence = state.terminal.evidence_ref or (
                 f"{_EVIDENCE_PREFIX}/{session_id}/{state.run_id}"
             )
             self._sessions.fail(session_id, reason, evidence)
+            # ADR-028 目标3：失败轮次进记忆层（续做时失败原因可回溯）。
+            self._write_terminal_fact(
+                session_id, state, last_intent, widget_type,
+                status="failed", reason_code=reason, task_id=task_id,
+            )
+
+    def _record_stale_write_back(
+        self, session_id: str, user_id: str, row_now: object, state: State,
+    ) -> None:
+        """ADR-028 决策7：迟到回写只留审计证据，绝不覆盖当前会话状态。"""
+        from services.control_plane.audit.ledger import AuditActions
+
+        expected = getattr(row_now, "run_id", "")
+        logger.warning(
+            "stale write-back skipped: session=%s expected_run=%s late_run=%s",
+            session_id, expected, state.run_id,
+        )
+        try:
+            self._sessions.audit.append(
+                user_id=user_id,
+                session_id=session_id,
+                action=AuditActions.STALE_WRITE_BACK_SKIPPED,
+                decision="STALE_WRITE_BACK_SKIPPED",
+                payload={
+                    "expected_run_id": expected,
+                    "late_run_id": state.run_id,
+                    "state": getattr(getattr(row_now, "state", None), "value", ""),
+                },
+                trace_id="",
+            )
+        except Exception as exc:  # noqa: BLE001 - 审计失败不阻断回写降级路径
+            logger.error("stale write-back audit failed: %s", exc)
 
     def write_task_turn(
         self, task_id: str, session_id: str, run_id: str, task: Task, state: State,

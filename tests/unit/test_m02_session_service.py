@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import pytest
-
-from packages.agent_core.errors import CoreError
 from services.control_plane.sessions.service import SessionService
 from tests.support import AuditLedger, InMemorySessionStore
 
@@ -19,11 +16,12 @@ def test_failed_session_allows_retry_submit() -> None:
     assert row.run_id  # 新 run_id（重掷，旧证据留在审计）
 
 
-def test_cancelled_session_stays_terminal() -> None:
-    """CANCELLED 保持终态：用户主动放弃语义不可静默复活（重试=开新会话）。"""
+def test_cancelled_session_reenters() -> None:
+    """ADR-028 决策1（推翻 ADR-009 v0.3）：CANCELLED 入可重入集合，同会话可续做。"""
     svc = SessionService(InMemorySessionStore(), audit=AuditLedger())
     sid = svc.create("u1", "做一个时钟", None).id
     svc.cancel(sid, "u1")
-    with pytest.raises((CoreError, Exception)) as exc_info:
-        svc.submit_message(sid, "u1", "换一个", [])
-    assert "DRAFT/COMPLETED/FAILED" in str(exc_info.value)
+    old_run = svc.get(sid).run_id
+    row = svc.submit_message(sid, "u1", "继续做刚才那个任务", [])
+    assert row.state.value == "RUNNING"
+    assert row.run_id != old_run  # 新 run_id（取消键按 run_id 隔离不受影响）

@@ -370,8 +370,8 @@ class TestScenario1Endpoint:
         assert len(merge_audits) == 1
         assert merge_audits[0].decision == REVISION_DECISION_MERGE
 
-    def test_awaiting_input_without_revocation_still_rejected(self) -> None:
-        """无撤销意图的 AWAITING_INPUT 提交保持原行为（400），不误入合并分支。"""
+    def test_awaiting_input_with_new_intent_reroutes(self) -> None:
+        """ADR-028 决策7：AWAITING_INPUT 收到明确新意图 → 取消澄清重新路由（旧 400 行为已推翻）。"""
         enqueuer = SpyEnqueuer()
         app = build_test_app(task_enqueuer=enqueuer)
         install_test_awaiting_route(app)
@@ -384,8 +384,8 @@ class TestScenario1Endpoint:
             headers={"Authorization": f"Bearer {token}"},
         )
         status, _ = _post_message(client, token, sid, "再做一个日历")
-        assert status == 400
-        assert len(enqueuer.items) == 1
+        assert status == 202  # 提交端点语义=202 Accepted
+        assert len(enqueuer.items) == 2  # 新意图重新路由入队
 
 
 # ---- 端点分支：场景 2 改需求重跑 ------------------------------------------

@@ -1,0 +1,1 @@
+{"action": "next", "node": "n44", "kind": "think", "label": "T12 设计：5 个新场景矩阵用例设计", "command": "读 run_scenarios 现有 S01-S51 结构，定新增场景断言", "action_text": "读 run_scenarios 结构，定 5 个新场景断言", "exit_check": {"kind": "judgment", "expect": "设计有代码依据", "evidence": "设计笔记"}, "when": null, "remaining": 12}

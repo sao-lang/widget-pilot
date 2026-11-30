@@ -58,7 +58,10 @@ class ContextBudget:
     retrieval_ratio: float = 0.25
     attachment_ratio: float = 0.10
     memory_ratio: float = 0.08
-    interp_ratio: float = 0.30
+    interp_ratio: float = 0.22
+    """任务简报槽（ADR-024 v2 interp_context 渲染；0.28→0.22 让位任务书槽）。"""
+    brief_ratio: float = 0.08
+    """任务书槽（ADR-028 决策8）：续做任务档案全量配额（不随简报被挤占）。"""
     conclusion_ratio: float = 0.15
     floor_per_slot: int = 400
     """每槽兜底下限（比例算出过小值时保底，防槽位被挤没）。"""
@@ -72,6 +75,7 @@ class ContextBudget:
             "attachment": self.attachment_ratio,
             "memory": self.memory_ratio,
             "interp": self.interp_ratio,
+            "brief": self.brief_ratio,
             "conclusion": self.conclusion_ratio,
         }
         total = sum(ratios.values())

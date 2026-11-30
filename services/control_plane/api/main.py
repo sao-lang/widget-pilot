@@ -35,6 +35,7 @@ from services.control_plane.sessions.sse import (
     RedisEventTail,
     StreamReader,
 )
+from services.control_plane.traces.span_sink import PgSpanTracer
 from services.control_plane.turns.branch import BranchService
 from services.control_plane.turns.pg_branch import PgBranchAudit, PgBranchStore
 from services.orchestrator.adapters import RedisEventBus, make_event_decoder
@@ -170,6 +171,10 @@ def create_prod_app() -> FastAPI:
         trace_dsn=dsn,  # M18 trace 只读路由（/api/traces/*，dsn 供聚合查询）
         eval_dsn=dsn,  # M19 评测体系路由（/api/evals/*：数据集/实验卡）,
         cancel_sink=_cancel_sink,
+        # ADR-028 目标11：HTTP_ENTRY 根 span（trace 树根）+ 与 worker 事件同域
+        # 的 seq 分配器；缺依赖时 server 内部诚实降级不落 span。
+        trace_sink=PgSpanTracer(dsn),
+        entry_seq_allocator=RedisSeqAllocator(redis_url),
     )
     health = create_health_app("control-plane", 8000)
 

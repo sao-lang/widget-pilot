@@ -41,12 +41,13 @@ class _SessionWidgetQuery:
         return self._store.list_by_session(user_id, session_id, None, limit)
 
 
-def build_deterministic_runner(*, dsn: str) -> object | None:
+def build_deterministic_runner(*, dsn: str, gateway: object | None = None) -> object | None:
     """装配真实信息准备 runner；依赖不全返回 None（fail-open 到纯 LLM，非造假）。
 
     依赖：PG（bundle 定位 + 附件索引）。素材读取（图片 data URL）由 worker 注入
     ``asset_reader``（S3EvidenceStore）；缺 S3 配置时素材准备跳过（占位符不出现在
-    prompt，诚实降级为纯文本生成，不阻断任务）。
+    prompt，诚实降级为纯文本生成，不阻断任务）。``gateway`` 注入即启用云端 FC
+    兜底第三层（ADR-028 目标9，cheap tier；None=关闭，诚实降级不造假）。
     """
     try:
         from services.control_plane.bundles.pg_store import PgBundleStore
@@ -59,6 +60,12 @@ def build_deterministic_runner(*, dsn: str) -> object | None:
     attachment_store = PgAttachmentStore(dsn)
     session_query = _SessionWidgetQuery(bundle_store)
     asset_reader = _asset_reader()
+    # ADR-028 目标2：任务行定位 + 任务书读取（缺 PG 表时降级——channel 走
+    # 既有 bundle 定位语义，不造假）。
+    task_locator = _SessionTaskLocator(dsn)
+    brief_reader = _brief_reader(dsn)
+    # ADR-028 目标9：云端 FC 兜底第三层（cheap tier；缺 gateway 关闭不造假）。
+    cloud_fc = _cloud_fc(gateway)
 
     def runner(inp: Input, session_id: str, run_id: str) -> dict[str, object]:
         from services.orchestrator.attachment_refs import resolve_attachments
@@ -74,9 +81,58 @@ def build_deterministic_runner(*, dsn: str) -> object | None:
             target_store=bundle_store,
             asset_reader=asset_reader,
             session_query=session_query,
+            task_locator=task_locator,
+            brief_reader=brief_reader,
+            # ADR-028 目标8：附件角色确认答复进通道（确认结果写回任务书）。
+            clarification_answer=inp.clarification_answer or "",
+            cloud_fc=cloud_fc,
         ))
 
     return runner
+
+
+class _SessionTaskLocator:
+    """任务行定位窄口适配（channel.TaskLocator 协议 ← PgTaskStore）。"""
+
+    def __init__(self, dsn: str) -> None:
+        try:
+            from services.orchestrator.tasks.pg_stores import PgGenerationTaskStore as PgTaskStore
+
+            self._store = PgTaskStore(dsn)
+        except Exception as exc:  # noqa: BLE001 - 依赖缺失降级为 None 行为
+            logger.warning("任务行定位未启用：%s", exc)
+            self._store = None
+
+    def list_by_session(self, session_id: str) -> list[JsonObject]:
+        if self._store is None:
+            return []
+        from dataclasses import asdict
+
+
+        return [
+            dict(asdict(row))
+            for row in self._store.list_by_session(session_id)
+        ]
+
+
+def _brief_reader(dsn: str):
+    """任务书读取窄口（PG 表缺失返回 None → channel 走无任务书语义）。"""
+    try:
+        from services.orchestrator.tasks.brief_store import PgTaskBriefStore
+
+        return PgTaskBriefStore(dsn)
+    except Exception as exc:  # noqa: BLE001 - 依赖缺失诚实降级
+        logger.warning("任务书读取未启用：%s", exc)
+        return None
+
+
+def _cloud_fc(gateway: object | None):
+    """云端 FC 兜底装配（ADR-028 目标9）：缺 gateway 返回 None（关闭）。"""
+    if gateway is None:
+        return None
+    from services.guardrails.interpreter.cloud_fc import CloudFcInterpreter
+
+    return CloudFcInterpreter(gateway)
 
 
 def _asset_reader():

@@ -70,6 +70,8 @@ class AuditActions:
     """取消。"""
     DENY = "deny"
     """越权拒绝。"""
+    STALE_WRITE_BACK_SKIPPED = "stale_write_back_skipped"
+    """旧 run 迟到回写被竞态守卫拦截（ADR-028 决策7：只写审计不覆盖状态）。"""
 
 
 def _canonical_body(

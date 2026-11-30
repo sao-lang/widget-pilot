@@ -133,6 +133,7 @@ class Dispatcher:
         plan_llm: PlanLLM | None = None,
         task_turn_store: TaskTurnStorePort | None = None,
         deterministic_runner: DeterministicRunnerFn | None = None,
+        brief_store: object | None = None,
         terminal_event_emitter: Callable[[State], None] | None = None,
         artifact_verifier: Callable[[str, str], bool] | None = None,
         occurrence_sink: OccurrenceSink | None = None,
@@ -172,6 +173,7 @@ class Dispatcher:
         self._plan_llm = plan_llm
         self._task_turn_store = task_turn_store
         self._deterministic_runner = deterministic_runner
+        self._brief_store = brief_store
         self._terminal_event_emitter = terminal_event_emitter
         self._artifact_verifier = artifact_verifier
         self._occurrence_sink = occurrence_sink
@@ -179,9 +181,13 @@ class Dispatcher:
         self._llm_artifact_sink = llm_artifact_sink
         # question 事件化补漏（ADR-024 N1）：validate_chain 语义挂起与扇出子任务
         # 澄清此前只回写状态不发事件帧；缺省从 deps 装配（有 event_bus 即可直发）。
-        from services.orchestrator.dispatcher_events import make_ask_user_event_emitter
+        from services.orchestrator.dispatcher_events import (
+            make_ask_user_event_emitter,
+            make_notice_event_emitter,
+        )
 
         self._ask_user_emitter = make_ask_user_event_emitter(deps)
+        self._notice_emitter = make_notice_event_emitter(deps)
         # Coordinator fan-in 事件的原子 seq 分配器：统一 seq 域（2026-11-27）——
         # 优先复用 deps 注入的实例（与 run 内核/护栏同计数器）；deps 未注入时
         # 按队列 Redis URL 构造（同 key 同域），两者皆无则 fan-in fail-fast。
@@ -333,8 +339,135 @@ class Dispatcher:
             return  # N>1 已扇出 / 歧义已挂起（父任务 ACK）
 
         # ④ ChannelRouter 分流 + run() 驱动（validation None=恢复任务直跑）。
+        # ADR-028 目标11：DISPATCH 为 worker 子树根（HTTP_ENTRY 在控制面），
+        # INTERPRET/CALL_MODEL/WRITE_BACK 经 current_span_id 嵌套其下；
+        # trace 上下文覆盖整个 _drive_run（同线程 run() 内 span 同树）。
         if validation is None or validation.ok:
-            self._drive_run(task, session_id, run_id, user_id, validation)
+            from packages.agent_core.loop.run import run_trace_context
+
+            trace_id = task_str(task.get(_FIELD_TRACE)) or f"trace-{run_id}"
+            _ctx_token = run_trace_context.set((session_id, run_id, trace_id))
+            try:
+                with self._trace_span(session_id, run_id, "DISPATCH"):
+                    self._drive_run(task, session_id, run_id, user_id, validation)
+            finally:
+                run_trace_context.reset(_ctx_token)
+
+    def _trace_span(self, session_id: str, run_id: str, node: str, **attrs: object):
+        """ADR-028 目标11：worker 侧 span 工厂（seq 与事件同域；缺依赖降级 no-op）。"""
+        import contextlib
+
+        tracer = getattr(self._deps, "tracer", None)
+        if tracer is None or self._seq_allocator is None:
+            return contextlib.nullcontext()
+        try:
+            seq = self._seq_allocator.next(session_id)
+        except Exception:  # noqa: BLE001 - seq 分配失败不阻断业务
+            return contextlib.nullcontext()
+        return tracer.span(node, seq=seq, session_id=session_id, run_id=run_id, **attrs)
+
+    def _ensure_task_row(
+        self, task: Task, session_id: str, run_id: str,
+        interp_context: JsonObject,
+    ) -> None:
+        """ADR-028 目标1：直路任务补 generation_task 行 + initial 任务书落库。
+
+        任务创建时机前移到信息准备后（有 interp_context 即有任务书）；fanout
+        子任务已有行，只补任务书。append-only：同任务重投按 brief_id 幂等。
+        """
+        task_id = task_str(task.get(_FIELD_TASK_ID))
+        if not task_id and self._task_store is not None:
+            from services.orchestrator.tasks.pg_stores import GenerationTaskData
+            from services.orchestrator.tasks.states import TaskState
+
+            desc = task_str(task.get(_FIELD_DESC)) or ""
+            task_id = f"tsk-{run_id}"
+            self._task_store.create_many([
+                GenerationTaskData(
+                    id=task_id,
+                    session_id=session_id,
+                    parent_run_id=run_id,
+                    run_id=run_id,
+                    original_description=desc,
+                    description=desc,
+                    task_index=0,
+                    task_total=1,
+                    state=TaskState.RUNNING.value,
+                )
+            ])
+            task[_FIELD_TASK_ID] = task_id
+        if (
+            self._brief_store is not None
+            and task_id
+            and not self._brief_store.has_for_task(task_id)
+        ):
+            from services.orchestrator.tasks.brief_store import (
+                TaskBriefData,
+                brief_id_for_task,
+            )
+
+            ctx_type = str(interp_context.get("task_type") or "create")
+            desc = task_str(task.get(_FIELD_DESC)) or ""
+            parent_brief_id: str | None = None
+            payload: JsonObject = interp_context
+            kind = "initial"
+            # ADR-028 目标4：续做/任务书修改——「目标任务书+本轮新描述+新附件」
+            # 确定性合并后落库（kind=continuation，parent 指向目标任务书）；
+            # 基于最新任务书全量合并，append-only 绝不 UPDATE 旧行。
+            target = interp_context.get("target")
+            if (
+                ctx_type in ("continue", "modify")
+                and isinstance(target, dict)
+                and isinstance(target.get("brief"), dict)
+            ):
+                from services.orchestrator.tasks.brief_merge import merge_brief_payload
+
+                target_brief = target["brief"]
+                new_slots: JsonObject = {}
+                instances = interp_context.get("instances")
+                if isinstance(instances, list):
+                    for inst in instances:
+                        if isinstance(inst, dict) and isinstance(inst.get("slots"), dict):
+                            new_slots.update(inst["slots"])
+                parent_brief_id = str(target_brief.get("brief_id") or "")
+                payload = merge_brief_payload(
+                    target_brief,
+                    desc,
+                    new_slots,
+                    tuple(task_attachments(task)),
+                )
+                kind = "continuation" if ctx_type == "continue" else "merged"
+            self._brief_store.append(TaskBriefData(
+                brief_id=brief_id_for_task(task_id),
+                task_id=task_id,
+                session_id=session_id,
+                kind=kind,
+                task_type=ctx_type,
+                parent_brief_id=parent_brief_id or None,
+                source_description=desc,
+                payload=payload,
+            ))
+
+    def _emit_continue_failure_notice(
+        self, task: Task, session_id: str, run_id: str,
+        interp_context: JsonObject,
+    ) -> None:
+        """ADR-028 目标3：续做命中失败任务 → 失败摘要 notice 进会话流。"""
+        if self._notice_emitter is None:
+            return
+        if str(interp_context.get("task_type")) != "continue":
+            return
+        target = interp_context.get("target")
+        if not isinstance(target, dict):
+            return
+        failure_text = str(target.get("failure_text") or "")
+        if not failure_text:
+            return
+        self._notice_emitter(session_id, run_id, {
+            "notice": failure_text,
+            "task_id": str(target.get("task_id") or ""),
+            "reason_code": str(target.get("failure_summary") or ""),
+        })
 
     def _drive_run(
         self, task: Task, session_id: str, run_id: str, user_id: str,
@@ -408,7 +541,14 @@ class Dispatcher:
         # 安全校验不重复）。命中 rejected/clarification → State 走同一后置义务链；
         # prepared → interp_context 拼进 prompt 交主 LLM；纯 fallback / 开关 off /
         # 通道异常 → (None, None) → 原 run() 链路。
-        state, interp_context = self.router.route(session_id, run_id, run_input)
+        with self._trace_span(session_id, run_id, "INTERPRET"):
+            state, interp_context = self.router.route(session_id, run_id, run_input)
+        # ADR-028 目标1/2：任务与任务书创建期落库——直路补 generation_task 行
+        # （任务级档案、续做定位锚点），有 interp_context 即写 initial 任务书
+        # （append-only，重投幂等）。
+        if interp_context is not None:
+            self._ensure_task_row(task, session_id, run_id, interp_context)
+            self._emit_continue_failure_notice(task, session_id, run_id, interp_context)
         deterministic_hit = state is not None
         if state is None:
             if interp_context is not None:
@@ -503,6 +643,17 @@ class Dispatcher:
         deterministic_hit: bool,
     ) -> None:
         """⑤ 回写收口：子任务走 task_turn + fan-in 聚合；父任务走 write_back。"""
+        # ADR-028 目标11：WRITE_BACK span（trace 上下文由 DISPATCH 已设）。
+        with self._trace_span(session_id, run_id, "WRITE_BACK"):
+            self._finish_inner(task, session_id, run_id, user_id, state, validation,
+                               interp_context, fact_index, deterministic_hit)
+
+    def _finish_inner(
+        self, task: Task, session_id: str, run_id: str, user_id: str,
+        state: State, validation: ValidationResult | None,
+        interp_context: JsonObject | None, fact_index: int,
+        deterministic_hit: bool,
+    ) -> None:
         terminal = state.terminal
         task_id = task_str(task.get(_FIELD_TASK_ID))
         # ADR-009：迭代任务写 task_turn（每轮独立 run_id，旧版本不删）。

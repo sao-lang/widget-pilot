@@ -3,7 +3,7 @@
 规则 → 本地小模型（onnxruntime，podman 卷挂载）→ 云端 LLM 兜底。
 本地层不算 LLM（U-3 用户拍板）；只有 CLOUD 层才调 model.complete。
 """
-from services.guardrails.interpreter.local_model import LocalModelInterpreter
+from services.guardrails.interpreter.local_extractor import LocalExtractorInterpreter
 from services.guardrails.interpreter.router import InterpreterRouter
 from services.guardrails.interpreter.rule import RuleInterpreter
 from services.guardrails.interpreter.types import (
@@ -11,7 +11,6 @@ from services.guardrails.interpreter.types import (
     InterpretResult,
     LayerUsed,
     SlotFill,
-    WeightsManifest,
 )
 
 
@@ -28,8 +27,7 @@ __all__ = [
     "Interpreter",
     "InterpreterRouter",
     "LayerUsed",
-    "LocalModelInterpreter",
+    "LocalExtractorInterpreter",
     "RuleInterpreter",
     "SlotFill",
-    "WeightsManifest",
 ]

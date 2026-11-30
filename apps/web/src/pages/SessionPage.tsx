@@ -43,8 +43,15 @@ const GRID_OPTIONS = [
   "2x1", "1x2", "2x2", "2x3", "2x4", "3x2", "4x2", "4x3", "4x4", "5x3",
 ] as const;
 
-/** 允许提交描述的会话状态（多轮：COMPLETED 可再次提交，ADR-009）。 */
-const SUBMITTABLE_STATES = new Set(["DRAFT", "AWAITING_INPUT", "PAUSED", "COMPLETED"]);
+/** 允许提交描述的会话状态（ADR-028：终态降任务级——FAILED/CANCELLED 同样可续做，不再禁用输入）。 */
+const SUBMITTABLE_STATES = new Set([
+  "DRAFT",
+  "AWAITING_INPUT",
+  "PAUSED",
+  "COMPLETED",
+  "FAILED",
+  "CANCELLED",
+]);
 
 /** 终态集合（取消入口在此隐藏）。 */
 const TERMINAL_STATES = new Set(["COMPLETED", "FAILED", "CANCELLED"]);
@@ -273,6 +280,80 @@ function ClarifyCard({
       <div style={{ fontSize: 14, marginBottom: 10, color: THEME.textMain, lineHeight: 1.5 }}>
         {av.question}
       </div>
+      {av.taskChoices.map((tc) => (
+        <div
+          key={tc.taskId}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            marginBottom: 8,
+            padding: "8px 10px",
+            background: "#fff",
+            borderRadius: 10,
+            border: `1px solid ${THEME.primary}`,
+          }}
+        >
+          <span style={{ fontSize: 13, color: THEME.textMain, flex: 1 }}>
+            <b style={{ color: tc.state === "FAILED" ? "#c0392b" : tc.state === "CANCELLED" ? "#b8860b" : "#1e8e3e" }}>
+              {tc.state === "DONE" ? "已完成" : tc.state === "FAILED" ? "失败" : tc.state === "CANCELLED" ? "已取消" : tc.state}
+            </b>
+            {" "}
+            {tc.description}
+            {tc.failureSummary !== "" && (
+              <span style={{ color: "#c0392b" }}>（{tc.failureSummary}）</span>
+            )}
+          </span>
+          <Button
+            size="mini"
+            color="primary"
+            disabled={busy}
+            onClick={() => onAnswer(av.questionId, `继续做任务 ${tc.taskId}`)}
+            style={{ borderRadius: 10 }}
+          >
+            续做
+          </Button>
+        </div>
+      ))}
+      {av.attachmentChoices.map((ac) => (
+        <div
+          key={ac.attachmentId}
+          style={{
+            marginBottom: 8,
+            padding: "8px 10px",
+            background: "#fff",
+            borderRadius: 10,
+            border: "1px solid #c7d2fe",
+          }}
+        >
+          <div style={{ fontSize: 13, color: THEME.textMain, marginBottom: 6 }}>
+            附件 <b>{ac.attachmentId}</b>
+            {ac.mime !== "" && <span style={{ color: THEME.textSub }}>（{ac.mime}）</span>}
+            {ac.sniffedRole !== null && (
+              <span style={{ color: THEME.textSub }}>· 疑似 {ac.sniffedRole}</span>
+            )}
+            的用途是？
+          </div>
+          {ac.options.map((role) => (
+            <Button
+              key={role}
+              size="mini"
+              style={{
+                marginRight: 8,
+                marginBottom: 4,
+                borderRadius: 999,
+                border: `1px solid ${THEME.primary}`,
+                color: THEME.primary,
+                background: "#fff",
+              }}
+              disabled={busy}
+              onClick={() => onAnswer(av.questionId, `${ac.attachmentId}:${role}`)}
+            >
+              {role}
+            </Button>
+          ))}
+        </div>
+      ))}
       {av.options.map((option) => (
         <Button
           key={option}
@@ -517,6 +598,30 @@ export default function SessionPage({ sessionId }: { sessionId: string }) {
     }
   }, [canSubmit, submitting, sessionId, draft, gridDraft, view.lastSeq, setDraft, stream, pendingAttachments]);
 
+  /** 任务面板发起续做（ADR-028 目标11）：直接提交显式任务引用消息。 */
+  const continueTask = useCallback(
+    async (message: string) => {
+      if (submitting) return;
+      setSubmitting(true);
+      try {
+        await apiPost<{ runId?: unknown; state?: unknown }>(
+          `/api/sessions/${encodeURIComponent(sessionId)}/messages`,
+          { description: message, attachment_ids: [] },
+        );
+        Toast.show({ content: "已发起续做" });
+        submitBaselineSeqRef.current = view.lastSeq;
+        setMyMessages((prev) => [...prev, message]);
+        setPendingRun(true);
+        stream.reconnect();
+      } catch (err) {
+        toastError(err);
+      } finally {
+        setSubmitting(false);
+      }
+    },
+    [submitting, sessionId, view.lastSeq, stream],
+  );
+
   // 首个新事件到达即撤掉受理指示（真实事件接管进度展示）
   useEffect(() => {
     if (pendingRun && view.lastSeq > submitBaselineSeqRef.current) {
@@ -736,6 +841,18 @@ export default function SessionPage({ sessionId }: { sessionId: string }) {
     [view.events, sessionState],
   );
   const running = sessionState === "RUNNING" || pendingRun;
+  // ADR-028 目标11：会话任务面板数据（快照 tasks[] 含描述与失败摘要）。
+  const taskPanelItems = useMemo(() => {
+    const snapTasks = Array.isArray(snapshot?.tasks) ? snapshot.tasks : [];
+    return snapTasks
+      .map((t) => ({
+        taskId: typeof t["task_id"] === "string" ? t["task_id"] : "",
+        state: typeof t["state"] === "string" ? t["state"] : "",
+        description: typeof t["description"] === "string" ? t["description"] : "",
+        reasonCode: typeof t["reason_code"] === "string" ? t["reason_code"] : "",
+      }))
+      .filter((t) => t.taskId !== "" && t.description !== "");
+  }, [snapshot]);
   const failed = sessionState === "FAILED";
   const stateText = pendingRun ? "生成中" : stateBadgeText(sessionState);
 
@@ -1040,6 +1157,69 @@ export default function SessionPage({ sessionId }: { sessionId: string }) {
           </Button>
         )}
       </div>
+
+      {/* ⑥.5 会话任务面板（ADR-028 目标11）：本会话全部任务可点选发起续做 */}
+      {taskPanelItems.length > 0 && (
+        <div
+          aria-label="会话任务面板"
+          style={{
+            margin: "6px 14px",
+            padding: 12,
+            background: THEME.card,
+            borderRadius: THEME.radius,
+            boxShadow: THEME.shadow,
+          }}
+        >
+          <div style={{ fontSize: 13, fontWeight: 700, color: THEME.textSub, marginBottom: 8 }}>
+            本会话任务
+          </div>
+          {taskPanelItems.map((t) => (
+            <div
+              key={t.taskId}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                marginBottom: 6,
+                fontSize: 13,
+                color: THEME.textMain,
+              }}
+            >
+              <b
+                style={{
+                  color:
+                    t.state === "FAILED"
+                      ? "#c0392b"
+                      : t.state === "CANCELLED"
+                        ? "#b8860b"
+                        : t.state === "DONE"
+                          ? "#1e8e3e"
+                          : THEME.textSub,
+                }}
+              >
+                {t.state === "DONE" ? "已完成" : t.state === "FAILED" ? "失败" : t.state === "CANCELLED" ? "已取消" : t.state}
+              </b>
+              <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                {t.description}
+                {t.reasonCode !== "" && (
+                  <span style={{ color: "#c0392b" }}>（{t.reasonCode}）</span>
+                )}
+              </span>
+              {t.state !== "RUNNING" && (
+                <Button
+                  size="mini"
+                  color="primary"
+                  disabled={submitting}
+                  onClick={() => continueTask(`继续做任务 ${t.taskId}`)}
+                  style={{ borderRadius: 10 }}
+                >
+                  续做
+                </Button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* ⑦ 输入卡 */}
       <div

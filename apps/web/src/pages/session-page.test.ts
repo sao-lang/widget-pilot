@@ -176,3 +176,63 @@ test("askUserView：run.py 最小形状 {question} 与非对象 payload 兜底",
   const dirty = askUserView({ question: "q", options: ["ok", 42, null, ""] }, "ask-2");
   assert.deepEqual(dirty.options, ["ok"]);
 });
+
+// ---- ADR-028 目标11：澄清卡对象 choices（选任务 / 附件角色） ----
+
+test("askUserView：select_task 任务卡片 choices 解析（状态+失败摘要）", () => {
+  const view = askUserView(
+    {
+      question: "要继续哪个任务？",
+      question_kind: "select_task",
+      choices: [
+        { task_id: "t-1", state: "DONE", description: "做一个 2x2 时钟", failure_summary: "" },
+        { task_id: "t-2", state: "FAILED", description: "做一个日历", failure_summary: "MODEL_ERROR" },
+        "旧字符串选项",
+      ],
+    },
+    "ask-x",
+  );
+  assert.equal(view.questionKind, "select_task");
+  assert.equal(view.taskChoices.length, 2);
+  assert.equal(view.taskChoices[0].taskId, "t-1");
+  assert.equal(view.taskChoices[1].failureSummary, "MODEL_ERROR");
+  assert.deepEqual(view.options, ["旧字符串选项"]); // 字符串条目维持旧语义
+  assert.equal(view.attachmentChoices.length, 0);
+});
+
+test("askUserView：attachment_role 逐附件条目解析（sniffed 先验+角色选项）", () => {
+  const view = askUserView(
+    {
+      question: "附件用途？",
+      question_kind: "attachment_role",
+      choices: [
+        {
+          attachment_id: "a1",
+          kind: "text",
+          mime: "text/css",
+          sniffed_role: "style_reference",
+          options: ["data_source", "style_reference", "config", "ignore"],
+        },
+      ],
+    },
+    "ask-y",
+  );
+  assert.equal(view.questionKind, "attachment_role");
+  assert.equal(view.attachmentChoices.length, 1);
+  assert.equal(view.attachmentChoices[0].sniffedRole, "style_reference");
+  assert.deepEqual(view.attachmentChoices[0].options, [
+    "data_source",
+    "style_reference",
+    "config",
+    "ignore",
+  ]);
+  assert.equal(view.taskChoices.length, 0);
+});
+
+test("askUserView：旧形状载荷（无 question_kind）零回归", () => {
+  const view = askUserView({ question: "缺 grid", choices: ["2x2", "4x4"] }, "ask-z");
+  assert.equal(view.questionKind, "");
+  assert.deepEqual(view.options, ["2x2", "4x4"]);
+  assert.equal(view.taskChoices.length, 0);
+  assert.equal(view.attachmentChoices.length, 0);
+});

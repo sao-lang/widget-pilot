@@ -20,7 +20,34 @@ from packages.agent_core.types import (
 )
 from packages.contracts.enums import AgentEventKind, SessionState
 
-__all__ = ["make_ask_user_event_emitter", "make_terminal_event_emitter"]
+__all__ = [
+    "make_ask_user_event_emitter",
+    "make_notice_event_emitter",
+    "make_terminal_event_emitter",
+]
+
+
+def make_notice_event_emitter(deps: Deps):
+    """构造 ``Callable[[session_id, run_id, payload], None]``：直发 NOTICE 事件帧。
+
+    ADR-028 目标3（失败原因反馈回路·人类可读通道）：续做命中失败任务时，
+    失败摘要文案经本发射器进会话流（前端任务面板/notice 渲染），与 LLM
+    结构化通道（interp_context.target.failure_summary）双轨并行。
+    """
+    def emit(session_id: str, run_id: str, payload: JsonObject) -> None:
+        seq = (
+            deps.seq_allocator.next(session_id)
+            if deps.seq_allocator is not None
+            else events_seq.next_seq(deps.event_bus.all(), session_id)
+        )
+        events_seq.emit(
+            seq, SessionState.RUNNING, Decision(DecisionKind.DONE),
+            bus=deps.event_bus, session_id=session_id, run_id=run_id,
+            trace_id=f"trace-notice-{run_id}", payload=payload,
+            now=deps.clock.now(), kind=AgentEventKind.NOTICE.value,
+        )
+
+    return emit
 
 
 def make_ask_user_event_emitter(deps: Deps):

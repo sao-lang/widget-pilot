@@ -61,13 +61,15 @@ class EvalRow:
 
 
 def main() -> int:
-    from services.guardrails.interpreter.local_model import LocalModelInterpreter
+    from services.guardrails.interpreter.local_extractor import (
+        LocalExtractorInterpreter,
+    )
     from services.guardrails.interpreter.router import InterpreterRouter
     from services.guardrails.interpreter.rule import RuleInterpreter, _intent_category
 
     router = InterpreterRouter(
         rule=RuleInterpreter(),
-        local_model=LocalModelInterpreter(),
+        local_model=LocalExtractorInterpreter(),
     )
 
     def classify(text: str) -> tuple[str, float]:

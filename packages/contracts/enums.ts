@@ -14,7 +14,7 @@ export type WidgetType =
   | "calendar" | "clock" | "alarm" | "task" | "custom";
 
 export type AttachmentRole =
-  | "visual_reference" | "content_extraction" | "data_source" | "style_reference";
+  | "visual_reference" | "content_extraction" | "data_source" | "style_reference" | "config" | "ignore";
 
 export type Capability =
   | "date" | "timer" | "local_storage" | "static_data" | "theme" | "locale";
@@ -30,6 +30,21 @@ export type AgentEventKind =
 
 export type ReasonCode =
   | "INPUT_INVALID" | "INTENT_OUT_OF_SCOPE" | "GUARD_INPUT_HIT" | "GUARD_OUTPUT_HIT" | "SPEC_CONFLICT" | "CAPABILITY_DENIED" | "CONTRACT_MISMATCH" | "COMPILE_FAILED" | "SANDBOX_TEST_FAILED" | "RETRY_EXHAUSTED" | "BUDGET_EXHAUSTED" | "SANDBOX_UNAVAILABLE" | "HUMAN_REQUIRED" | "MODEL_ERROR" | "SPEC_MISSING" | "CLARIFICATION_REQUIRED" | "CLARIFICATION_LIMIT" | "USER_CANCELLED";
+
+export type QuestionKind =
+  | "slot" | "intent" | "target" | "session_query" | "cancel" | "select_task" | "attachment_role";
+
+export type TraceNodeType =
+  | "HTTP_ENTRY" | "INTERPRET" | "PREPARE" | "CLARIFY" | "RESOLVE_TARGET" | "DISPATCH" | "CALL_MODEL" | "LOAD_CAPABILITY" | "REPAIR" | "WRITE_BACK" | "COST" | "TERMINAL";
+
+export type SpanImportance =
+  | "P0" | "P1" | "P2";
+
+export type BriefKind =
+  | "initial" | "merged" | "continuation";
+
+export type BriefTaskType =
+  | "create" | "modify" | "continue" | "cancel" | "query";
 
 export type ContractPhase =
   | "DRAFT" | "GENERATED" | "VERIFIED" | "PUBLISHED" | "REJECTED" | "DEPRECATED";

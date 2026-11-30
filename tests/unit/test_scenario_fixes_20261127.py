@@ -209,6 +209,14 @@ def test_write_back_ask_user_carries_question_in_evidence() -> None:
         def __init__(self) -> None:
             self.args: tuple[str, str, str, str | None] | None = None
 
+        def get(self, session_id: str) -> object:
+            # ADR-028 竞态守卫前置查询：返回与 state.run_id 一致的运行态行
+            from types import SimpleNamespace
+
+            from packages.contracts.enums import SessionState
+
+            return SimpleNamespace(state=SessionState.RUNNING, run_id="r1")
+
         def mark_awaiting_input(
             self, session_id: str, user_id: str, reason_code: str,
             evidence_ref: str | None = None,

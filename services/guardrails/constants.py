@@ -315,3 +315,35 @@ INTENT_GUARD_PATTERNS: tuple[str, ...] = (
 # 时间窗口键（§6.1 false_positive_rate）
 KEY_FROM = "from"
 KEY_TO = "to"
+
+# ---------------------------------------------------------------------------
+# ADR-028 目标3：失败原因人类可读文案映射（确定性模板，不调模型）。
+# LLM 通道拿结构化 reason_code（interp_context.target.failure_summary）；
+# 用户通道拿本映射产出（notice 事件/任务面板）。未知码走兜底文案不编造细节。
+FAILURE_REASON_TEXT: dict[str, str] = {
+    "INPUT_INVALID": "输入内容未通过校验，请调整描述后重试",
+    "INTENT_OUT_OF_SCOPE": "该请求超出了控件生成能力范围",
+    "GUARD_INPUT_HIT": "描述触发了安全护栏，请调整表述",
+    "GUARD_OUTPUT_HIT": "生成内容未通过安全护栏，已阻止",
+    "SPEC_CONFLICT": "规格存在冲突（如网格与内容不匹配），请检查描述",
+    "CAPABILITY_DENIED": "所需能力未获授权，任务被拒绝",
+    "CONTRACT_MISMATCH": "产物不符合契约规格，已拦截",
+    "COMPILE_FAILED": "代码结构化失败，请尝试更明确的描述",
+    "SANDBOX_TEST_FAILED": "沙箱测试未通过（渲染/尺寸/能力检查），可补充信息后重试",
+    "RETRY_EXHAUSTED": "多次自动修复仍未通过，可补充信息后重试",
+    "BUDGET_EXHAUSTED": "本会话预算已用尽",
+    "SANDBOX_UNAVAILABLE": "沙箱环境暂不可用，请稍后重试",
+    "HUMAN_REQUIRED": "需要人工介入确认",
+    "MODEL_ERROR": "模型服务异常，可重试或稍后再试",
+    "SPEC_MISSING": "信息不足，需要补充描述",
+    "CLARIFICATION_REQUIRED": "需要补充信息后才能继续",
+    "CLARIFICATION_LIMIT": "澄清次数已达上限",
+    "USER_CANCELLED": "您主动取消了该任务",
+}
+
+
+def failure_reason_text(reason_code: str) -> str:
+    """ReasonCode → 人类可读失败文案（未知码走兜底，不编造细节）。"""
+    return FAILURE_REASON_TEXT.get(
+        reason_code, f"任务未完成（原因码 {reason_code}），可补充信息后重试"
+    )

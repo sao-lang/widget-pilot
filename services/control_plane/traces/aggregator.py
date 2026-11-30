@@ -449,6 +449,57 @@ def list_session_traces(dsn: str, session_id: str, user_id: str) -> JsonObject:
     return cast(JsonObject, {"items": items, "next_cursor": None})
 
 
+def search_traces(
+    dsn: str,
+    user_id: str,
+    *,
+    since: str | None = None,
+    until: str | None = None,
+    session_id: str | None = None,
+    task_id: str | None = None,
+    node_type: str | None = None,
+    importance: str | None = None,
+    limit: int = 100,
+) -> JsonObject:
+    """ADR-028 目标11：跨会话 trace 查询（多条件筛选 + 分页）。
+
+    筛选：since/until（ISO 日期）、session_id、task_id（attributes.task_id）、
+    node_type / importance（attributes JSONB 内的收编字段）。
+    越权防线：session_id 给定走 owner 校验；不给定时仅返回该用户会话的 trace
+    （join Session 表 owner 过滤，不跨租户泄漏）。
+    """
+    from datetime import datetime as _dt
+
+    factory = make_session_factory(dsn)
+    with session_scope(factory) as session:
+        owned_ids = select(Session.id).where(Session.user_id == user_id)
+        stmt = (
+            select(TraceSpan.trace_id, TraceSpan.session_id)
+            .where(TraceSpan.session_id.in_(owned_ids))
+            .distinct()
+        )
+        if session_id:
+            stmt = stmt.where(TraceSpan.session_id == session_id)
+        if since:
+            stmt = stmt.where(TraceSpan.start_ts >= _dt.fromisoformat(since))
+        if until:
+            stmt = stmt.where(TraceSpan.start_ts <= _dt.fromisoformat(until))
+        if node_type:
+            stmt = stmt.where(TraceSpan.attributes["node_type"].astext == node_type)
+        if importance:
+            stmt = stmt.where(TraceSpan.attributes["importance"].astext == importance)
+        if task_id:
+            stmt = stmt.where(TraceSpan.attributes["task_id"].astext == task_id)
+        rows = session.execute(stmt.limit(limit)).all()
+        return cast(JsonObject, {
+            "items": [
+                {"trace_id": r.trace_id, "session_id": r.session_id}
+                for r in rows
+            ],
+            "next_cursor": None,
+        })
+
+
 __all__ = [
     "AgentEventSummaryModel",
     "AlignEntryModel",
@@ -461,4 +512,5 @@ __all__ = [
     "build_trace_view",
     "export_trace",
     "list_session_traces",
+    "search_traces",
 ]

@@ -1,0 +1,14 @@
+- 同会话 E2E：创建→取消→"继续做刚才那个任务"→澄清→重跑成功（run_scenarios 新场景 S5x）
+- 同会话 E2E：创建→失败→"继续"→见失败原因→补充信息（含新附件）→合并→重跑成功
+- 多任务会话："继续"触发澄清 choices 带任务列表（状态/失败摘要）
+- write_back 竞态回归单测：旧 run 迟到回写不覆盖新任务会话状态
+- 合并器性质单测全绿（四规则+幂等+append-only）
+- `pnpm contracts:check` rc=0、drift=[]
+- pytest 全量绿（当日实测，基线 1197+）；ruff 绿；pyright 无新增报错
+- source_purity.py check --strict rc=0；removal_check 残留核对（kNN/OnnxEmbedder/local_model.py）
+- eval_context 保留率=1.0；eval_trace node_type 齐全单根无孤儿；解析 harness ≥正则基线
+- 真实 API E2E（SILICONFLOW_API_KEY + podman 全栈）：用户输入→接口返回全流程；GLiNER 本地推理 podman 通过
+- 真实抓 prompt：6+ 轮混合操作后两级组装口径无噪声渗入
+- 附件澄清：CSS/JSON 触发角色澄清；确认结果进任务书可追溯
+- 目标 10 自查 10 条逐条留证；跨会话续做/P3 微调 Deferred 留证
+- 文档同步：设计决策总集/全链路图集/面试三份/runbook 更新提交

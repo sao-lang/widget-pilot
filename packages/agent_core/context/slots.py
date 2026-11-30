@@ -274,7 +274,12 @@ def _conclusion_message(
     尾部按 max_tokens 有界裁剪（字符近似 token），超过预算时保留最近的完整行——
     前缀字节永不变（只裁新增段），守住 caching 不变量。
     """
-    conclusions = state.spec.model_dump()
+    # ADR-028 目标7（两级组装口径）：messages 不进结论槽 JSON——对话消息以
+    # 真实消息形态在场，dump 内重复携带会让旧轮原文渗入 prompt（历史由
+    # FactSummary 承载，不回放原文）。
+    conclusions = {
+        k: v for k, v in state.spec.model_dump().items() if k != "messages"
+    }
     if state.excluded_approaches:
         conclusions["excluded_approaches"] = list(state.excluded_approaches)
     body = json.dumps(conclusions, ensure_ascii=False, default=str)

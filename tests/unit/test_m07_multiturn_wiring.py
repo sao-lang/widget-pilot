@@ -106,8 +106,8 @@ def test_fact_summary_injected_into_input_and_appended_on_done(monkeypatch: obje
     assert sessions.get(sid).state is SessionState.COMPLETED
 
 
-def test_failed_turn_does_not_write_fact(monkeypatch: object) -> None:
-    """ADR-009：失败 turn 不生成新事实（保留上一版），会话转 FAILED。"""
+def test_failed_turn_writes_failure_fact(monkeypatch: object) -> None:
+    """ADR-028 目标3（推翻 ADR-009「失败不写事实」）：失败 turn 写失败条目进记忆层。"""
     from packages.agent_core.types import Terminal, TerminalKind
     from packages.contracts.enums import ReasonCode
 
@@ -133,7 +133,10 @@ def test_failed_turn_does_not_write_fact(monkeypatch: object) -> None:
     dispatcher = _dispatcher(fact_store, queue, sessions, fake_run_fail)
     dispatcher.process_one()
 
-    assert fact_store.latest(sid) == (1, "历史事实：\n- 上一版 turn=1")  # 未写新事实
+    # 失败事实落库：status=failed + reason_code 随任务条目可回溯
+    _, rendered = fact_store.latest(sid)
+    assert rendered != "历史事实：\n- 上一版 turn=1"
+    assert "RETRY_EXHAUSTED" in rendered
     assert sessions.get(sid).state is SessionState.FAILED
 
 

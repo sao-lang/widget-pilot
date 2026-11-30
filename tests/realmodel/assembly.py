@@ -179,7 +179,20 @@ def build_e2e() -> dict:
 
     from services.orchestrator.deterministic_runner import build_deterministic_runner
 
-    _prepared_runner = build_deterministic_runner(dsn=PG_DSN)
+    def _brief_store_or_none(dsn: str):
+        """ADR-028：任务书 store 装配（与 worker.py 同款，缺依赖诚实降级）。"""
+        try:
+            from services.orchestrator.tasks.brief_store import PgTaskBriefStore
+
+            return PgTaskBriefStore(dsn)
+        except Exception as exc:  # noqa: BLE001 - 依赖缺失诚实降级
+            print(f"[assembly] 任务书 store 未启用: {exc}")
+            return None
+
+    # ADR-028 目标9：gateway 注入启用云端 FC 兜底第三层（与 worker 同款）。
+    _prepared_runner = build_deterministic_runner(
+        dsn=PG_DSN, gateway=getattr(deps, "model_gateway", None),
+    )
 
     # ADR-021：与 worker.py 同款 LLM 兜底产物物化 sink——E2E 必须走生产闭环，
     # 缺 sink 则 DONE+tsx 恒 FAILED NO_VERIFIED_BUNDLE（2026-11-27 E2E 诊断修复）。
@@ -195,6 +208,8 @@ def build_e2e() -> dict:
         input_enricher=_enrich_input, cost_sink=_cost_sink,
         fact_summary_store=PgFactSummaryStore(PG_DSN),
         task_store=PgGenerationTaskStore(PG_DSN),
+        # ADR-028 目标1/2：任务书落库（与 worker 同款端口；续做定位/任务书档案）。
+        brief_store=_brief_store_or_none(PG_DSN),
         plan_llm=GatewayPlanLLM(deps.model),  # 测试装配不包缓存（单测内 Redis 缺席）
         task_turn_store=PgTaskTurnStore(PG_DSN),
         # ADR-024 v2：信息准备通道对齐生产接线（解释/附件工具链/修改定位 →

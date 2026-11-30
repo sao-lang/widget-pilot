@@ -1,0 +1,110 @@
+{
+  "format_version": "1.0",
+  "task_brief": {
+    "$comment": "ADR-028 目标1：任务书（interp_context 持久化形态）结构化 JSON。append-only 纪律由存储层保证：合并/续做只新增行（kind=merged/continuation）且 parent_brief_id 指向父任务书，绝不 UPDATE 旧行。",
+    "type": "object",
+    "properties": {
+      "brief_id": {
+        "description": "任务书行稳定 id（brf_ 前缀）。",
+        "type": "string",
+        "pattern": "^brf_[a-z0-9]+$"
+      },
+      "task_id": {
+        "description": "所属 generation_task.id。",
+        "type": "string"
+      },
+      "session_id": {
+        "description": "会话 id（定位/检索索引；跨会话续做 Deferred，future 可放宽 user_id）。",
+        "type": "string"
+      },
+      "kind": {
+        "description": "行演进类型：initial=任务创建落库 / merged=合并结果（指向父） / continuation=续做重开（指向目标任务书）。",
+        "enum": ["initial", "merged", "continuation"]
+      },
+      "task_type": {
+        "description": "任务意图类型（解释器路由结果）。",
+        "enum": ["create", "modify", "continue", "cancel", "query"]
+      },
+      "parent_brief_id": {
+        "description": "父任务书 id（kind=merged/continuation 必填，initial 为 null）。",
+        "anyOf": [{"type": "string"}, {"type": "null"}],
+        "default": null
+      },
+      "source_description": {
+        "description": "本轮用户原始描述（不可变原文）。",
+        "type": "string"
+      },
+      "slots": {
+        "description": "槽位字典（grid/host/widget_type/content/style/interaction/structure/data_source/spec…；确定性合并器的操作对象）。",
+        "type": "object",
+        "additionalProperties": true,
+        "default": {}
+      },
+      "attachments": {
+        "description": "附件引用清单（role 由澄清协议回填，缺省 unknown=待澄清）。",
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {"type": "string"},
+            "role": {
+              "description": "AttachmentRole 枚举值或 unknown（澄清前）。",
+              "type": "string"
+            },
+            "confidence": {
+              "description": "角色判定置信度 0-1（低于阈值触发 attachment_role 反问）。",
+              "anyOf": [{"type": "number"}, {"type": "null"}]
+            }
+          },
+          "required": ["id"],
+          "additionalProperties": true
+        },
+        "default": []
+      },
+      "target": {
+        "description": "目标 widget/任务引用（modify/continue 路由定位结果）。",
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "task_id": {"type": "string"},
+              "bundle_ref": {"anyOf": [{"type": "string"}, {"type": "null"}]}
+            },
+            "required": ["task_id"],
+            "additionalProperties": false
+          },
+          {"type": "null"}
+        ],
+        "default": null
+      },
+      "interp_context": {
+        "description": "解释器完整可再解析产物（意图/工具链输出/占位符/修改定位），dispatcher 渲染 prompt 的原始档案。",
+        "type": "object",
+        "additionalProperties": true,
+        "default": {}
+      },
+      "failure_summary": {
+        "description": "源任务失败摘要快照（continuation 且源任务 FAILED 时填写，双通道透出的 LLM 侧）。",
+        "anyOf": [{"type": "string"}, {"type": "null"}],
+        "default": null
+      },
+      "created_at": {
+        "description": "落库时间（ISO 8601）。",
+        "type": "string"
+      }
+    },
+    "required": [
+      "brief_id",
+      "task_id",
+      "session_id",
+      "kind",
+      "task_type",
+      "source_description",
+      "slots",
+      "attachments",
+      "interp_context",
+      "created_at"
+    ],
+    "additionalProperties": false
+  }
+}

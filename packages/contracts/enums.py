@@ -44,6 +44,8 @@ class AttachmentRole(StrEnum):
     CONTENT_EXTRACTION = "content_extraction"
     DATA_SOURCE = "data_source"
     STYLE_REFERENCE = "style_reference"
+    CONFIG = "config"
+    IGNORE = "ignore"
 
 class Capability(StrEnum):
     DATE = "date"
@@ -101,6 +103,46 @@ class ReasonCode(StrEnum):
     CLARIFICATION_REQUIRED = "CLARIFICATION_REQUIRED"
     CLARIFICATION_LIMIT = "CLARIFICATION_LIMIT"
     USER_CANCELLED = "USER_CANCELLED"
+
+class QuestionKind(StrEnum):
+    SLOT = "slot"
+    INTENT = "intent"
+    TARGET = "target"
+    SESSION_QUERY = "session_query"
+    CANCEL = "cancel"
+    SELECT_TASK = "select_task"
+    ATTACHMENT_ROLE = "attachment_role"
+
+class TraceNodeType(StrEnum):
+    HTTP_ENTRY = "HTTP_ENTRY"
+    INTERPRET = "INTERPRET"
+    PREPARE = "PREPARE"
+    CLARIFY = "CLARIFY"
+    RESOLVE_TARGET = "RESOLVE_TARGET"
+    DISPATCH = "DISPATCH"
+    CALL_MODEL = "CALL_MODEL"
+    LOAD_CAPABILITY = "LOAD_CAPABILITY"
+    REPAIR = "REPAIR"
+    WRITE_BACK = "WRITE_BACK"
+    COST = "COST"
+    TERMINAL = "TERMINAL"
+
+class SpanImportance(StrEnum):
+    P0 = "P0"
+    P1 = "P1"
+    P2 = "P2"
+
+class BriefKind(StrEnum):
+    INITIAL = "initial"
+    MERGED = "merged"
+    CONTINUATION = "continuation"
+
+class BriefTaskType(StrEnum):
+    CREATE = "create"
+    MODIFY = "modify"
+    CONTINUE = "continue"
+    CANCEL = "cancel"
+    QUERY = "query"
 
 class ContractPhase(StrEnum):
     DRAFT = "DRAFT"

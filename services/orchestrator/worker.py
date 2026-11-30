@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import time
 from dataclasses import replace
@@ -426,7 +427,10 @@ async def main() -> None:
     # → Dispatcher 未注入 → 走纯 run() 链路，fail-open 不阻断生产。
     from services.orchestrator.deterministic_runner import build_deterministic_runner
 
-    deterministic_runner = build_deterministic_runner(dsn=dsn)
+    # ADR-028 目标9：gateway 注入即启用云端 FC 兜底第三层（cheap tier）。
+    deterministic_runner = build_deterministic_runner(
+        dsn=dsn, gateway=getattr(deps, "model_gateway", None),
+    )
 
     # ADR-021：主 LLM 产物物化 sink（模型 DONE 信封 spec.tsx → 占位符替换 →
     # 三门禁 → 真成包/修改版本链）。依赖不齐（JWT/S3）时 build 返回 None →
@@ -481,6 +485,9 @@ async def main() -> None:
         # 语义（实测 E2E：全量包缓存致扇出/摘要 E2E 非终态）。
         plan_llm=GatewayPlanLLM(_cached_model()),
         task_turn_store=task_turn_store,
+        # ADR-028 目标1：任务书落库端口（缺 PG 表时 store 方法失败只影响续做
+        # 读档，任务主链路不阻断——append 内部 fail-closed 由调用方 try 承接）。
+        brief_store=_brief_store_or_none(dsn),
         deterministic_runner=deterministic_runner,  # type: ignore[arg-type]
         terminal_event_emitter=make_terminal_event_emitter(deps),
         artifact_verifier=_verify_bundle,
@@ -582,3 +589,14 @@ async def main() -> None:
 
 if __name__ == "__main__":
     asyncio.run(main())
+
+
+def _brief_store_or_none(dsn: str):
+    """ADR-028：任务书 store 装配（依赖缺失返回 None，fail-open 不造假）。"""
+    try:
+        from services.orchestrator.tasks.brief_store import PgTaskBriefStore
+
+        return PgTaskBriefStore(dsn)
+    except Exception as exc:  # noqa: BLE001 - 依赖缺失诚实降级
+        logging.getLogger(__name__).warning("任务书 store 未启用：%s", exc)
+        return None

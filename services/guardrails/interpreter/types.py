@@ -56,18 +56,3 @@ class InterpretResult:
         return cls(kind="fallback", reason=reason)
 
 
-@dataclass(slots=True, frozen=True)
-class WeightsManifest:
-    """本地模型权重清单（podman 只读卷挂载下的诚信校验）。
-
-    ADR-022：sha256 主体仍是 model.onnx；tokenizer.json / samples.json 的
-    hash 为可选字段（提供即校验），sample_count 必须与 samples.json 实际条数一致。
-    """
-
-    version: str
-    sha256: str
-    sample_count: int
-    tokenizer_sha256: str = ""
-    samples_sha256: str = ""
-    intent_families: tuple[str, ...] = ()
-    license: str = ""

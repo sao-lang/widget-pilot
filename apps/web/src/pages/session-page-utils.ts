@@ -118,12 +118,35 @@ export function accumulateCodePatch(prev: string, payload: unknown): string {
 }
 
 /** ask_user 防御式归一后的视图（供澄清卡渲染与测试断言）。 */
+/** 选任务澄清卡的任务条目（ADR-028 目标11：任务卡片含状态+失败摘要）。 */
+export interface AskTaskChoice {
+  taskId: string;
+  state: string;
+  description: string;
+  failureSummary: string;
+}
+
+/** 附件角色澄清卡条目（ADR-028 目标8：逐附件确认）。 */
+export interface AskAttachmentChoice {
+  attachmentId: string;
+  kind: string;
+  mime: string;
+  sniffedRole: string | null;
+  options: string[];
+}
+
 export interface AskUserView {
   /** 服务端未下发 question_id 时由调用方用 seq 合成（ClarificationReq 只作过程标识）。 */
   questionId: string;
   question: string;
   /** 选项按钮候选（run.py 形状无选项 → 空数组走文本输入）。 */
   options: string[];
+  /** 澄清种类（slot/target/select_task/attachment_role/…；空=旧载荷）。 */
+  questionKind: string;
+  /** select_task 澄清的任务卡片（question_kind=select_task 时非空）。 */
+  taskChoices: AskTaskChoice[];
+  /** attachment_role 澄清的逐附件条目（question_kind=attachment_role 时非空）。 */
+  attachmentChoices: AskAttachmentChoice[];
   /** 是否允许文本输入（缺省允许）。 */
   allowText: boolean;
   clarifyCount: number | null;
@@ -146,18 +169,55 @@ export function askUserView(payload: unknown, fallbackQuestionId: string): AskUs
       questionId: fallbackQuestionId,
       question: "",
       options: [],
+      questionKind: "",
+      taskChoices: [],
+      attachmentChoices: [],
       allowText: true,
       clarifyCount: null,
       clarifyLimit: null,
     };
   }
-  // 选项：兼容 options（任务书）与 choices（dispatcher_events.py 实际字段）
+  // 选项：兼容 options（任务书）与 choices（dispatcher_events.py 实际字段）。
+  // ADR-028 目标11：choices 条目可为对象——任务卡片（select_task）或附件
+  // 角色（attachment_role）；字符串条目维持旧语义。
   const rawOptions = Array.isArray(payload["options"])
     ? payload["options"]
     : Array.isArray(payload["choices"])
       ? payload["choices"]
       : [];
-  const options = rawOptions.filter((v): v is string => typeof v === "string" && v !== "");
+  const options: string[] = [];
+  const taskChoices: AskTaskChoice[] = [];
+  const attachmentChoices: AskAttachmentChoice[] = [];
+  for (const v of rawOptions) {
+    if (typeof v === "string" && v !== "") {
+      options.push(v);
+      continue;
+    }
+    if (isRecord(v) && typeof v["task_id"] === "string" && v["task_id"] !== "") {
+      taskChoices.push({
+        taskId: v["task_id"],
+        state: typeof v["state"] === "string" ? v["state"] : "",
+        description: typeof v["description"] === "string" ? v["description"] : "",
+        failureSummary:
+          typeof v["failure_summary"] === "string" ? v["failure_summary"] : "",
+      });
+      continue;
+    }
+    if (isRecord(v) && typeof v["attachment_id"] === "string" && v["attachment_id"] !== "") {
+      attachmentChoices.push({
+        attachmentId: v["attachment_id"],
+        kind: typeof v["kind"] === "string" ? v["kind"] : "",
+        mime: typeof v["mime"] === "string" ? v["mime"] : "",
+        sniffedRole:
+          typeof v["sniffed_role"] === "string" && v["sniffed_role"] !== ""
+            ? v["sniffed_role"]
+            : null,
+        options: Array.isArray(v["options"])
+          ? v["options"].filter((o): o is string => typeof o === "string" && o !== "")
+          : [],
+      });
+    }
+  }
   const count = typeof payload["clarify_count"] === "number" ? payload["clarify_count"] : null;
   const limit = typeof payload["clarify_limit"] === "number" ? payload["clarify_limit"] : null;
   return {
@@ -167,6 +227,9 @@ export function askUserView(payload: unknown, fallbackQuestionId: string): AskUs
         : fallbackQuestionId,
     question: typeof payload["question"] === "string" ? payload["question"] : "",
     options,
+    questionKind: typeof payload["question_kind"] === "string" ? payload["question_kind"] : "",
+    taskChoices,
+    attachmentChoices,
     allowText: payload["allow_text"] === undefined ? true : payload["allow_text"] === true,
     clarifyCount: count,
     clarifyLimit: limit,
