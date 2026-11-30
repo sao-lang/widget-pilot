@@ -1,20 +1,20 @@
 {
-  "format_version": "1.0",
+  "format_version": "1.1",
   "task_brief": {
-    "$comment": "ADR-028 目标1：任务书（interp_context 持久化形态）结构化 JSON。append-only 纪律由存储层保证：合并/续做只新增行（kind=merged/continuation）且 parent_brief_id 指向父任务书，绝不 UPDATE 旧行。",
+    "$comment": "ADR-028 目标1：task_brief 一行的持久化形状（B3 收口：以写入端为唯一事实源——列 = TaskBriefData 字段，payload 分 initial（裸 interp_context）与 merged/continuation（合并器产物 {description, slots, attachments, target}）两种变体）。append-only 纪律由存储层保证：合并/续做只新增行（kind=merged/continuation）且 parent_brief_id 指向父任务书，绝不 UPDATE 旧行。",
     "type": "object",
     "properties": {
       "brief_id": {
-        "description": "任务书行稳定 id（brf_ 前缀）。",
+        "description": "任务书行稳定 id（brf_ 前缀；允许连字符——brief_id 由 task_id 稳定派生，如 brf_tsk-run-abc）。",
         "type": "string",
-        "pattern": "^brf_[a-z0-9]+$"
+        "pattern": "^brf_[A-Za-z0-9][A-Za-z0-9_-]*$"
       },
       "task_id": {
         "description": "所属 generation_task.id。",
         "type": "string"
       },
       "session_id": {
-        "description": "会话 id（定位/检索索引；跨会话续做 Deferred，future 可放宽 user_id）。",
+        "description": "会话 id（定位/检索索引；跨会话续做按 task_id+user_id 放宽，见 ADR-028 Open ④）。",
         "type": "string"
       },
       "kind": {
@@ -34,59 +34,58 @@
         "description": "本轮用户原始描述（不可变原文）。",
         "type": "string"
       },
-      "slots": {
-        "description": "槽位字典（grid/host/widget_type/content/style/interaction/structure/data_source/spec…；确定性合并器的操作对象）。",
-        "type": "object",
-        "additionalProperties": true,
-        "default": {}
-      },
-      "attachments": {
-        "description": "附件引用清单（role 由澄清协议回填，缺省 unknown=待澄清）。",
-        "type": "array",
-        "items": {
-          "type": "object",
-          "properties": {
-            "id": {"type": "string"},
-            "role": {
-              "description": "AttachmentRole 枚举值或 unknown（澄清前）。",
-              "type": "string"
-            },
-            "confidence": {
-              "description": "角色判定置信度 0-1（低于阈值触发 attachment_role 反问）。",
-              "anyOf": [{"type": "number"}, {"type": "null"}]
-            }
-          },
-          "required": ["id"],
-          "additionalProperties": true
-        },
-        "default": []
-      },
-      "target": {
-        "description": "目标 widget/任务引用（modify/continue 路由定位结果）。",
+      "payload": {
+        "description": "任务书档案本体，按 kind 二选一变体：initial=完整 interp_context（解释器可再解析产物）；merged/continuation=合并器产物（description/slots/attachments/target）。",
         "anyOf": [
           {
+            "$comment": "initial 变体：裸 interp_context。",
             "type": "object",
             "properties": {
-              "task_id": {"type": "string"},
-              "bundle_ref": {"anyOf": [{"type": "string"}, {"type": "null"}]}
+              "task_type": {"type": "string"},
+              "intent_id": {"type": "string"},
+              "description": {"type": "string"}
             },
-            "required": ["task_id"],
-            "additionalProperties": false
+            "additionalProperties": true,
+            "minProperties": 1
           },
-          {"type": "null"}
-        ],
-        "default": null
-      },
-      "interp_context": {
-        "description": "解释器完整可再解析产物（意图/工具链输出/占位符/修改定位），dispatcher 渲染 prompt 的原始档案。",
-        "type": "object",
-        "additionalProperties": true,
-        "default": {}
-      },
-      "failure_summary": {
-        "description": "源任务失败摘要快照（continuation 且源任务 FAILED 时填写，双通道透出的 LLM 侧）。",
-        "anyOf": [{"type": "string"}, {"type": "null"}],
-        "default": null
+          {
+            "$comment": "merged/continuation 变体：brief_merge.merge_brief_payload 产物。",
+            "type": "object",
+            "properties": {
+              "description": {"type": "string"},
+              "slots": {
+                "description": "合并后槽位字典（确定性合并器操作对象）。",
+                "type": "object",
+                "additionalProperties": true
+              },
+              "attachments": {
+                "description": "合并后附件引用清单（role 由澄清协议回填）。",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {"type": "string"},
+                    "role": {
+                      "description": "AttachmentRole 枚举值或 unknown（澄清前）。",
+                      "type": "string"
+                    },
+                    "confidence": {
+                      "anyOf": [{"type": "number"}, {"type": "null"}]
+                    }
+                  },
+                  "required": ["id"],
+                  "additionalProperties": true
+                }
+              },
+              "target": {
+                "description": "目标 widget/任务引用（规则4继承自目标任务书，不重置）。",
+                "anyOf": [{"type": "object", "additionalProperties": true}, {"type": "null"}]
+              }
+            },
+            "required": ["description", "slots", "attachments"],
+            "additionalProperties": true
+          }
+        ]
       },
       "created_at": {
         "description": "落库时间（ISO 8601）。",
@@ -99,10 +98,9 @@
       "session_id",
       "kind",
       "task_type",
+      "parent_brief_id",
       "source_description",
-      "slots",
-      "attachments",
-      "interp_context",
+      "payload",
       "created_at"
     ],
     "additionalProperties": false

@@ -110,10 +110,20 @@ class _SessionTaskLocator:
             return []
         from dataclasses import asdict
 
-
         return [
             dict(asdict(row))
             for row in self._store.list_by_session(session_id)
+        ]
+
+    def list_by_user(self, user_id: str, limit: int = 10) -> list[JsonObject]:
+        """ADR-028 Open④：跨会话续做——按用户列出任务（来源会话最近优先）。"""
+        if self._store is None:
+            return []
+        from dataclasses import asdict
+
+        return [
+            dict(asdict(row))
+            for row in self._store.list_by_user(user_id, limit)
         ]
 
 

@@ -21,11 +21,15 @@ BLOCKERS: list[str] = []
 
 
 class _Locator:
-    def __init__(self, rows: list[dict[str, Any]]) -> None:
+    def __init__(self, rows: list[dict[str, Any]], user_rows: list[dict] | None = None) -> None:
         self._rows = rows
+        self._user_rows = user_rows or []
 
     def list_by_session(self, session_id: str) -> list[dict[str, Any]]:
         return list(self._rows)
+
+    def list_by_user(self, user_id: str, limit: int = 10) -> list[dict[str, Any]]:
+        return list(self._user_rows)
 
 
 class _Reader:
@@ -39,9 +43,10 @@ class _Reader:
         return 0
 
 
-def _row(task_id, state, desc, *, reason=None, created=None):
+def _row(task_id, state, desc, *, reason=None, created=None, session_id="sess-origin"):
     return {"id": task_id, "state": state, "description": desc,
             "reason_code": reason, "current_bundle_ref": None,
+            "session_id": session_id,
             "created_at": created or datetime(2026, 11, 30, 12, 0, 0)}
 
 
@@ -104,18 +109,38 @@ def main() -> int:
             and ctx.get("target", {}).get("task_id") == "t-old"):
         BLOCKERS.append(f"E6 修改任务书回退失败: task_type={ctx.get('task_type')}")
 
+    # E7 跨会话续做（Open④）：本会话无任务行 → 同用户跨会话放宽（store 层租户过滤）
+    other = _Locator(
+        [],
+        user_rows=[_row("t-x1", "FAILED", "做个汇率卡片", reason="MODEL_ERROR")],
+    )
+    r = run_channel("继续做刚才那个任务", other, reader)
+    ctx = r.get("interp_context") or {}
+    target = ctx.get("target") or {}
+    if not (ctx.get("task_type") == "continue"
+            and target.get("task_id") == "t-x1"
+            and target.get("cross_session") is True
+            and target.get("source_session_id") != ""):
+        BLOCKERS.append(f"E7 跨会话续做失败: target={ {k: target.get(k) for k in ('task_id','cross_session','source_session_id')} }")
+
+    # E8 同会话优先：本会话有候选时不跨会话（cross_session=False）
+    r = run_channel("继续做刚才那个任务", single, reader)
+    target = (r.get("interp_context") or {}).get("target") or {}
+    if target.get("cross_session") is not False:
+        BLOCKERS.append(f"E8 同会话优先失败: cross_session={target.get('cross_session')}")
+
     dataset = (ROOT / "packages" / "datasets" / "extend_target.jsonl")
     dataset.write_text(json.dumps({
         "fixtures": ["E1 单任务续做(取消态)", "E2 多候选 select_task",
                       "E3 显式任务引用", "E4 失败原因双通道", "E5 无候选反问",
-                      "E6 修改任务书回退"],
-        "gates": ["定位唯一性", "澄清不静默", "失败原因可回溯"],
+                      "E6 修改任务书回退", "E7 跨会话续做", "E8 同会话优先"],
+        "gates": ["定位唯一性", "澄清不静默", "失败原因可回溯", "跨会话不跨租户"],
     }, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
 
     for b in BLOCKERS:
         print(f"BLOCKER: {b}")
     if not BLOCKERS:
-        print("eval_target_locate: PASS（E1-E6 全过）")
+        print("eval_target_locate: PASS（E1-E8 全过）")
     return 1 if BLOCKERS else 0
 
 

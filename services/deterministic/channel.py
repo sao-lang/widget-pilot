@@ -98,8 +98,13 @@ def _explicit_task_id(description: str) -> str:
 def _resolve_continue_task(
     task_locator: TaskLocator, brief_reader: BriefReader | None, session_id: str,
     explicit_task_id: str = "",
+    user_id: str = "",
 ) -> tuple[str, object]:
     """ADR-028 目标2：继续意图定位 DB 任务行（含 CANCELLED/FAILED）+读任务书。
+
+    Open④ 收口：本会话无候选且定位端口支持 ``list_by_user`` 时，放宽到
+    **跨会话**（同 user_id，租户过滤在 store 层 join sessions；不跨租户）。
+    
 
     Returns:
         ("ok", target_dict) 单候选命中（target 含 task_id/bundle_ref/
@@ -121,6 +126,17 @@ def _resolve_continue_task(
         row for row in task_locator.list_by_session(session_id)
         if is_continuable_state(str(row.get("state", "")))
     ]
+    cross_session = False
+    if not rows and user_id:
+        # Open④：本会话无可续任务 → 同用户跨会话放宽（store 层 join sessions
+        # 过滤租户；鸭子探测保持既有测试替身零改动）。
+        list_by_user = getattr(task_locator, "list_by_user", None)
+        if callable(list_by_user):
+            rows = [
+                row for row in list_by_user(user_id)
+                if is_continuable_state(str(row.get("state", "")))
+            ]
+            cross_session = True
     if explicit_task_id:
         rows = [row for row in rows if str(row.get("id", "")) == explicit_task_id]
     if not rows:
@@ -134,6 +150,8 @@ def _resolve_continue_task(
                 "description": str(row.get("description", "")),
                 "failure_summary": str(row.get("reason_code") or ""),
                 "created_at": str(row.get("created_at") or ""),
+                "source_session_id": str(row.get("session_id") or ""),
+                "cross_session": cross_session,
             }
             for row in rows
         ]
@@ -169,6 +187,8 @@ def _resolve_continue_task(
         "failure_summary": reason_code or None,
         "failure_text": failure_reason_text(reason_code) if reason_code else "",
         "brief": brief,
+        "source_session_id": str(row.get("session_id") or ""),
+        "cross_session": cross_session,
     }
     return "ok", target
 
@@ -750,6 +770,7 @@ def run_deterministic(
             route, payload = _resolve_continue_task(
                 task_locator, brief_reader, session_id,
                 explicit_task_id=_explicit_task_id(description),
+                user_id=user_id,
             )
             if route == "select_task":
                 base.update(branch="clarification", question_kind="select_task",

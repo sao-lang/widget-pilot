@@ -15,6 +15,7 @@ from sqlalchemy import CursorResult, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from services.control_plane.db import make_session_factory, session_scope
+from services.control_plane.models import Session as SessionRow
 from services.control_plane.models_tasks import (
     GenerationTask as GenerationTaskRow,
 )
@@ -213,6 +214,22 @@ class PgGenerationTaskStore:
                 select(GenerationTaskRow)
                 .where(GenerationTaskRow.session_id == session_id)
                 .order_by(GenerationTaskRow.task_index)
+            ).all()
+        return [_task_data(row) for row in rows]
+
+    def list_by_user(self, user_id: str, limit: int = 10) -> list[GenerationTaskData]:
+        """ADR-028 Open④：跨会话续做——按用户列出任务（来源会话最近优先）。
+
+        generation_task 无 user_id 列：join sessions.user_id 做租户过滤
+        （跨会话不跨租户）。排序按来源会话创建时间倒序（任务行无时间列）。
+        """
+        with session_scope(self._factory) as session:
+            rows = session.scalars(
+                select(GenerationTaskRow)
+                .join(SessionRow, SessionRow.id == GenerationTaskRow.session_id)
+                .where(SessionRow.user_id == user_id)
+                .order_by(SessionRow.created_at.desc(), GenerationTaskRow.task_index)
+                .limit(limit)
             ).all()
         return [_task_data(row) for row in rows]
 

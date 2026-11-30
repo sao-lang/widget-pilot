@@ -55,6 +55,9 @@ _SYSTEM_CONTRACT = (
 class CloudFcInterpreter:
     """云端 FC 兜底（同 Interpreter Protocol）：cheap tier 一次结构化抽取。"""
 
+    _MAX_TRACKED_SESSIONS = 1024
+    """频控表容量上限：超限淘汰最早记录（防长驻进程无界增长）。"""
+
     def __init__(
         self, gateway: object, *, max_calls_per_session: int = 5,
     ) -> None:
@@ -62,24 +65,50 @@ class CloudFcInterpreter:
         self._max_calls = max_calls_per_session
         self._call_counts: dict[str, int] = {}
 
+    def _acquire_slot(self, session_key: str) -> bool:
+        """占用一次调用额度；超限返回 False（不调云）。"""
+        used = self._call_counts.get(session_key, 0)
+        if used >= self._max_calls:
+            return False
+        if (len(self._call_counts) >= self._MAX_TRACKED_SESSIONS
+                and session_key not in self._call_counts):
+            oldest = next(iter(self._call_counts))
+            self._call_counts.pop(oldest)
+        self._call_counts[session_key] = used + 1
+        return True
+
+    def _refund_slot(self, session_key: str) -> None:
+        """gateway 调用失败退还额度（失败不消耗预算，重试仍可用）。"""
+        remaining = self._call_counts.get(session_key, 0) - 1
+        if remaining <= 0:
+            self._call_counts.pop(session_key, None)
+        else:
+            self._call_counts[session_key] = remaining
+
     def interpret(self, description: str, attachments=(), fields=None) -> InterpretResult:
         fields = fields or {}
         session_key = str(fields.get("session_id") or "_global")
-        used = self._call_counts.get(session_key, 0)
-        if used >= self._max_calls:
+        if not self._acquire_slot(session_key):
             logger.info("cloud FC 频控达上限（session=%s），诚实降级", session_key)
             return InterpretResult(
                 kind="fallback", layer_used=LayerUsed.CLOUD,
                 reason="RATE_LIMITED", confidence=0.0,
             )
-        self._call_counts[session_key] = used + 1
         messages = [
             Message("system", _SYSTEM_CONTRACT),
             Message("user", description),
         ]
-        output: ModelOutput = self._gateway.complete(
-            messages, tier="cheap", stream=False,
-        )
+        try:
+            output: ModelOutput = self._gateway.complete(
+                messages, tier="cheap", stream=False,
+            )
+        except Exception as exc:  # noqa: BLE001 - 调云失败退额度+诚实降级
+            self._refund_slot(session_key)
+            logger.warning("cloud FC gateway 调用失败（session=%s）：%s", session_key, exc)
+            return InterpretResult(
+                kind="fallback", layer_used=LayerUsed.CLOUD,
+                reason=FallbackReason.LAYER_UNAVAILABLE,
+            )
         return self._parse_envelope(str(output.content or ""))
 
     def _parse_envelope(self, content: str) -> InterpretResult:

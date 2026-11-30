@@ -2,6 +2,7 @@
  * M12/M13 路由壳（URL 参数路由，无 react-router 依赖）：
  * - ?traceId=xxx    → M18 链路追踪页
  * - ?view=metrics   → M11 指标趋势页
+ * - ?view=traces    → ADR-028 跨会话 trace 列表页
  * - ?view=widgets   → M16 控件墙
  * - 其余            → 会话壳（未登录 → LoginPage；已登录 → SessionsPage，
  *                      ?sessionId=xxx → M14 生成会话页）
@@ -13,6 +14,7 @@ import LoginPage from "./pages/LoginPage.tsx";
 import SessionPage from "./pages/SessionPage.tsx";
 import SessionsPage from "./pages/SessionsPage.tsx";
 import WidgetWallPage from "./pages/WidgetWallPage.tsx";
+import TraceListPage from "./trace/TraceListPage.tsx";
 import TracePage from "./trace/TracePage.tsx";
 import { getToken } from "./lib/apiClient.ts";
 
@@ -35,6 +37,7 @@ export default function App() {
 
   if (traceId !== null) return <TracePage traceId={traceId} />;
   if (view === "metrics") return <MetricsTrendPage />;
+  if (view === "traces") return <TraceListPage />;
   if (view === "widgets") return <WidgetWallPage />;
   if (!authed) return <LoginPage />;
   if (sessionId !== null && sessionId !== "") {

@@ -88,15 +88,18 @@ class LocalExtractorInterpreter:
         intent = self._intent_for(description)
         # ADR-022 ④ 沿革：修改/继续/取消无 grid 允许 compiled——规格继承目标
         # bundle/任务书（channel resolve_target 口径），不为意图族硬要槽位。
+        # 置信度如实上报（3.6 弃权阈值语义只作用于 GENERATION 硬要槽位的路径，
+        # 不为放行决定抬分——ADR-028 Open ③ 收口）。
         if intent in ("WIDGET_MODIFY", "WIDGET_CONTINUE", "WIDGET_CANCEL"):
             return InterpretResult(
                 kind="compiled",
                 instances=(SlotFill(
                     intent_id=intent, instance_id="extract-0",
-                    slots=slots, confidence=max(confidence, 0.5),
+                    slots=slots, confidence=confidence,
                 ),),
                 layer_used=LayerUsed.LOCAL,
-                confidence=max(confidence, 0.5),
+                confidence=confidence,
+                evidence=("modify_family:slots_inherited",) if confidence < self._min_confidence else (),
             )
         if confidence < self._min_confidence:
             return InterpretResult(

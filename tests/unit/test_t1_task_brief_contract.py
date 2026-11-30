@@ -90,38 +90,49 @@ def test_task_brief_schema_exists_and_valid() -> None:
     """task_brief.schema.json 存在、结构合法、样本任务书过校验。"""
     schema = json.loads((_CONTRACTS / "task_brief.schema.json").read_text(encoding="utf-8"))
     props = schema["task_brief"]["properties"]
+    # B3 收口（写入端为唯一事实源）：行形状 = TaskBriefData 列 + payload 双变体。
     for required in (
         "brief_id",
         "task_id",
         "session_id",
         "kind",
         "task_type",
+        "parent_brief_id",
         "source_description",
-        "slots",
-        "attachments",
-        "interp_context",
+        "payload",
         "created_at",
     ):
         assert required in props, f"task_brief schema 缺必需字段 {required}"
-    # append-only 语义字段：merged/continuation 必须能指向父任务书
-    assert "parent_brief_id" in props
-    sample = {
-        "brief_id": "brf_abc123",
-        "task_id": "tsk_abc123",
-        "session_id": "sess_abc123",
+    # brief_id 允许连字符（brief_id 由 task_id 稳定派生：brf_tsk-run-abc）
+    assert "-" in props["brief_id"]["pattern"], "brief_id pattern 未放宽连字符"
+    # initial 变体：payload = 裸 interp_context（dispatcher 直路落库形状）
+    initial = {
+        "brief_id": "brf_tsk-run-abc123",
+        "task_id": "tsk-run-abc123",
+        "session_id": "sess_1",
         "kind": "initial",
         "task_type": "create",
         "parent_brief_id": None,
         "source_description": "做一个 2x2 时钟",
-        "slots": {"grid": "2x2", "content": "时钟"},
-        "attachments": [{"id": "att_1", "role": "data_source", "confidence": 0.9}],
-        "target": None,
-        "interp_context": {"intent": "WIDGET_GENERATION"},
-        "failure_summary": None,
+        "payload": {"task_type": "create", "instances": [], "interp": 1},
         "created_at": "2026-11-30T00:00:00Z",
     }
-    jsonschema.validate(sample, schema["task_brief"])
-    bad = {**sample, "kind": "unknown_kind"}
+    jsonschema.validate(initial, schema["task_brief"])
+    # merged 变体：payload = 合并器产物（brief_merge.merge_brief_payload 形状）
+    merged = {
+        **initial,
+        "brief_id": "brf_tsk-run-def456",
+        "kind": "continuation",
+        "parent_brief_id": "brf_tsk-run-abc123",
+        "payload": {
+            "description": "把时钟改成 4x4",
+            "slots": {"grid": "4x4"},
+            "attachments": [{"id": "att_1", "role": "data_source", "confidence": 0.9}],
+            "target": {"task_id": "tsk-run-abc123"},
+        },
+    }
+    jsonschema.validate(merged, schema["task_brief"])
+    bad = {**initial, "kind": "unknown_kind"}
     try:
         jsonschema.validate(bad, schema["task_brief"])
     except jsonschema.ValidationError:
