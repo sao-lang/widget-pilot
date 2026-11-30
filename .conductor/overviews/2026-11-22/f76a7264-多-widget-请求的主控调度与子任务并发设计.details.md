@@ -143,3 +143,12 @@
 - 七维+红队独立评审（子代理实测复现）：B1 续做 brief 形状（payload 内层档案被合并器读空）→ 修复=channel 展平 payload；B2 cloud FC 频控 fields 恒空退化为全局 → 修复=传 session_id；Should：-gN 判定收紧 re.fullmatch、档案写库 try 隔离（PG 抖动不阻断主链）。修复提交后 1251 passed + eval_target_locate PASS。
 - **Open（显式遗留）**：B3 task_brief.schema.json 与写入端形状互斥（required 含顶层 slots/interp_context；brief_id 模式不含连字符）——下次会话用 `pnpm contracts:check` 收口（schema 或写入端二选一对齐）。Should 未修：cloud_fc._call_counts 无界+异常不退额度；local_extractor MODIFY/CONTINUE 抬置信度语义。
 - verify-cards ok=true（refs=25/slices=26/errors=[]）。
+
+## Open ①-⑤ 收口（2026-11-30 第二批）
+
+- ①B3：task_brief.schema.json 重写为**行形状**（TaskBriefData 列 + payload 双变体：initial=裸 interp_context / merged|continuation={description,slots,attachments,target}），brief_id pattern 放宽连字符；t1 契约测试改为双变体样本校验；`pnpm contracts:check` drift=[]。
+- ②：CloudFcInterpreter 有界计数（_MAX_TRACKED_SESSIONS=1024 淘汰最早）+ gateway 异常退额度（失败不消耗预算）+ 异常诚实降级 LAYER_UNAVAILABLE。
+- ③：local_extractor MODIFY/CONTINUE 置信度如实上报（删 max(confidence,0.5) 抬分），低置信放行带 evidence 标记。
+- ④跨会话续做：PgGenerationTaskStore.list_by_user（join sessions.user_id 租户过滤，来源会话最近优先）+ adapter/channel list_by_user 鸭子探测（本会话无候选才放宽）；target/choices 带 source_session_id+cross_session；评测 E7（跨会话）/E8（同会话优先）过。
+- ⑤TraceListPage：?view=traces 路由；GET /api/traces 六条件筛选 UI+列表+详情跳转；trace-list-utils 纯函数（查询构造+归一）3 测试过，tsc rc=0。
+- 验收：1251 passed+1 skipped / ruff 绿 / eval_parse 0.70 / eval_target_locate E1-E8 PASS / 前端 16 pass。
