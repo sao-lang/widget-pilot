@@ -137,3 +137,9 @@
 - 四评测门禁全过：eval_parse 0.70≥0.60 / eval_context / eval_target_locate / eval_trace。
 - 事故记录：git checkout 误回滚未提交 dispatcher 改动→全量重放恢复（1251 passed 复验）→**当次提交 4ff771d**。纪律强化：T 大节点完成即 commit。
 - 提交：4ff771d（T1-T11 全量）。ADR-028 实现记录（含偏差与 Open 项）已落 docs/设计决策总集.md。
+
+## 评审收口（n50-n53，2026-11-30）
+
+- 七维+红队独立评审（子代理实测复现）：B1 续做 brief 形状（payload 内层档案被合并器读空）→ 修复=channel 展平 payload；B2 cloud FC 频控 fields 恒空退化为全局 → 修复=传 session_id；Should：-gN 判定收紧 re.fullmatch、档案写库 try 隔离（PG 抖动不阻断主链）。修复提交后 1251 passed + eval_target_locate PASS。
+- **Open（显式遗留）**：B3 task_brief.schema.json 与写入端形状互斥（required 含顶层 slots/interp_context；brief_id 模式不含连字符）——下次会话用 `pnpm contracts:check` 收口（schema 或写入端二选一对齐）。Should 未修：cloud_fc._call_counts 无界+异常不退额度；local_extractor MODIFY/CONTINUE 抬置信度语义。
+- verify-cards ok=true（refs=25/slices=26/errors=[]）。
