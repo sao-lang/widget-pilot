@@ -80,7 +80,8 @@ def _setup(child_task: bool = True):
         def consume(self, batch: int) -> list[dict[str, str]]:
             task: dict[str, str] = {
                 "session_id": session.id, "user_id": "u1",
-                "run_id": "child-run-1", "description": "桌面上加个卡片",
+                "run_id": "child-run-1", "trace_id": "trace-child",
+                "description": "桌面上加个卡片",
             }
             if child_task:
                 task["task_id"] = "child-t1"

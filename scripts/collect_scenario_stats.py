@@ -255,9 +255,9 @@ TRIGGER = {
 }
 
 # 主 validator 行序（log main_validator 顺序 → 场景，固定数据）
-MAIN_SEQ = (["S%02d" % i for i in range(1, 15)] + ["S%02d" % i for i in range(16, 27)]
+MAIN_SEQ = ([f"S{i:02d}" for i in range(1, 15)] + [f"S{i:02d}" for i in range(16, 27)]
             + ["S27", "S27R", "S28P1", "S28P2", "S28", "S29P", "S29", "S30"]
-            + ["S%02d" % i for i in range(31, 41)])
+            + [f"S{i:02d}" for i in range(31, 41)])
 
 
 def _emit_trigger_table(L, records):
@@ -453,8 +453,7 @@ def build_markdown(records, logdata, db, summary):
             val_txt = f"ok=True 放行（text={val['text']}）"
         else:
             val_txt = f"ok=False reason={val['reason']}"
-        # 扇出子任务行
-        fo = [f for f in logdata["fanout_validator"]]
+        # 扇出子任务行（fo_rel 由 FANOUT_OF 静态映射提供，见下方输出段）
         A(f"### {sid} {r['category']}")
         A("")
         A(f"- **输入**：{r['desc']}")

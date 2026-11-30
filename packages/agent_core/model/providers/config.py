@@ -64,6 +64,10 @@ class ProviderConfig(_Strict):
     base_url: str
     api_key_ref: str
     max_concurrency: int = Field(default=8, gt=0)
+    # provider 级 wire 声明（2026-11-29 接线）：auto=服务端自动上下文缓存
+    # （命中数从 usage 回报）；explicit=需请求参数注入（当前无供应商使用）；
+    # none=不支持。per-model 门禁以 capability_matrix.prompt_caching 为准。
+    prompt_caching: Literal["auto", "explicit", "none"] = "none"
     models: dict[str, ModelEntry] = Field(min_length=1)
 
     @field_validator("base_url")

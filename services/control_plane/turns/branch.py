@@ -120,9 +120,14 @@ class BranchAuditPort(Protocol):
     """分支审计端口（生产 PgBranchAudit 写 AuditLedger；测试替身在 tests/support/）。
 
     只记动作与归因，不记对话正文（ADR-008 §8 审计纪律）。
+    trace_id 可选：分叉审计带分叉生成的真实 trace（contract f76a7264-breakpoint-fixes
+    C3），缺省空串回落调用方既有语义。
     """
 
-    def record(self, action: str, user_id: str, task_id: str, detail: str = "") -> None: ...
+    def record(
+        self, action: str, user_id: str, task_id: str, detail: str = "",
+        trace_id: str = "",
+    ) -> None: ...
 
 
 class BranchService:
@@ -186,7 +191,13 @@ class BranchService:
         # B5/R2：新轮已追加→分支 head 态为 RUNNING，重新激活把会话指针同步到 RUNNING；
         # 否则会话停在分叉点的 COMPLETED，worker complete() 会因非 RUNNING 抛 ConflictError。
         self._store.activate(task_id, new_branch.branch_id)
-        self._audit.record("TURN_EDIT_FORK", user_id, task_id, f"turn={found_id}")
+        # C1（contract f76a7264-breakpoint-fixes）：fork 是新生成链路——生成新 trace_id
+        # 随任务下传与审计。缺字段会被 dispatcher `_task_str(task[trace_id])` KeyError
+        # fail-fast 卡死 PEL 并连续喂熔断失败计数（三处生产入队点中此处曾漏改）。
+        trace_id = f"trace-{uuid4().hex[:12]}"
+        self._audit.record(
+            "TURN_EDIT_FORK", user_id, task_id, f"turn={found_id}", trace_id=trace_id,
+        )
         # 复审修复（BLOCKER）：run_id 必须是真实 uuid4 业务 id。
         # 原实现拿 enqueuer 返回的 Redis Stream message id 当 run_id 且 payload 无 run_id 字段，
         # 导致 dispatcher 读到空串，checkpoint/cost 落入同一空命名空间污染分支隔离。
@@ -198,6 +209,7 @@ class BranchService:
             "session_id": session_id or task_id,
             "user_id": user_id,
             "run_id": run_id,
+            "trace_id": trace_id,
             "description": description,
             "task_id": task_id,
             "target_task_id": task_id,

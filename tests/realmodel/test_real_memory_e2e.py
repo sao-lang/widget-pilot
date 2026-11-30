@@ -44,6 +44,18 @@ def test_memory_slot_injected_into_prompt(e2e) -> None:
     )
 
     pref_store = PgPreferenceStore(PG_DSN)
+    # 幂等重跑清理：上一轮 E2E 已写入同值偏好时 apply 幂等返回 NOOP（设计行为），
+    # 而本测试要证伪的是"真实写偏好"——先清干净 u-real 的偏好状态（同 checkpoint
+    # DELETE 的既有隔离模式），保证 ADD/version+1 断言与执行顺序无关。
+    from sqlalchemy import delete as _sa_delete
+
+    from services.control_plane.db import make_session_factory, session_scope
+    from services.control_plane.models import PreferenceEvent, UserPreference
+
+    factory = make_session_factory(PG_DSN)
+    with session_scope(factory) as session:
+        session.execute(_sa_delete(UserPreference).where(UserPreference.user_id == "u-real"))
+        session.execute(_sa_delete(PreferenceEvent).where(PreferenceEvent.user_id == "u-real"))
     version_before = pref_store.get("u-real").version
     pref, event = pref_store.apply(
         "u-real", None,
@@ -94,6 +106,18 @@ def test_adopted_artifact_signal_writes_event(e2e) -> None:
         pytest.skip("产物未成包（bundle_ref 空）：采纳信号路径需真实 bundle 锚点")
 
     pref_store = PgPreferenceStore(PG_DSN)
+    # 同上：清 u-real 偏好状态，保证 version 相对断言与历史残留无关。
+    from sqlalchemy import delete as _sa_delete2
+
+    from services.control_plane.db import make_session_factory as _msf
+    from services.control_plane.db import session_scope as _ss
+    from services.control_plane.models import PreferenceEvent as _PE
+    from services.control_plane.models import UserPreference as _UP
+
+    _factory = _msf(PG_DSN)
+    with _ss(_factory) as session:
+        session.execute(_sa_delete2(_UP).where(_UP.user_id == "u-real"))
+        session.execute(_sa_delete2(_PE).where(_PE.user_id == "u-real"))
     version_before = pref_store.get("u-real").version
     adoption = M07ArtifactAdoption(pref_store, None)  # 本用例只学偏好不学程序记忆
     adoption.on_artifact_adopted(

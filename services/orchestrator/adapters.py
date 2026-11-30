@@ -38,6 +38,7 @@ from services.control_plane.sessions.history import (
     AgentEventHistory,
     AgentEventHistoryPort,
 )
+from services.orchestrator.op_timing import slow_redis_op
 
 # 事件解码由调用方注入（Stream data → AgentEvent），避免适配器重实现 schema 还原（规则 8）
 type EventDecoder = Callable[[str], AgentEvent | None]
@@ -536,9 +537,16 @@ class RedisEventBus:
             },
             default=str,
         )
-        client.xadd(key, {"data": payload})
-        # §10.2-4：XTRIM 改 approximate（每条 emit 精确 trim 是 O(窗口) 开销）
-        client.xtrim(key, maxlen=self._window_n, approximate=True)
+        with slow_redis_op(
+            "event_bus.emit",
+            session_id=event.session_id,
+            run_id=event.run_id,
+            kind=str(event.kind),
+            seq=event.seq,
+        ):
+            client.xadd(key, {"data": payload})
+            # §10.2-4：XTRIM 改 approximate（每条 emit 精确 trim 是 O(窗口) 开销）
+            client.xtrim(key, maxlen=self._window_n, approximate=True)
 
     def window(self, session_id: str, n: int) -> list[AgentEvent]:
         """返回该会话最近 n 条事件（XREVRANGE 取尾部）。"""

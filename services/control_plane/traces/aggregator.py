@@ -391,6 +391,24 @@ def export_trace(dsn: str, trace_id: str, user_id: str) -> JsonObject:
     }
 
 
+def latest_trace_id(dsn: str, session_id: str) -> str:
+    """按会话反查最新 trace_id（C2，contract f76a7264-breakpoint-fixes）。
+
+    澄清重入对同一 run 续跑，应继承原 trace 而非新建（否则原 trace 缺后半段，
+    违背 dispatcher"意图/护栏/模型/终态同 trace"口径）。无 span 时返回空串，
+    由调用方回落新建——不编造。
+    """
+    factory = make_session_factory(dsn)
+    with session_scope(factory) as session:
+        span = session.scalars(
+            select(TraceSpan)
+            .where(TraceSpan.session_id == session_id)
+            .order_by(TraceSpan.seq.desc())
+            .limit(1)
+        ).first()
+        return span.trace_id if span is not None else ""
+
+
 def list_session_traces(dsn: str, session_id: str, user_id: str) -> JsonObject:
     """会话 trace 清单（§4.1 GET /api/sessions/{id}/traces；游标分页留 cursor 语义）。"""
     factory = make_session_factory(dsn)

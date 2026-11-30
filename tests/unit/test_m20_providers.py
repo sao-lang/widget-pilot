@@ -253,3 +253,66 @@ def test_gateway_startup_resolves_keys_fail_fast(
     path = _write_config(tmp_path, _VALID_YAML)
     with pytest.raises(CoreError):
         ProviderRegistryGateway(load_config(path))
+
+
+# ---- prompt caching 接线（2026-11-29）：能力声明随 provider 配置，命中可观测 ----
+def test_adapter_capabilities_prompt_caching_config_driven(tmp_path: Path) -> None:
+    """capabilities().prompt_caching 随 provider 配置声明（不再硬编码 none）。"""
+    from packages.agent_core.model.providers.adapter_openai_compat import (
+        OpenAICompatAdapter,
+    )
+
+    cfg = load_config(_write_config(tmp_path, _VALID_YAML))
+    adapter = OpenAICompatAdapter(cfg.providers["provider_a"])
+    assert adapter.capabilities().prompt_caching == "none"  # 缺省 none
+
+    auto_yaml = _VALID_YAML.replace(
+        'api_key_ref: "env:PROVIDER_A_API_KEY"',
+        'api_key_ref: "env:PROVIDER_A_API_KEY"\n    prompt_caching: "auto"',
+    )
+    cfg_auto = load_config(_write_config(tmp_path, auto_yaml))
+    adapter_auto = OpenAICompatAdapter(cfg_auto.providers["provider_a"])
+    assert adapter_auto.capabilities().prompt_caching == "auto"
+
+
+def test_registry_logs_cache_hit_when_declared_and_reported(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, _provider_keys: None,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """供应商声明 auto 且 usage 回报命中 → 记缓存命中日志；未上报则不记。"""
+    import logging
+
+    auto_yaml = _VALID_YAML.replace(
+        'api_key_ref: "env:PROVIDER_A_API_KEY"',
+        'api_key_ref: "env:PROVIDER_A_API_KEY"\n    prompt_caching: "auto"',
+    ).replace(
+        'prompt_caching: "none"', 'prompt_caching: "auto"'  # per-model 矩阵同步声明
+    )
+    path = _write_config(tmp_path, auto_yaml)
+    gateway = ProviderRegistryGateway(load_config(path))
+
+    cached_out = ModelOutput(
+        content="fine",
+        usage=Usage(input_tokens=100, output_tokens=8, cached_tokens=64),
+        tier="standard",
+        raw={},
+    )
+    monkeypatch.setattr(
+        gateway, "_adapters", {"provider_a": _ScriptedAdapter([cached_out])}
+    )
+    with caplog.at_level(logging.INFO, logger="packages.agent_core.model.providers.registry"):
+        gateway.complete([Message("user", "hi")], "standard", False)
+    assert any("prompt cache hit" in r.message for r in caplog.records)
+
+    # 供应商未上报命中（cached_tokens=0）→ 不记日志
+    plain_out = ModelOutput(
+        content="fine", usage=Usage(input_tokens=100, output_tokens=8),
+        tier="standard", raw={},
+    )
+    monkeypatch.setattr(
+        gateway, "_adapters", {"provider_a": _ScriptedAdapter([plain_out])}
+    )
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="packages.agent_core.model.providers.registry"):
+        gateway.complete([Message("user", "hi")], "standard", False)
+    assert not any("prompt cache hit" in r.message for r in caplog.records)

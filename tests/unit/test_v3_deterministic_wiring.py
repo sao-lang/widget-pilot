@@ -43,7 +43,8 @@ def _setup(description: str = "做一个任务清单"):
         def consume(self, batch: int) -> list[dict[str, str]]:
             return [{
                 "session_id": row.id, "user_id": "u1",
-                "run_id": submitted.run_id or "", "description": description,
+                "run_id": submitted.run_id or "", "trace_id": "trace-v3det",
+                "description": description,
             }]
 
         def ack(self, task: JsonObject) -> None:
@@ -507,7 +508,7 @@ def test_gate_retry_exhausted_stays_failed() -> None:
     """重掷仍失败 → FAILED(NO_VERIFIED_BUNDLE)（有界，不假绿不无限循环）。"""
     from packages.contracts.enums import SessionState
 
-    store, svc, row, queue, deps, model = _setup()
+    _, svc, row, queue, deps, model = _setup()
     model.set_script([
         ModelOutput(content='{"signal":"DONE","tsx":"const a=1;"}', usage=Usage(10, 10)),
         ModelOutput(content='{"signal":"DONE","tsx":"const b=2;"}', usage=Usage(10, 10)),
@@ -524,6 +525,6 @@ def test_gate_retry_exhausted_stays_failed() -> None:
 
 def test_gate_retry_never_runs_without_sink_or_tsx() -> None:
     """无 sink / 无 tsx（确定性产物）→ 重掷循环零进入（零回归）。"""
-    store, svc, row, queue, deps, model = _setup()
+    _, svc, _, queue, deps, _ = _setup()
     dispatcher = _dispatcher(queue, deps, svc, None)  # 无 sink
     assert dispatcher.process_one() == 1  # DONE 信封 bundle_ref 直接 verified 路径

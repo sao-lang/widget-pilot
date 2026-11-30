@@ -671,6 +671,13 @@ class Usage:
     """输入 token 数。"""
     output_tokens: int = 0
     """输出 token 数。"""
+    cached_tokens: int = 0
+    """输入中命中供应商上下文缓存的 token 数（供应商上报时才有值，0=未上报）。
+
+    提取来源：DeepSeek ``prompt_cache_hit_tokens``、OpenAI
+    ``prompt_tokens_details.cached_tokens``、通用 ``cached_tokens``。
+    恒为 input_tokens 的子集（语义口径：命中部分已在 input 中计价/计数）。
+    """
 
     @property
     def total_tokens(self) -> int:
@@ -692,6 +699,10 @@ class ModelOutput:
     """本次调用的模型档位。"""
     raw: JsonObject = field(default_factory=dict)
     """供应商原始响应（不确定结构，统一聚集到 JsonObject）。"""
+    provider: str = ""
+    """实际服务本次调用的供应商名（2026-11-29 可观测收口：网关回填；此前仅降级时可见）。"""
+    latency_ms: int = 0
+    """本次调用耗时（毫秒，网关实测；缓存命中为 0——未发生模型调用）。"""
 
 
 @dataclass

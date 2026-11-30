@@ -18,6 +18,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
+from uuid import uuid4
 
 from sqlalchemy import select
 
@@ -45,7 +46,7 @@ from services.orchestrator.dispatcher import (
 if TYPE_CHECKING:
     from packages.agent_core.model.providers.config import EmbeddingProvider
     from services.guardrails.ports import Embedder
-    from services.retriever.ports import EmbeddingPort, RerankPort
+    from services.retriever.ports import RerankPort
 
 HEARTBEAT_INTERVAL_S = 10
 SCAN_INTERVAL_S = 30
@@ -194,6 +195,7 @@ def scan_expired_tasks(dsn: str) -> list[Task]:
                 "session_id": row.id,
                 "user_id": row.user_id,
                 "run_id": run_id,
+                "trace_id": f"trace-{uuid4().hex[:12]}",
                 "description": "",
                 # M5（v1.8）：恢复任务标记 resume=1——首次提交已过校验链，
                 # 恢复是续跑而非新请求；dispatcher 据此跳过校验避免空描述被误挂起。
@@ -268,21 +270,21 @@ async def main() -> None:
     # （degraded=true，BM25+硬过滤），快照版本不动（避免 I10 绑定污染：快照不得
     # 声称端点版本而实际产出 bigram）。消费点接线登记 M20 缺口文档 O8。
     embedding_cfg = _load_embedding_config()
-    retrieval_embedding: EmbeddingPort | None = None
     retrieval_reranker: RerankPort | None = None
     if embedding_cfg is not None:
-        from packages.agent_core.model.providers.embedding import (
-            HttpCorpusEmbedder,
-            HttpReranker,
-        )
+        from packages.agent_core.model.providers.embedding import HttpReranker
 
-        retrieval_embedding = HttpCorpusEmbedder(embedding_cfg)
         retrieval_reranker = HttpReranker(embedding_cfg)
+    # A1（contract f76a7264-breakpoint-fixes）：HttpCorpusEmbedder 不构造——
+    # EmbeddingPort 生产零消费（向量召回需语料级向量存储 = M20 缺口 O8），
+    # "无消费点不构造"；此前装配即闲置且 vector_available=cfg is not None
+    # 声称向量可用但实际无向量路（degraded=false 说谎）。reranker 已被
+    # 检索核心消费（lexical-v2 端口路径），保留注入；O8 落地时随消费点
+    # 一并恢复 embedding 构造与 vector_available 判定。
     retrieval_service = RetrievalService(
         PgCorpusStore(dsn), PgAuditLedger(dsn), S3CorpusObjectStore(),
-        embedding=retrieval_embedding,
         rerank=retrieval_reranker,
-        vector_available=embedding_cfg is not None,
+        vector_available=False,
     )
     # M11（B10）：治理运行面真装配（不依赖模型的部分：kill switch/成本分账/告警/审计/终态 span）。
     # span 全链路源（M03 Tracer/OTel）仍缺，只写真实终态一段，不伪造 8 段（缺口 G1）。
@@ -405,8 +407,8 @@ async def main() -> None:
         embedder=(
             _build_route_embedder(embedding_cfg) if embedding_cfg is not None else None
         ),
-        classifier=GatewayIntentClassifier(deps.model),
-        gateway=GatewayIntentGateway(deps.model),
+        classifier=GatewayIntentClassifier(_cached_model()),
+        gateway=GatewayIntentGateway(_cached_model()),
         role_patch_port=attachment_service.patch_roles,
     )
     # ADR-006/009/010：多任务/多轮真实 PG 存储端口（生产必注入，无内存桩）。

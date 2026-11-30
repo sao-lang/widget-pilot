@@ -7,6 +7,15 @@
 - **证据（全部退出码 0）**：pytest tests/unit 1188 passed（基线 1175+新增 13）；ruff All checks passed；pnpm contracts:check drift=[]；source_purity --strict（services/packages/scripts 三根）rc=0；eval_recall CLI rc=0（rrf+lexical hit@3=0.900 > bm25-only 0.800 ≥ floor 0.85）。工具链注记：verify.py 依赖的全局 CLI 未安装，等效门禁由项目 .venv/pnpm 本地工具链完整执行（同 2026-11-28 会话口径）——TDD/verify/改码门禁本轮**全部完整执行**：RED(12 failed)→GREEN(13 passed)→全量证据链完整。
 - **结论：Blocker = 0，无阻塞项**；overview 历史章节中的旧未调器官记录属既往会话留痕，与本轮执行图（.conductor/execution-plan-recall-rerank.json）无关，本轮器官链 plan→brainstorm→tdd→git→review→memory 全部按图执行。
 
+## 轻量复核（lite）· 2026-11-30 断点修复与遗留变更落盘收口
+
+档位: full（route.py 场景8/解 bug/cross_module+architecture；复核用 lite 轻量执行——修复面 7 处均为定点小改，无新契约形状，未命中独立子代理派发信号）
+
+- **意图一致**：变更面 = contract Delta 精确对应——branch.py/pg_branch.py（C1/C3 trace）、server.py（C2 继承）、worker.py（A1 诚实化+意图级联缓存）、deps.py（B1 摘包装+B3 回填）、service.py（C5 降级护栏）+ realmodel 三文件 payload 补 trace_id + memory E2E 清理；未动 dispatcher 消费端（KeyError fail-fast 纪律保持）、未动生成链路缓存语义（stream 旁路不变）。
+- **边界与错误**：①C5 business/retryable 分层——契约违例仍上抛（test_retrieval_business_error_still_raises，退出码 0）；②零 span 会话回落新建 trace 不编造（latest_trace_id 返回空串语义，aggregator.py）；③record() trace_id 缺省回落 task_id 向后兼容（pg_branch.py:251）；④缓存 off 门控实测生效（WIDGETPILOT_PLAN_CACHE=off → _cached_model 返回裸网关）；⑤global REGISTRY 冻结隔离——测试 patch is_frozen 防止跨测试污染（test_breakpoint_fixes.py:118 注释）。
+- **证据（全部退出码 0）**：pytest tests/unit/test_breakpoint_fixes.py 9 passed（RED 8 failed→GREEN）；pytest tests/unit 1197 passed（基线 1188+9）；ruff All checks passed；pnpm contracts:check drift=[]；source_purity --strict rc=0；真实环境（硅基流动 key env 注入+podman 全栈）：tests/realmodel 17 passed/1 skipped（顺序依赖设计）/0 failed（首轮 7 failed 均为 realmodel 自建 payload 缺 trace_id 的同源回归，已修）；rerank/embed 真实端点探针通过（relevance 0.9997/0.0、dim=1024）；commitment_ledger check --strict rc=0。工具链注记：verify.py 全局 CLI 未装，等效门禁由 .venv/pnpm 本地工具链完整执行。
+- **结论：Blocker = 0，无阻塞项**；Open 登记：C4 队列热路径打点、B2 prompt_caching 生产启用（待 cached_tokens 回报实测）、A2 capability.py 死代码、A3 EvalReportSinkPort、O8 语料向量存储。
+
 ## L0 · 2026-11-30 retriever 召回质量评测（hit@k/MRR）与重排 rerank（sid f76a7264 续写）
 - 场景：4 开发 / code；route.py 路由卡见下方 S1 声明。范围：services/retriever 域内新增召回评测与重排，不改生成链路行为（rerank 默认开、可配置回退），更新 docs/全链路图集.md 与 docs/面试准备/01。
 - S0 预检：沿用本机 .venv/pnpm 本地工具链；真实环境口径=本机真跑（无 CI），评测数据用 packages/datasets 金样本构造。

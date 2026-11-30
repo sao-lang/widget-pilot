@@ -16,6 +16,7 @@ import redis
 from packages.agent_core.events import seq as events_seq
 from packages.agent_core.injection import EventBus, SeqAllocator
 from packages.agent_core.types import AgentEvent, JsonObject
+from services.orchestrator.op_timing import slow_redis_op
 
 logger = logging.getLogger(__name__)
 
@@ -39,12 +40,14 @@ class RedisSeqAllocator:
         """一次性 seed：仅在计数器不存在时写入（SETNX 语义，不覆盖后续增长）。"""
         conn = self._conn()
         key = SEQ_KEY_PREFIX + session_id
-        if conn.get(key) is None:
-            conn.setnx(key, int(value))
+        with slow_redis_op("seq.seed", session_id=session_id):
+            if conn.get(key) is None:
+                conn.setnx(key, int(value))
 
     def next(self, session_id: str) -> int:
         """原子增一并返回新 seq（0-based 与既有 next_seq 对齐）。"""
-        value = int(self._conn().incr(SEQ_KEY_PREFIX + session_id)) - 1
+        with slow_redis_op("seq.next", session_id=session_id):
+            value = int(self._conn().incr(SEQ_KEY_PREFIX + session_id)) - 1
         return max(value, 0)
 
 

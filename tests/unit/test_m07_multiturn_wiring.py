@@ -82,6 +82,7 @@ def test_fact_summary_injected_into_input_and_appended_on_done(monkeypatch: obje
     fact_store.append(sid, 1, {}, "历史事实：\n- 上一版 grid=4x4")
     queue = _OneShotQueue({
         "session_id": sid, "user_id": "u1", "run_id": run_id,
+        "trace_id": "trace-m07",
         "description": "改成农历", "grid": "4x4",
     })
 
@@ -116,7 +117,7 @@ def test_failed_turn_does_not_write_fact(monkeypatch: object) -> None:
     fact_store = InMemoryFactSummaryStore()
     fact_store.append(sid, 1, {}, "历史事实：\n- 上一版 turn=1")
     queue = _OneShotQueue({
-        "session_id": sid, "user_id": "u1", "run_id": row.run_id or "r2",
+        "session_id": sid, "user_id": "u1", "run_id": row.run_id or "r2", "trace_id": "trace-m07",
         "description": "改农历", "grid": "4x4",
     })
 
@@ -146,7 +147,7 @@ def test_fact_store_read_failure_is_tolerated(monkeypatch: object) -> None:
     sid = sessions.create("u1", "t", "4x4").id
     row = sessions.submit_message(sid, "u1", "做一个日历", [])
     queue = _OneShotQueue({
-        "session_id": sid, "user_id": "u1", "run_id": row.run_id or "r1",
+        "session_id": sid, "user_id": "u1", "run_id": row.run_id or "r1", "trace_id": "trace-m07",
         "description": "做一个日历", "grid": "4x4",
     })
     captured: list[str] = []
@@ -175,6 +176,7 @@ def test_fork_fact_snapshot_ref_reads_historical_row(monkeypatch: object) -> Non
     fact_store.append(sid, 2, {}, "最新事实：grid=2x2（fork 之后别人写的）")
     queue = _OneShotQueue({
         "session_id": sid, "user_id": "u1", "run_id": run_id,
+        "trace_id": "trace-m07",
         "description": "改回深色", "grid": "4x4",
         "fact_summary_ref": f"facts/{sid}/1",
     })
@@ -238,7 +240,7 @@ def test_fact_ref_reflexively_written_from_used_snapshot() -> None:
         fact_summary_store=InMemoryFactSummaryStore(),
     )
     task = {"session_id": sid, "user_id": "u1", "run_id": "r-idx",
-            "description": "改农历", "task_id": "task-turn-1"}
+            "trace_id": "trace-m07", "description": "改农历", "task_id": "task-turn-1"}
     turn_store = _RecTurnStore()
 
     class _MinTaskStore:

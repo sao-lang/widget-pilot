@@ -661,10 +661,14 @@ def create_app(
                 ) from exc
 
         # B1b：迁移成功后入队，dispatcher 消费驱动 agent loop（生产注入真实队列）
+        # trace_id 在 HTTP 入口生成随任务下传（2026-11-29 透传收口）：响应同值返回，
+        # 客户端可拿它直查 GET /api/traces/{trace_id} 全链路聚合。
+        trace_id = f"trace-{uuid4().hex[:12]}"
         task_payload: Task = {
             "session_id": session_id,
             "user_id": user.id,  # review B1：挂起回写需真实 owner 做租户校验
             "run_id": row.run_id or "",
+            "trace_id": trace_id,
             "description": run_description,
             "grid": req.grid or "",
             # C1/A1（v1.8）：附件 id 随任务下传，dispatcher 过校验链时
@@ -681,7 +685,7 @@ def create_app(
             # 下游据此识别修正轮次（仅两分支携带，正常路径不含该字段）。
             task_payload["revision"] = revision_kind
         task_enqueuer(task_payload)
-        return _ok({"runId": row.run_id, "state": row.state.value})
+        return _ok({"runId": row.run_id, "state": row.state.value, "traceId": trace_id})
 
     @app.post(
         "/api/sessions/{session_id}/clarifications",
@@ -719,11 +723,21 @@ def create_app(
                     clarified = resolved.grid.value
             except ValueError:
                 clarified = ""
+        # C2（contract f76a7264-breakpoint-fixes）：澄清重入对同一 run 续跑——
+        # 继承原 trace（trace_span 反查最新），否则原 trace 缺后半段、违背
+        # dispatcher"意图/护栏/模型/终态同 trace"口径；无 span（首轮即澄清/
+        # trace 数据源缺省）回落新建，不编造。
+        inherited_trace = ""
+        if trace_dsn:
+            from services.control_plane.traces.aggregator import latest_trace_id
+
+            inherited_trace = latest_trace_id(trace_dsn, session_id)
         task_enqueuer(
             {
                 "session_id": session_id,
                 "user_id": user.id,
                 "run_id": row.run_id or "",
+                "trace_id": inherited_trace or f"trace-{uuid4().hex[:12]}",
                 # R3-1（v1.8 终审）：description 用首次提交的原始需求（已持久化到
                 # SessionRow.original_description），answer 只进 clarification_answer
                 # 槽位——否则澄清后模型只收到"四行四列"，丢失控件/特征需求。

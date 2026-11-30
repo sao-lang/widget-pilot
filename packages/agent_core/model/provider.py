@@ -26,11 +26,37 @@ def normalize_usage(raw: JsonObject | None) -> Usage:
     """跨供应商 usage 归一：OpenAI(prompt/completion) 与 Anthropic(input/output)。
 
     供应商键名不固定，但值都是 JSON 数；从 JsonObject 中按优先级取整数。
+    缓存命中 token 提取（2026-11-29 接线）：DeepSeek ``prompt_cache_hit_tokens`` /
+    OpenAI ``prompt_tokens_details.cached_tokens`` / 通用 ``cached_tokens``；
+    未上报时为 0（不编造）。
     """
     data: JsonObject = raw or {}
     inp = data.get("input_tokens", data.get("prompt_tokens", data.get("promptTokens", 0))) or 0
     out = data.get("output_tokens", data.get("completion_tokens", data.get("completionTokens", 0))) or 0
-    return Usage(input_tokens=int(cast(int | str | float, inp)), output_tokens=int(cast(int | str | float, out)))
+    return Usage(
+        input_tokens=int(cast(int | str | float, inp)),
+        output_tokens=int(cast(int | str | float, out)),
+        cached_tokens=_cache_hit_tokens(data),
+    )
+
+
+def _cache_hit_tokens(data: JsonObject) -> int:
+    """跨供应商缓存命中 token 提取；无任何已知字段时返回 0（诚实缺省）。
+
+    优先级：DeepSeek 专属键 → 通用键 → OpenAI 嵌套 ``prompt_tokens_details``。
+    """
+    direct = (
+        data.get("prompt_cache_hit_tokens")
+        or data.get("cached_tokens")
+        or data.get("cachedTokens")
+        or 0
+    )
+    if direct:
+        return int(cast(int | str | float, direct))
+    details = data.get("prompt_tokens_details")
+    if isinstance(details, dict):
+        return int(details.get("cached_tokens", 0) or 0)
+    return 0
 
 
 def with_retry[T](

@@ -91,6 +91,7 @@ class TestA1DispatcherWiring:
                         "session_id": row.id,
                         "user_id": "u1",
                         "run_id": submitted.run_id or "",
+                        "trace_id": "trace-m06",
                         "description": "注入攻击描述",
                     }
                 ]
@@ -177,6 +178,7 @@ class TestA1DispatcherWiring:
                         "session_id": row.id,
                         "user_id": "u1",
                         "run_id": submitted.run_id or "",
+                        "trace_id": "trace-m06",
                         "description": "做一个能翻月的日历",  # 原始描述，非 answer
                         "grid": "4x4",
                         "clarified_grid": "4x4",
@@ -259,6 +261,7 @@ class TestA1DispatcherWiring:
                         "session_id": row.id,
                         "user_id": "u1",
                         "run_id": submitted.run_id or "",
+                        "trace_id": "trace-m06",
                         "description": "做一个日历",
                     }
                 ]

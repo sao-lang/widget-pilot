@@ -7,14 +7,22 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from collections.abc import Iterator
 from contextlib import contextmanager
+from time import monotonic
+from typing import Final
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
+logger = logging.getLogger(__name__)
+
 _ENV_DATABASE_URL = "DATABASE_URL"
+_SLOW_QUERY_MS: Final[int] = 200
+"""PG 慢查询阈值：超过记 WARNING（语句截断 160 字符），全库 SQL 均经此打点。"""
 _SYNC_URL_PREFIX = "postgresql+pg8000://"
 _DRIVER_PREFIXES = (
     "postgresql://",
@@ -48,6 +56,38 @@ def _default_url() -> str:
     )
 
 
+def _attach_pg_timing(engine: Engine) -> Engine:
+    """挂 cursor 级耗时打点（2026-11-29 链路可观测收口：DB 调用不再零打点）。
+
+    before/after_cursor_execute 记每条语句耗时，超 _SLOW_QUERY_MS 记 WARNING。
+    起点存 conn.info（连接级同步执行无并发交叉，池化复用安全）。
+    """
+
+    @event.listens_for(engine, "before_cursor_execute")
+    def _before(
+        conn: object, _cursor: object, _statement: str,
+        _parameters: object, _context: object, _executemany: bool,
+    ) -> None:
+        conn.info["_wp_query_started"] = monotonic()  # type: ignore[attr-defined]
+
+    @event.listens_for(engine, "after_cursor_execute")
+    def _after(
+        conn: object, _cursor: object, statement: str,
+        _parameters: object, _context: object, _executemany: bool,
+    ) -> None:
+        started = conn.info.pop("_wp_query_started", None)  # type: ignore[attr-defined]
+        if started is None:
+            return
+        elapsed_ms = int((monotonic() - started) * 1000)
+        if elapsed_ms >= _SLOW_QUERY_MS:
+            logger.warning(
+                "slow query: elapsed_ms=%d sql=%s",
+                elapsed_ms, statement[:160].replace("\n", " "),
+            )
+
+    return engine
+
+
 def make_session_factory(dsn: str) -> sessionmaker[Session]:
     """按显式 DSN 建 sessionmaker（存储适配器构造时注入，契约等价原 dsn 参数）。
 
@@ -57,7 +97,7 @@ def make_session_factory(dsn: str) -> sessionmaker[Session]:
     Returns:
         sessionmaker；expire_on_commit=False 使提交后字段仍可读（to_row 后再关闭）。
     """
-    engine = create_engine(sync_dsn(dsn), pool_pre_ping=True)
+    engine = _attach_pg_timing(create_engine(sync_dsn(dsn), pool_pre_ping=True))
     return sessionmaker(bind=engine, expire_on_commit=False)
 
 

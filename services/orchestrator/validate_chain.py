@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import replace
+from time import monotonic
 
 from packages.contracts.enums import GridSpec, ModelTier, ReasonCode, WidgetType
 from packages.contracts.types import JsonObject
@@ -138,6 +139,7 @@ def validate_chain(
     clarified_grid: GridSpec | None = None,
     clarification_reply: bool = False,  # R2（v1.8 复审）：澄清重入标记，跳过描述充分性
     child_task: bool = False,  # ADR-006：扇出子任务标记，跳过描述充分性（父任务已过校验）
+    intent_latency_ms: int = 0,  # 2026-11-29 收口：调用方实测的 0-LLM 意图归一耗时，进 routing 留证
 ) -> ValidationResult:
     """执行完整校验链，返回放行 / 挂起 / 拒绝结论。
 
@@ -192,7 +194,11 @@ def validate_chain(
     # 【A3/I14 修正】step0：L1 越界判定先于语义层——拒绝类必须先短路，
     # 否则短描述或无 grid 的越界请求会先拿到 INPUT_INVALID/SPEC_MISSING，
     # A3「非控件请求被拒」永不兑现。此路径零模型调用（embedder/classifier 未构造）。
-    if is_out_of_scope(description):
+    # 越界判定耗时实测（2026-11-29 收口）：进本路径 route_log 留证。
+    _oos_t0 = monotonic()
+    out_of_scope = is_out_of_scope(description)
+    oos_latency_ms = int((monotonic() - _oos_t0) * 1000)
+    if out_of_scope:
         # 与正常 guard 命中路径一致：构造 InputGuardHit + 写 guard_hit 留证，
         # 事件 hits 四字段齐全（§4.2 / I2 / I8），避免「guard 报命中但查不到留证」盲区。
         scope_hit = InputGuardHit(
@@ -226,7 +232,7 @@ def validate_chain(
                 RouteLayer.L1,
                 IntentCategory.OUT_OF_SCOPE.value,
                 None,
-                0,
+                oos_latency_ms,
                 INTENT_SAMPLES_VERSION,
                 trace_id,
             )
@@ -292,7 +298,7 @@ def validate_chain(
                     RouteLayer.L1,
                     ReasonCode.CLARIFICATION_REQUIRED.value,
                     None,
-                    0,
+                    intent_latency_ms,
                     INTENT_SAMPLES_VERSION,
                     trace_id,
                     None,
@@ -380,7 +386,7 @@ def validate_chain(
             RouteLayer.L1,
             intent,
             None,
-            0,
+            intent_latency_ms,
             INTENT_SAMPLES_VERSION,
             trace_id,
             None,
@@ -415,7 +421,7 @@ def validate_chain(
             "intent_normalized": intent,
             "route_layer": RouteLayer.L1.value,
             "similarity": None,
-            "latency_ms": 0,
+            "latency_ms": intent_latency_ms,
             "fallback_reason": None,
         },
     )

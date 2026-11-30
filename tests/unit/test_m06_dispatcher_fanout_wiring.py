@@ -279,6 +279,7 @@ def test_dispatcher_fans_out_without_planning_field():
     queue = ConsumableQueue()
     queue.enqueue({
         "session_id": sid, "user_id": "u1", "run_id": run_id,
+        "trace_id": "trace-fanout",
         "description": _S10_DESC, "grid": "", "attachment_ids": [],
     })
     store = FakeTaskStore()
@@ -302,6 +303,7 @@ def test_fanout_children_consume_to_fan_in_completed():
     queue = ConsumableQueue()
     queue.enqueue({
         "session_id": sid, "user_id": "u1", "run_id": run_id,
+        "trace_id": "trace-fanout",
         "description": _S10_DESC, "grid": "", "attachment_ids": [],
     })
     store = FakeTaskStore()
@@ -323,6 +325,7 @@ def test_plan_failure_falls_back_to_run_with_warning(caplog):
     queue = ConsumableQueue()
     queue.enqueue({
         "session_id": sid, "user_id": "u1", "run_id": run_id,
+        "trace_id": "trace-fanout",
         "description": _S10_DESC, "grid": "", "attachment_ids": [],
     })
     dispatcher = _make_dispatcher(queue, deps, svc, task_store=FakeTaskStore(),
@@ -343,6 +346,7 @@ def _enqueue_child(queue: ConsumableQueue, sid: str, run_id: str) -> None:
     """入队一条带 task_index/task_id 的扇出子任务（任务行由调用方落 task_store）。"""
     queue.enqueue({
         "session_id": sid, "user_id": "u1", "run_id": "child-run-1",
+        "trace_id": "trace-fanout",
         "description": "做一个时钟", "grid": "", "planning": "0",
         "task_id": "child-t1", "parent_run_id": run_id,
         "task_index": "1", "task_total": "1",
@@ -368,6 +372,7 @@ def test_stale_normal_task_dropped_on_terminal_session():
     queue = ConsumableQueue()
     queue.enqueue({
         "session_id": sid, "user_id": "u1", "run_id": run_id,
+        "trace_id": "trace-fanout",
         "description": "做一个时钟", "grid": "",
     })
     dispatcher = _make_dispatcher(queue, deps, svc, task_store=FakeTaskStore())
@@ -400,6 +405,7 @@ def test_normal_task_on_awaiting_session_dropped():
     queue = ConsumableQueue()
     queue.enqueue({
         "session_id": sid, "user_id": "u1", "run_id": run_id,
+        "trace_id": "trace-fanout",
         "description": "做一个时钟", "grid": "",
     })
     dispatcher = _make_dispatcher(queue, deps, svc, task_store=FakeTaskStore())

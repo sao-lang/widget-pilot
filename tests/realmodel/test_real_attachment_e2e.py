@@ -107,6 +107,8 @@ def _run_case_with_attachments(
     env["queue"].enqueue({
         "session_id": sid, "user_id": "u-real",
         "run_id": row.run_id or "",
+        # trace_id 必带（dispatcher KeyError fail-fast 口径，与生产入队点对齐）
+        "trace_id": f"trace-{__import__('uuid').uuid4().hex[:12]}",
         "description": text, "grid": grid or "",
         "attachment_ids": attachment_ids,
     })

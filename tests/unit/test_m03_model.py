@@ -65,6 +65,44 @@ def test_normalize_usage_anthropic_style():
     assert u.output_tokens == 12
 
 
+# ---- 缓存命中 token 归一（2026-11-29 接线：跨供应商字段提取）----
+def test_normalize_usage_deepseek_cache_hit():
+    u = normalize_usage({
+        "prompt_tokens": 100, "completion_tokens": 50,
+        "prompt_cache_hit_tokens": 64, "prompt_cache_miss_tokens": 36,
+    })
+    assert u.input_tokens == 100
+    assert u.cached_tokens == 64  # 命中数是 input 的子集
+
+
+def test_normalize_usage_openai_cached_tokens_details():
+    u = normalize_usage({
+        "prompt_tokens": 100, "completion_tokens": 50,
+        "prompt_tokens_details": {"cached_tokens": 80},
+    })
+    assert u.cached_tokens == 80
+
+
+def test_normalize_usage_generic_cached_tokens_key():
+    u = normalize_usage({
+        "input_tokens": 40, "output_tokens": 10, "cached_tokens": 12,
+    })
+    assert u.cached_tokens == 12
+
+
+def test_normalize_usage_no_cache_reported_defaults_zero():
+    u = normalize_usage({"prompt_tokens": 100, "completion_tokens": 50})
+    assert u.cached_tokens == 0  # 供应商未上报 → 诚实缺省，不编造
+
+
+def test_normalize_usage_cache_details_non_dict_ignored():
+    u = normalize_usage({
+        "prompt_tokens": 100, "completion_tokens": 50,
+        "prompt_tokens_details": "bogus",
+    })
+    assert u.cached_tokens == 0
+
+
 # ---- SSE 分帧 + 半帧缓存 ----
 def test_sse_parse_single_frame():
     buf = StreamBuffer()

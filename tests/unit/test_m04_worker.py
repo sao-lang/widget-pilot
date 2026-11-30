@@ -72,6 +72,7 @@ class TestWorkerScan:
             "session_id": "sess-run-a",
             "user_id": "u-owner",
             "run_id": "run-a",
+            "trace_id": tasks[0]["trace_id"],  # 恢复侧新生成，非确定值
             "description": "",
             "resume": "1",  # M5（v1.8）：恢复任务标记，dispatcher 据此跳过校验链
         }

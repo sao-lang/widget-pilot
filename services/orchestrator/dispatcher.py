@@ -26,7 +26,6 @@ import logging
 from collections.abc import Callable
 from dataclasses import replace
 from typing import Final
-from uuid import uuid4
 
 from packages.agent_core.injection import Deps
 from packages.agent_core.loop.run import run, run_trace_context
@@ -63,6 +62,7 @@ from services.orchestrator.dispatch.fields import (
     _FIELD_TARGET_TASK,
     _FIELD_TASK_ID,
     _FIELD_TASK_INDEX,
+    _FIELD_TRACE,
     _FIELD_USER,
     _MAX_RETRY,
     TASK_QUEUE_KEY,
@@ -248,8 +248,10 @@ class Dispatcher:
         # M17-M20 拷问修复（2026-11-26）：任务级全链路 trace——意图/护栏校验
         # （guard/routing 事件）与 run() 内 CALL_MODEL/TERMINAL span 共用同一
         # trace_id（run() 复用已设上下文），trace 平台才能聚合到意图阶段。
+        # 2026-11-29 透传收口：trace_id 由 HTTP/扇出/恢复生产者随任务下传，
+        # 此处直接读取——缺失即 KeyError fail-fast，不再本地补生成（不兼容旧载荷）。
         _tok_trace = run_trace_context.set(
-            (session_id, run_id, f"trace-{uuid4().hex[:12]}")
+            (session_id, run_id, task_str(task[_FIELD_TRACE]))
         )
         try:
             # §4.2-A：任务处理体独立成方法——其内部任何提前返回都落入下方

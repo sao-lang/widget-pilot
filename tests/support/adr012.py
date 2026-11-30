@@ -12,9 +12,11 @@ class FakeBranchAudit:
     def __init__(self) -> None:
         self.entries: list[dict[str, str]] = []
 
-    def record(self, action: str, user_id: str, task_id: str, detail: str = "") -> None:
+    def record(self, action: str, user_id: str, task_id: str, detail: str = "",
+               trace_id: str = "") -> None:
         self.entries.append(
-            {"action": action, "user_id": user_id, "task_id": task_id, "detail": detail}
+            {"action": action, "user_id": user_id, "task_id": task_id, "detail": detail,
+             "trace_id": trace_id}
         )
 
 

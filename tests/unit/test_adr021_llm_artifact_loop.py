@@ -109,7 +109,8 @@ def _setup(description: str, model_content: str):
         def consume(self, batch: int) -> list[dict[str, str]]:
             return [{
                 "session_id": row.id, "user_id": "u1",
-                "run_id": submitted.run_id or "", "description": description,
+                "run_id": submitted.run_id or "", "trace_id": "trace-adr021",
+                "description": description,
             }]
 
         def ack(self, task: object) -> None:

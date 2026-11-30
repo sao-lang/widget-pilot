@@ -18,13 +18,14 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Final, cast
 
 if TYPE_CHECKING:
+    from packages.agent_core.model.providers.registry import NoticeSink
     from services.orchestrator.cost.ports import CostLedgerPort
 
 import redis
 from sqlalchemy import select
 
 from packages.agent_core.errors import CoreError
-from packages.agent_core.injection import Deps
+from packages.agent_core.injection import Deps, EventBus, SeqAllocator
 from packages.agent_core.model import provider as model_provider
 from packages.agent_core.types import CheckpointNode, Message, ModelOutput, State
 from packages.contracts.types import JsonObject
@@ -233,8 +234,15 @@ class _EnvModelGateway:
 
         Returns:
             归一化后的 ModelOutput（usage 跨供应商对齐）。
+            B3（contract f76a7264-breakpoint-fixes）：回填 provider/latency_ms——
+            分档 RegistryGateway 已回填，本兼容入口此前漏改导致 CALL_MODEL span
+            的 provider=""、latency_ms=0（可观测收口半截）。
         """
-        return model_provider.complete(
+        import time as _time
+        from dataclasses import replace as _dc_replace
+
+        started = _time.monotonic()
+        out = model_provider.complete(
             messages,
             tier=tier,
             stream=stream,
@@ -242,6 +250,8 @@ class _EnvModelGateway:
             api_key=self._api_key,
             model=self._model,
         )
+        latency_ms = int((_time.monotonic() - started) * 1000)
+        return _dc_replace(out, provider=self._model, latency_ms=latency_ms)
 
 
 def build_checkpoint_store(dsn: str, redis_url: str) -> ProdCheckpointStore:
@@ -255,6 +265,61 @@ def build_checkpoint_store(dsn: str, redis_url: str) -> ProdCheckpointStore:
         满足 M03 全部约定的生产 checkpoint 存储。
     """
     return ProdCheckpointStore(dsn, RedisObjectStore(redis_url))
+
+
+def make_provider_fallback_notice_sink(
+    bus: EventBus,
+    seq_allocator: SeqAllocator,
+) -> NoticeSink:
+    """降级 notice 事件通道生产绑定（2026-11-29 缺口收口，原 deps.py 登记）。
+
+    会话上下文来自 ``request_context.session_id_var``（dispatcher.process_one
+    入口 set、finally reset——网关在 run() 内被调用，与任务同线程同上下文树）。
+    无会话上下文（启动期探测/链外调用）时只依赖网关自身日志，不发事件。
+
+    notice 发射 fail-open：发射失败只记日志，绝不影响降级决策与任务主流程
+    （与 worker._emit_breaker_notice 同口径）。
+
+    Args:
+        bus: 生产事件总线（PG history 双写 + Redis Stream，build_deps 已装配）。
+        seq_allocator: 统一 seq 域分配器（与 run 内核同一实例，防 seq 分叉）。
+
+    Returns:
+        registry.NoticeSink 形态的回调 ``(message, code, from_provider, to_provider)``。
+    """
+    import logging
+
+    logger = logging.getLogger(__name__)
+
+    def sink(message: str, code: str, from_provider: str, to_provider: str) -> None:
+        from services.orchestrator.request_context import session_id_var
+
+        session_id = session_id_var.get()
+        if not session_id:
+            logger.warning(
+                "provider fallback (no session context, log only): %s -> %s (%s)",
+                from_provider, to_provider, code,
+            )
+            return
+        try:
+            from services.orchestrator.tasks.events import TypedEventEmitter
+
+            TypedEventEmitter(bus, seq_allocator, session_id, "").emit(
+                "notice",
+                {
+                    "notice": code,
+                    "message": message,
+                    "from_provider": from_provider,
+                    "to_provider": to_provider,
+                },
+            )
+        except Exception as exc:  # noqa: BLE001 - notice 失败不影响降级决策
+            logger.warning(
+                "provider fallback notice emit failed: session=%s err=%s",
+                session_id, exc,
+            )
+
+    return sink
 
 
 def build_deps(
@@ -293,13 +358,16 @@ def build_deps(
     seq_allocator = _Alloc(redis_url)
     # M20 分档网关（2026-11-26）：优先 model_providers.yaml（resolve(tier) →
     # fallback 链）；未配置回落 env 三件套单 provider 兼容入口；两者皆无 fail-fast。
-    # notice_sink 暂不绑定：降级 notice 事件需要会话上下文（session_id/run_id），
-    # 网关层无该上下文，等真实供应商演练时与 M04 通道联调（缺口登记）。
+    # notice_sink 生产绑定（2026-11-29 缺口收口）：降级 notice 经会话事件通道
+    # 下发（session_id 从 request_context 读；无会话上下文只记日志，fail-open）。
     providers_path = os.getenv(_ENV_MODEL_PROVIDERS, "")
     if providers_path:
         from packages.agent_core.model.providers.registry import build_registry_gateway
 
-        gateway = build_registry_gateway(providers_path)
+        gateway = build_registry_gateway(
+            providers_path,
+            notice_sink=make_provider_fallback_notice_sink(bus, seq_allocator),
+        )
     else:
         endpoint = os.getenv(_ENV_MODEL_ENDPOINT, "")
         api_key = os.getenv(_ENV_MODEL_KEY, "")
@@ -311,17 +379,10 @@ def build_deps(
                 "拒绝静默降级为 fake（生产必须真实调用 LLM）"
             )
         gateway = _EnvModelGateway(endpoint, api_key, model)
-    # §5.2-2 prompt 响应缓存：run 内确定性重放（PEL 重投/replay）命中缓存省
-    # 全价重调；键含 run_id——用户重试新 run 真实重掷不失效（ADR-009 v0.3）。
-    from typing import cast as _cast
-
-    import redis as _redis
-
-    from services.orchestrator.model_cache import CachedModelGateway, CacheStore
-
-    gateway = CachedModelGateway(
-        gateway, _cast(CacheStore, _redis.from_url(redis_url)),
-    )
+    # B1（contract f76a7264-breakpoint-fixes）：此处不再全量包 CachedModelGateway。
+    # ADR-025 口径"只包规划端口（plan/意图级联）"——缓存视图由 worker._cached_model()
+    # 单层提供（WIDGETPILOT_PLAN_CACHE=off 门控在该处生效）；此前 deps 无条件
+    # 全量包装 = 双层冗余 + 门控失效 + 生成主循环靠 stream=True 侥幸旁路。
     # ADR-003 / Q2 + ADR-014：composition root 单次注册全部能力（首批 + 14 个
     # 媒体工具）并冻结；视觉理解复用同一 ModelGateway（Q9）。已冻结时跳过。
     from packages.agent_core.tools.registry import is_frozen

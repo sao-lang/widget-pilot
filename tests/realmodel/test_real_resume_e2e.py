@@ -70,6 +70,8 @@ def _submit_and_consume(
     task = {
         "session_id": sid, "user_id": "u-real",
         "run_id": run_id,
+        # trace_id 必带（dispatcher KeyError fail-fast 口径，与生产入队点对齐）
+        "trace_id": f"trace-{__import__('uuid').uuid4().hex[:12]}",
         "description": text, "grid": "",
         "attachment_ids": [],
     }

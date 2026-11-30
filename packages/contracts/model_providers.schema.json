@@ -245,6 +245,16 @@
           "title": "Max Concurrency",
           "type": "integer"
         },
+        "prompt_caching": {
+          "default": "none",
+          "enum": [
+            "auto",
+            "explicit",
+            "none"
+          ],
+          "title": "Prompt Caching",
+          "type": "string"
+        },
         "models": {
           "additionalProperties": {
             "$ref": "#/$defs/ModelEntry"

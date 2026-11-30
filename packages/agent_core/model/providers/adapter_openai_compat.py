@@ -91,13 +91,15 @@ class OpenAICompatAdapter:
 
         json_mode=prompt_only：本 adapter 从不发送 response_format，JSON 输出走
         prompt-first + 校验回边（M03 §11.5 语义）；vision=True 指 transport 支持
-        多模态 content parts，单模型是否支持视觉以能力矩阵为准（resolve 门禁）。
+        多模态 content parts，单模型是否支持视觉以能力矩阵为准（resolve 门禁）；
+        prompt_caching 随 provider 配置声明（2026-11-29 接线：不再是硬编码 none），
+        per-model 门禁仍以 capability_matrix 为准。
         """
         return ProviderCapabilities(
             wire_api=self._config.wire_api,
             json_mode="prompt_only",
             vision=True,
-            prompt_caching="none",
+            prompt_caching=self._config.prompt_caching,
         )
 
 

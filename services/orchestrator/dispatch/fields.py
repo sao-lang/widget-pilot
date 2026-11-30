@@ -23,6 +23,11 @@ _GROUP: Final[str] = "orchestrator"
 _CONSUMER: Final[str] = "worker-1"
 _FIELD_SESSION: Final[str] = "session_id"
 _FIELD_RUN: Final[str] = "run_id"
+_FIELD_TRACE: Final[str] = "trace_id"
+"""任务级全链路 trace id（2026-11-29 透传收口）：HTTP 提交/扇出/恢复三类生产者
+必须携带（HTTP 侧生成、扇出继承父任务、恢复侧新生成），dispatcher 直接读并设
+run_trace_context——意图/护栏/模型/终态全部事件与 span 聚合到同一条 trace，
+"从用户输入到响应"的第一段不再断链。缺失即 KeyError fail-fast，不做兼容回退。"""
 _FIELD_DESC: Final[str] = "description"
 _FIELD_GRID: Final[str] = "grid"
 _FIELD_ATTACHMENTS: Final[str] = "attachment_ids"

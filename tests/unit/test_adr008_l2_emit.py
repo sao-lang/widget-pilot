@@ -64,6 +64,7 @@ def test_dispatcher_calls_reasoning_sink_factory(monkeypatch: pytest.MonkeyPatch
             self.sent = False
             return [{
                 "session_id": self.session_id, "user_id": "u1", "run_id": "r-l2",
+                "trace_id": "trace-l2",
                 "description": "做一个日历", "grid": "4x4",
             }]
 

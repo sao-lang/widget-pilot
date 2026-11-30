@@ -24,6 +24,7 @@ from services.orchestrator.dispatch.fields import (
     _FIELD_TASK_ID,
     _FIELD_TASK_INDEX,
     _FIELD_TASK_TOTAL,
+    _FIELD_TRACE,
     _FIELD_USER,
     Task,
     task_str,
@@ -210,6 +211,9 @@ class FanoutPlanner:
                     _FIELD_SESSION: session_id,
                     _FIELD_USER: user_id,
                     _FIELD_RUN: child_run,
+                    # 子任务继承父任务 trace_id：扇出链路全部 span/事件聚合到
+                    # 同一条 trace（Coordinator fan-in 归因依赖此同源）。
+                    _FIELD_TRACE: task_str(task.get(_FIELD_TRACE)),
                     _FIELD_TASK_ID: t.task_id,
                     _FIELD_PARENT_RUN: run_id,
                     _FIELD_TASK_INDEX: str(t.task_index),

@@ -248,12 +248,15 @@ class PgBranchAudit:
     def __init__(self, ledger: AuditLedgerPort) -> None:
         self._ledger = ledger
 
-    def record(self, action: str, user_id: str, task_id: str, detail: str = "") -> None:
+    def record(self, action: str, user_id: str, task_id: str, detail: str = "",
+               trace_id: str = "") -> None:
         self._ledger.append(
             user_id=user_id,
             session_id=task_id,
             action=action,
             decision="OK",
             payload={"task_id": task_id, "detail": detail},
-            trace_id=task_id,
+            # C3（contract f76a7264-breakpoint-fixes）：优先真实 trace_id；
+            # 未传时回落 task_id 兼容既有调用（trace 维度失真已在 fork 路径修复）。
+            trace_id=trace_id or task_id,
         )

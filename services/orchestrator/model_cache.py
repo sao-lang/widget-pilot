@@ -16,6 +16,7 @@ from typing import Final, Protocol, cast
 from packages.agent_core.injection import ModelGateway
 from packages.agent_core.types import Message, ModelOutput, Usage
 from packages.contracts.enums import ModelTier
+from services.orchestrator.op_timing import slow_redis_op
 
 logger = logging.getLogger(__name__)
 
@@ -73,7 +74,8 @@ class CachedModelGateway:
             run_id = str(ctx[1])
         key = response_cache_key(run_id, messages, tier)
         try:
-            cached = self._store.get(key)
+            with slow_redis_op("model_cache.get", run_id=run_id, tier=tier):
+                cached = self._store.get(key)
         except Exception as exc:  # noqa: BLE001 - 缓存读故障 fail-open 直连
             logger.warning("response cache get failed; bypass: %s", exc)
             cached = None
@@ -87,21 +89,24 @@ class CachedModelGateway:
                     finish_reason=str(doc.get("finish_reason", "stop")),
                     tier=cast(ModelTier, _tier_from(doc.get("tier", tier))),
                     raw=doc.get("raw", {}) if isinstance(doc.get("raw"), dict) else {},
+                    provider=str(doc.get("provider", "")),
                 )
             except (ValueError, TypeError, KeyError) as exc:
                 logger.warning("response cache decode failed; bypass: %s", exc)
         out = self._inner.complete(messages, tier, stream=False)
         try:
-            self._store.setex(key, self._ttl_s, json.dumps({
-                "content": out.content,
-                "usage": {
-                    "input_tokens": out.usage.input_tokens,
-                    "output_tokens": out.usage.output_tokens,
-                },
-                "finish_reason": out.finish_reason,
-                "tier": out.tier.value if hasattr(out.tier, "value") else str(out.tier),
-                "raw": out.raw,
-            }, ensure_ascii=False, default=str))
+            with slow_redis_op("model_cache.set", run_id=run_id, tier=tier):
+                self._store.setex(key, self._ttl_s, json.dumps({
+                    "content": out.content,
+                    "usage": {
+                        "input_tokens": out.usage.input_tokens,
+                        "output_tokens": out.usage.output_tokens,
+                    },
+                    "finish_reason": out.finish_reason,
+                    "tier": out.tier.value if hasattr(out.tier, "value") else str(out.tier),
+                    "raw": out.raw,
+                    "provider": out.provider,
+                }, ensure_ascii=False, default=str))
         except Exception as exc:  # noqa: BLE001 - 缓存写故障不影响主链
             logger.warning("response cache set failed; continue: %s", exc)
         return out

@@ -408,6 +408,10 @@ def run(session_id: str, run_id: str, user_input: Input | str, deps: Deps, cost_
                 model_span.set_attribute(
                     "tokens", out.usage.input_tokens + out.usage.output_tokens
                 )
+                # 供应商/耗时进 span（2026-11-29 可观测收口）：瀑布图每行
+                # CALL_MODEL 可见"哪家供应商、耗时多少"，不再只有 token 数。
+                model_span.set_attribute("provider", out.provider)
+                model_span.set_attribute("latency_ms", out.latency_ms)
             elif decision.kind == DecisionKind.LOAD_CAPABILITY:
                 # ADR-003：① 过闸门（B2）② 执行/加载（FR-4）③ 失败转自纠正（B3）
                 # ④ L1/L2 均计 token（B4）⑤ 结果落对象存储、ref 不内联（B5）

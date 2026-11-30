@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+from packages.agent_core.errors import CoreError
 from packages.agent_core.types import Candidate
 from services.control_plane.audit.ledger import AuditLedgerPort
 from services.retriever.domain import (
@@ -65,19 +66,35 @@ class RetrievalService:
         """硬过滤（PG）→ 融合 → 重排 → 裁剪 → 快照 → 读回真实摘要文本。
 
         rerank 端口透传给检索核心（contract f76a7264：修复注入未消费的闲置接线）。
+        C5（contract f76a7264-breakpoint-fixes）：检索是增强槽（ADR-003 渐进披露、
+        A17 无结果不编造）——端点 infra 故障（embedding/rerank/对象存储网络类）
+        降级为 degraded 空结果 + 审计留证，不上抛炸生成（否则一次 /rerank 抖动 =
+        任务 PEL 重投死循环）；business 类（契约违例）仍上抛，该炸就炸。
         """
-        candidates = self._store.candidates(query)
-        result = search_in_memory(
-            query, candidates,
-            vector_available=self._vector_available,
-            rerank_port=self._rerank,
-        )
-        self.last_snapshot = result.retrieval_snapshot
-        # B6：把引用的摘要文本读回（真实片段），不把对象 key 当证据注入 prompt。
-        chunks = tuple(
-            type(c)(c.chunk_ref, self._summary_text(c.text), c.token_count)
-            for c in result.chunks
-        )
+        try:
+            candidates = self._store.candidates(query)
+            result = search_in_memory(
+                query, candidates,
+                vector_available=self._vector_available,
+                rerank_port=self._rerank,
+            )
+            self.last_snapshot = result.retrieval_snapshot
+            # B6：把引用的摘要文本读回（真实片段），不把对象 key 当证据注入 prompt。
+            chunks = tuple(
+                type(c)(c.chunk_ref, self._summary_text(c.text), c.token_count)
+                for c in result.chunks
+            )
+        except CoreError as exc:
+            if not exc.retryable:
+                raise
+            self._audit.append(
+                "", "", "RETRIEVAL_DEGRADED", "DEGRADED",
+                {"code": exc.code, "reason": exc.message[:200]}, "",
+            )
+            return RetrievalResult(
+                chunks=(), retrieval_snapshot="", citations=(),
+                empty=True, degraded=True, cache_hit=False,
+            )
         return RetrievalResult(
             chunks, result.retrieval_snapshot, result.citations,
             result.empty, result.degraded, result.cache_hit,

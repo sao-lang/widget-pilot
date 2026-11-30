@@ -17,6 +17,7 @@ import logging
 from collections.abc import Callable
 from datetime import UTC, datetime
 from enum import Enum
+from time import monotonic
 from typing import Final
 
 import redis
@@ -33,6 +34,7 @@ from services.control_plane.sessions.history import (
 )
 from services.guardrails.ports import Embedder, IntentClassifier, IntentGateway
 from services.guardrails.types import AttachmentView, EventPayload, ValidationResult
+from services.orchestrator.op_timing import slow_redis_op
 from services.orchestrator.tasks.events import RedisSeqAllocator
 from services.orchestrator.validate_chain import validate_chain
 
@@ -160,19 +162,20 @@ def _make_event_sink(
                 )
             )
         key = f"{_KEY_CHECKPOINT}:events:{session_id}"
-        client.xadd(
-            key,
-            {
-                "data": json.dumps(
-                    {
-                        "seq": event.seq,
-                        "kind": event.kind,
-                        "payload": event.payload,
-                    },
-                    default=str,
-                )
-            },
-        )
+        with slow_redis_op("guardrail.emit", session_id=session_id, kind=payload.kind):
+            client.xadd(
+                key,
+                {
+                    "data": json.dumps(
+                        {
+                            "seq": event.seq,
+                            "kind": event.kind,
+                            "payload": event.payload,
+                        },
+                        default=str,
+                    )
+                },
+            )
 
     return sink
 
@@ -291,7 +294,11 @@ def build_validator(
         from services.guardrails.intent_cascade import _l1_rule_intent
         from services.guardrails.types import IntentCategory
 
+        # routing 留证 latency 实测（2026-11-29 收口，原写死 0）：本次 0-LLM
+        # 意图归一的真实耗时，随 validate_chain 进 routing 事件与 route_log。
+        _t0 = monotonic()
         l1_intent = _l1_rule_intent(description) or IntentCategory.WIDGET_GENERATION
+        intent_latency_ms = int((monotonic() - _t0) * 1000)
         # R2（复审）：澄清重入标记透传——grid_confirmed 由此决定，不依赖 grid 解析成功。
         clarification_reply = str(fields.get("clarification_reply", "")) == "1"
         # ADR-006：扇出子任务标记透传（子任务描述是规划片段，跳过充分性复检）。
@@ -317,6 +324,7 @@ def build_validator(
                 grid=grid,
                 attachments=attachments,
                 intent=l1_intent.value,
+                intent_latency_ms=intent_latency_ms,
                 budget_left=_DEFAULT_BUDGET_LEFT,  # M11 未接：宽裕默认，不误拒
                 clarified_grid=clarified_grid,
                 clarification_reply=clarification_reply,

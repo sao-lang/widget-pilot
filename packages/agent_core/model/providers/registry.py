@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable
 
 from packages.agent_core.errors import CoreError
@@ -169,7 +170,19 @@ class ProviderRegistryGateway:
                 stream=stream,
             )
             try:
+                _t0 = time.monotonic()
                 out = adapter.complete(req)
+                latency_ms = int((time.monotonic() - _t0) * 1000)
+                # 供应商名/耗时回填（2026-11-29 可观测收口）：正常调用也可见走了
+                # 哪家供应商、花了多久（此前仅降级 notice 才露 provider 名）。
+                out.provider = pname
+                out.latency_ms = latency_ms
+                logger.info(
+                    "model call: provider=%s model=%s latency_ms=%d in=%d out=%d cached=%d",
+                    pname, model_id, latency_ms,
+                    out.usage.input_tokens, out.usage.output_tokens,
+                    out.usage.cached_tokens,
+                )
             except CoreError as exc:
                 # §3.4 C：只有基础设施故障（retryable）才沿链降级；业务/配置错误
                 # （retryable=False，如密钥缺失 CONTRACT_MISMATCH）立即上抛，
@@ -188,6 +201,13 @@ class ProviderRegistryGateway:
                 self._emit_notice(
                     "provider fallback engaged", "PROVIDER_FALLBACK",
                     primary_provider, pname,
+                )
+            if capability.prompt_caching != "none" and out.usage.cached_tokens:
+                # 缓存命中可观测（2026-11-29 接线）：供应商声明支持且 usage 回报
+                # 命中数时记日志；分账口径仍用全量 input_tokens（命中折扣计价归 M11）。
+                logger.info(
+                    "prompt cache hit: model=%s cached=%d/%d input tokens",
+                    model_id, out.usage.cached_tokens, out.usage.input_tokens,
                 )
             return out
         # 流程 C step3：链耗尽 → MODEL_ERROR（上报 M11 由编排层既有语义承担）
