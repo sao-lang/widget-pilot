@@ -62,9 +62,16 @@ class RetrievalService:
         """最近一次检索的 retrieval_snapshot（供装配层回灌复现指纹，C3/B4）。"""
 
     def search(self, query: RetrievalQuery) -> RetrievalResult:
-        """硬过滤（PG）→ 融合 → 裁剪 → 快照 → 读回真实摘要文本。"""
+        """硬过滤（PG）→ 融合 → 重排 → 裁剪 → 快照 → 读回真实摘要文本。
+
+        rerank 端口透传给检索核心（contract f76a7264：修复注入未消费的闲置接线）。
+        """
         candidates = self._store.candidates(query)
-        result = search_in_memory(query, candidates, vector_available=self._vector_available)
+        result = search_in_memory(
+            query, candidates,
+            vector_available=self._vector_available,
+            rerank_port=self._rerank,
+        )
         self.last_snapshot = result.retrieval_snapshot
         # B6：把引用的摘要文本读回（真实片段），不把对象 key 当证据注入 prompt。
         chunks = tuple(

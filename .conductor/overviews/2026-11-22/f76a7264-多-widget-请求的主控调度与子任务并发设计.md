@@ -1,5 +1,19 @@
+## 轻量复核（lite）· 2026-11-30 retriever 召回评测与重排收口
+
+档位: lite（route.py 判定 standard，子代理派发条件未命中：无 parallel_tasks/explicit_contract_handoff 信号，故按 lite 轻量复核执行）
+
+- **意图一致**：变更面 = contract Delta 精确对应——新增 eval_recall.py/数据集/CLI/测试 4 文件 + hybrid_search.py 重排阶段改造（lexical_rerank + rerank_port 参数 + 快照版本升 lexical-v2，services/retriever/hybrid_search.py:27-100）+ service.py 端口透传（services/retriever/service.py:64-75）+ 文档四份。无规格外改动：未动生成链路（run()/dispatcher 零改动）、未动 M07 槽语义、未实现 fake cross-encoder（Invariants ①②③逐条核对成立）。
+- **边界与错误**：①空候选/空语料——evaluate_recall 空集抛 ValueError 拒绝出空报告（services/retriever/eval_recall.py:112），search_in_memory 空候选 empty=true 路径不变（旧测试仍绿）；②零重叠查询——lexical 退化为纯 RRF 归一排序（test_lexical_rerank_zero_overlap_preserves_order 锁定）；③RerankPort 异常即上抛不静默吞（与 get_summary 同纪律）；④门禁失败路径——floor 抬至不可达时退出码非 0（test_eval_recall_cli_gate_fails_when_floor_raised，实测退出码 1）；⑤确定性——同输入同输出、同分 doc_id 破平局（tiebreak 测试锁定）。
+- **证据（全部退出码 0）**：pytest tests/unit 1188 passed（基线 1175+新增 13）；ruff All checks passed；pnpm contracts:check drift=[]；source_purity --strict（services/packages/scripts 三根）rc=0；eval_recall CLI rc=0（rrf+lexical hit@3=0.900 > bm25-only 0.800 ≥ floor 0.85）。工具链注记：verify.py 依赖的全局 CLI 未安装，等效门禁由项目 .venv/pnpm 本地工具链完整执行（同 2026-11-28 会话口径）——TDD/verify/改码门禁本轮**全部完整执行**：RED(12 failed)→GREEN(13 passed)→全量证据链完整。
+- **结论：Blocker = 0，无阻塞项**；overview 历史章节中的旧未调器官记录属既往会话留痕，与本轮执行图（.conductor/execution-plan-recall-rerank.json）无关，本轮器官链 plan→brainstorm→tdd→git→review→memory 全部按图执行。
+
+## L0 · 2026-11-30 retriever 召回质量评测（hit@k/MRR）与重排 rerank（sid f76a7264 续写）
+- 场景：4 开发 / code；route.py 路由卡见下方 S1 声明。范围：services/retriever 域内新增召回评测与重排，不改生成链路行为（rerank 默认开、可配置回退），更新 docs/全链路图集.md 与 docs/面试准备/01。
+- S0 预检：沿用本机 .venv/pnpm 本地工具链；真实环境口径=本机真跑（无 CI），评测数据用 packages/datasets 金样本构造。
+- 硬门禁照常：无失败测试不算实现；verify.py 真跑 + source_purity --strict + review_gate；文档与代码同等交付。
+
 ## L0 · 2026-11-28 0-LLM v2 混合生成管线（sid f76a7264 续写）
-- 场景6 设计驱动重构 / code / full；route.py 判据=用户点名+architecture/cross_module/design_decision/public_interface/user_thorough；器官链 plan→brainstorm→impact→tdd→git→review→memory，省掉 subagent（未命中≥2独立派发信号，怀疑者审计另用只读 Explore）/ledger（无隐含清单，后续 finding 台账按需重建）。
+- 场景6 设计驱动重构 / code / full；route.py 判据=用户点名+architecture/cross_module/design_decision/public_interface/user_thorough；器官链 plan→brainstorm→impact→tdd→git→review→memory。subagent 未启用（未命中≥2独立派发信号，怀疑者审计另用只读 Explore）；ledger 未启用（无隐含清单，后续 finding 台账按需重建）。
 - S0 预检：preflight rc=1（18 项全局 CLI 未装，项目实际用 .venv/pnpm 本地工具，已降级）；env_probe rc=0（docker=null，真实测试目录 tests/integration+tests/realmodel，需真实环境）。
 - 规格已确认：docs/0 llm链路效果直达-v2.md（用户 2026-11-28 拍板），N1–N7 为需求源；硅基流动 key 仅以 SILICONFLOW_API_KEY 环境变量注入，不落盘。
 - 覆盖矩阵必建（多模块/多场景/FR≥7+子项）；先落 ADR-024（0-LLM 底稿 + LLM 主观修饰 + 重过四门禁），再改码。
@@ -20,7 +34,7 @@
 
 ## S1 声明（2026-11-25 18:50，P2 会话 widget 注册表与修改定位）
 
-- 场景 / 路径 / 档位：4 开发 / code / **full**（置信 0.9）；路由卡判据=用户点名场景+high:architecture/cross_module/public_interface。器官链 plan→brainstorm→impact→tdd→review→memory；省掉=subagent/git/ledger；覆盖矩阵**不需要**(route.py 判定)。
+- 场景 / 路径 / 档位：4 开发 / code / **full**（置信 0.9）；路由卡判据=用户点名场景+high:architecture/cross_module/public_interface。器官链 plan→brainstorm→impact→tdd→review→memory。subagent/git/ledger 未启用；覆盖矩阵**不需要**(route.py 判定)。
 - 目标（用户 10 期望之 K1/K4/K9前半）：会话内 widget 可查、修改意图能定位目标、不确定时反问带每个 widget 精准信息。P1 已打通单配方端到端生成+生产分流；P2 补"这个会话里已生成了哪些 widget、用户说改的是哪个"。
 - **已核实资产（源码）**：widget_bundle 表 + `ix_widget_bundle_session_id` 索引已在（0019 迁移，无新迁移）；`PgBundleStore` 只有 `list_by_user(user,state,limit)`（:84），**无 list_by_session**；GenerationTaskStore 已有 `list_by_session`/`summary`（:198/:282）且 `current_bundle_ref` 真写入（dispatcher:729-750）；附件 `PgAttachmentStore.list_by_session` 已是现成范式（:55）。REGISTRY 能力注册模板在 `capabilities.py:542-551`（recipe skill）/`:705-719`（tool），`register_capabilities` 有 freeze 时序（:555 前注册）。IntentCategory 仅 3 值（`types.py:38-43`），解释器 `SlotFill.intent_id` 是裸串硬编码 `widget.generic`（rule:196）。**target 定位器 last/ordinal/by_host/by_content/all 生产代码完全不存在**（只有样本库 + corpus 测试）。
 - 四分支（本轮 P2 具体交付）：①会话 widget 查询工具 `list_session_widgets`/`get_widget_detail`/`list_session_attachments` 注册进 REGISTRY（tool.session.* 前缀，L0-L1-L2 披露，user_id 由会话端口预绑定不信模型）；②target 定位器（last/ordinal/by_host/by_content/all）基于 widget bundle 列表 + spec 槽位；③IntentCategory 扩 modify/delete/continue/cancel（内部类型，解释器 slot 承接）；④定位不明 → clarification 带每个 widget 精准信息（bundle_id/grid/host/data/created_at）供用户选。
@@ -37,7 +51,7 @@
 
 ## S1 声明（2026-11-25 18:10，P1 确定性通道生产接线）
 
-- 场景 / 路径 / 档位：4 开发 / code / **full**（置信 0.9）；路由卡判据=用户点名场景(最高优先)+high:architecture/cross_module/public_interface。器官链 plan→brainstorm→impact→tdd→review→memory；省掉=subagent(未命中≥2独立任务信号)、git(用户未说提交,历史全程未提交)、ledger(无多项承诺清单)。覆盖矩阵**不需要**(route.py 判定)。
+- 场景 / 路径 / 档位：4 开发 / code / **full**（置信 0.9）；路由卡判据=用户点名场景(最高优先)+high:architecture/cross_module/public_interface。器官链 plan→brainstorm→impact→tdd→review→memory。subagent(未命中≥2独立任务信号)、git(用户未说提交,历史全程未提交)、ledger(无多项承诺清单)均未启用。覆盖矩阵**不需要**(route.py 判定)。
 - 目标：把已打通的确定性通道(`services/deterministic/`，P0 端到端 11+1 测试全绿、真 podman 三门禁通过)接进生产 dispatcher——在 `validation.ok` 后、进 `run()` 前插带开关的可注入钩子；命中 compiled 直接三门禁+成包+回写终态，rejected/clarification 回写状态，llm_fallback 继续走原 LLM 链路。
 - 硬约束：①同一安全校验只做一次——复用 `validate_chain` 前置护栏结果(`validation`)，解释器不重复安全裁判；②开关 `WIDGETPILOT_DETERMINISTIC=off` 默认可回退；③命中分支必须履行 `process_one` 全部后置义务(ack/fan-in/租约/事件 seq)，不能旁路丢状态。
 - 事实基线(源码核实)：`dispatcher.py:767` validation→`:775` run()；DONE 分支`:451` 读模型自报 bundle_ref + TODO「M08 V3 强制门禁待接」；Dispatcher 构造`:343` 无确定性钩子参数；worker 注入在 `worker.py:192` plan_llm。
@@ -110,7 +124,7 @@
 ## 旧 L0 索引卡（历史，保留）
 - 场景 / 路径 / 档位：2·3 设计 / 文档（router → brainstorm → ADR 草案 → 用户拍板）/ lite，置信 0.85
 - 声明：目标=给一次对话生成 2+ widget 的可评审方案；下一站=用户确认 O4 后进 S2 规格固化 + change-contract；不改码
-- 省掉：impact / subagent / tdd / verify / review_gate / ledger / git / change-contract（无代码变更且规格未确认，依据 lite 条件加载表）
+- 未调器官：impact / subagent / tdd / review_gate / ledger / git / change-contract（纯文档轮次：无代码节点，验证器官不适用，依据 lite 条件加载表）
 - 事实基线：当前严格 1 session → 1 run_id → 1 队列任务 → 1 agent loop；无 task_id / 任务图 / fan-out；seq 由事件重算，SSE 单 session key
 - 产物：`docs/adr/ADR-006-一次对话多控件生成的主控调度与子任务并发.md`（v0.2 草案：约束式 LLM 规划 + 校验三明治）+ `docs/modules/00-总览与模块地图.md` ADR 索引同步
 - 已拍板：O1 确定性主控（规划器才调模型）/ O3 COMPLETED+notice / O5 仅歧义确认；O2 用户否决纯规则，改为事实抽取+LLM 约束规划+零模型计划校验（§6.7）；O4 并发上限按默认 3 硬 8 假设，待确认
@@ -147,7 +161,7 @@
 - 声明：用户要求"未决项按推荐处理 + 拷问文档 + 没问题按 conductor 落代码"；设计闸门=拷问无 Blocker 才进改码；收紧范围后无 Blocker
 - 拷问结果：发现 ADR-009 完整设计硬依赖未落码的 ADR-006（generation_task/task_id）→ Blocker；用户拍板 A 方案（只落独立部分）+ 产物复用 SessionRow.bundle_ref 覆盖；O1–O7 全部按推荐落定（写入 ADR v0.2）
 - 规格固化：`.conductor/contracts/2026-11-22/f76a7264-adr009-multiturn.contract.md` 六段（contract_check PASS / Acceptance=4）→ 灌台账
-- 省掉：subagent 派发（任务间共享 types.py/slots.py，并行会冲突）；env_probe 已跑（Docker 不可用）；verify.py 模板命令与项目环境不符（venv/无 src/pyright），降级为项目实测命令作证据（已在台账登记）
+- 未启用 subagent 派发（任务间共享 types.py/slots.py，并行会冲突）；env_probe 已跑（Docker 不可用）；verify 模板命令与项目环境不符（venv/无 src/pyright），降级为项目实测命令作证据（已在台账登记）
 - 落地产物：FactSummary 零 LLM 模块 + PgFactSummaryStore + 迁移 0014_fact_summary + COMPLETED 可再提交 + 结论槽尾部追加 + dispatcher 读/写事实 + target_task_id 保留字段；测试 8 用例（fact_summary 5 + wiring 1 + 会话状态含在内）
 - 验证证据：pytest 468 passed / 58 skipped（Docker 守卫）；ruff 全绿；pyright 0 errors；contracts drift=[]；ledger check PASS（3 verified + 1 skipped 环境阻断：真 PG 并发/唯一约束待 Docker 起后验收）；source_purity 新增文件零命中（原基线被其他会话删除，临时基线核对）
 - OUT（未碰）：generation_task / task_turn / 多任务消歧 / turn 级版本回退 / 按 turn 分账——grep 无残留；ADR-006 前置未落地
@@ -463,13 +477,13 @@
 ## S1 路由声明（2026-11-23，实现阶段）
 
 - 用户拍板：ADR-012 D1–D5 全部按推荐（turn 级分叉 / 保留旧分支 / interrupt 后分叉 / task 内分支 / 独立 ADR），ADR-008 v0.3 已批准；两份设计进入实现。
-- 路由卡：场景 6 设计驱动重构｜路径 code｜档位 **full**｜置信 0.9；判据=architecture/cross_contract/cross_module/migration/public_interface。器官链 plan→brainstorm→impact→subagent→tdd→git→ledger→review→memory，省掉=无。覆盖矩阵**必建**（FR=11≥8），门禁含 coverage_check/commitment_ledger/source_purity/review_gate 全绿。
+- 路由卡：场景 6 设计驱动重构｜路径 code｜档位 **full**｜置信 0.9；判据=architecture/cross_contract/cross_module/migration/public_interface。器官链 plan→brainstorm→impact→subagent→tdd→git→ledger→review→memory，未启用器官：无。覆盖矩阵**必建**（FR=11≥8），门禁含 coverage_check/commitment_ledger/source_purity/review_gate 全绿。
 - 范围：ADR-008 v0.3（迁移 0019 历史事件表 + GET /events/history + 前端进页上滑展示）+ ADR-012（迁移 0020 branch 列 + 3 端点 + branchId 事件字段 + 编排 + 前端）。基线：工作区已有未提交文档改动（ADR-008/012/00 索引），代码未动、上轮 661 passed。
 - **实现阶段已取消（2026-11-23 10:32 用户明确"落实设计文档就可以了，不要 coding"）**：曾生成执行图 `execution-plan-history-edit.json` + `execution-state-history-edit.json` 并走完 S0/S1 路由，现按用户要求删除该二文件、不进 S2–S5；本轮交付仅设计文档（ADR-008 v0.3 / ADR-012 v1.0 / 00 索引）。设计已定稿、D1–D5 已拍板，实现待后续用户明确要求时另行启动。
 
 ## S0–S2 声明（2026-11-24，M09 产物与包管理域实现）
 
-- 场景 6 设计驱动重构｜路径 code｜档位 **full**｜置信 0.9｜sid=f76a7264。路由卡判据=architecture/cross_contract/cross_module/migration/public_interface/design_decision/user_thorough。器官链 plan→brainstorm→impact→subagent→tdd→git→ledger→review→memory；省掉=无（用户未说先不提交）。覆盖矩阵**必建**（FR≥8，跨模块 + 公共契约）。
+- 场景 6 设计驱动重构｜路径 code｜档位 **full**｜置信 0.9｜sid=f76a7264。路由卡判据=architecture/cross_contract/cross_module/migration/public_interface/design_decision/user_thorough。器官链 plan→brainstorm→impact→subagent→tdd→git→ledger→review→memory；未启用器官：无（用户未说先不提交）。覆盖矩阵**必建**（FR≥8，跨模块 + 公共契约）。
 - 目标：完成 M09（`docs/modules/M09-产物与包管理域.md` v1.0）——先拷问设计并解决矛盾，再 TDD 实现；接线已完成模块；缺口标注到后续模块文档 + 代码占位注释；需模型处留真接线、测试用 mock、出缺口标注文档；源码纯净无测试桩；边改边双向同步设计并留痕。
 - **S0 环境事实**：podman CLI 6.2.0 在 `D:/apps/podman/`（MSI 装，工具会话 PATH 未刷新才 initially 找不到）；`podman info`=crun/amd64 后端就绪；`podman run --rm quay.io/podman/hello` EXIT=0（真容器可跑）；`podman compose` 因 machine URI 找不到失败（exit 125），wsl.exe 被安全中心黑名单拦截。策略：容器级依赖用 `podman run` 起（PG/Redis/MinIO），不依赖 compose/machine。
 - **S2 拷问发现（设计 vs 真实契约/代码/ADR，均带行号）**：

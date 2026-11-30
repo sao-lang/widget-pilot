@@ -1,0 +1,348 @@
+{
+  "version": "1.1",
+  "goal": "retriever 召回质量评测（hit@k/MRR/nDCG）与词法重排：接线闲置 RerankPort、新增确定性 lexical_rerank、评测金样本+CLI 门禁、文档同步",
+  "source": "user_request",
+  "mode": "conductor",
+  "template": "conductor.4-new-feature",
+  "confidence": 0.9,
+  "assumptions": [
+    "现状调研已完成：RerankPort 注入未消费（service.py:59 后无消费者）；search_in_memory rerank 阶段=slots.rerank 裸排序截断；EvalReportSinkPort 无产数方",
+    "规格已由用户点名固化于 .conductor/contracts/2026-11-30/f76a7264-recall-rerank.contract.md（澄清项=无，S2-investigate/clarify 已随现状调研完成）",
+    "评测集自包含（不依赖 PG），与存储解耦；无真实 cross-encoder 端点，重排默认确定性词法",
+    "全量门禁用本机 .venv 工具链；不依赖 CI"
+  ],
+  "clarifications": [],
+  "budget": {
+    "max_steps": 30,
+    "max_retries": 3,
+    "noop_limit": 2
+  },
+  "tasks": [
+    {
+      "id": "T1",
+      "goal": "S2 规格固化：change-contract + contract_check 门禁"
+    },
+    {
+      "id": "T2",
+      "goal": "TDD RED：指标已知解/端口接线/CLI 门禁失败测试"
+    },
+    {
+      "id": "T3",
+      "goal": "GREEN：eval_recall.py + lexical_rerank + 端口接线 + 金样本数据集"
+    },
+    {
+      "id": "T4",
+      "goal": "证据：CLI 门禁退出码 0 + 全量单测 + 静态检查全绿"
+    },
+    {
+      "id": "T5",
+      "goal": "文档同步：全链路图集 F17 + 设计决策总集 + 面试文档缺口状态"
+    },
+    {
+      "id": "T6",
+      "goal": "提交 + 独立 review（Blocker=0）+ memory 沉淀"
+    }
+  ],
+  "nodes": [
+    {
+      "kind": "tool",
+      "action": "规格固化：从澄清输出抽取六段契约（Why/Delta/Invariants/Affected/Acceptance/Open），落 .conductor/contracts/，跑契约检查",
+      "command": "python ../conductor-brainstorm/scripts/contract_check.py --contract <契约路径>",
+      "command_type": "command",
+      "exit_criteria": "契约文件存在且检查退出码 0，Acceptance 灌入台账",
+      "exit_check": {
+        "kind": "exit_code",
+        "expect": "0",
+        "evidence": "contract_check.py rc=0 + 契约文件路径"
+      },
+      "on_fail": "retry",
+      "on_fail_next": "S2-clarify",
+      "when": "standard 或 full 档",
+      "atomic": true,
+      "id": "n_contract-S2-contract",
+      "label": "S2 规格固化 · S2-contract",
+      "serves_task": "T1",
+      "ref": "brainstorm",
+      "route_ref": "brainstorm/S2-contract",
+      "expanded_from": "n_contract"
+    },
+    {
+      "kind": "gate",
+      "action": "硬门禁：契约未生成或 contract_check 非 0 不进 S3",
+      "command": "确认 contract_check rc=0 且 Acceptance 已入台账",
+      "command_type": "gate_check",
+      "exit_criteria": "契约检查通过且台账已接 Acceptance",
+      "exit_check": {
+        "kind": "exit_code",
+        "expect": "0",
+        "evidence": "contract_check rc=0 + commitment_ledger init rc=0"
+      },
+      "on_fail": "abort",
+      "atomic": true,
+      "id": "n_contract_gate-S2-contract-gate",
+      "label": "契约门禁 contract_check · S2-contract-gate",
+      "serves_task": "T1",
+      "ref": "brainstorm",
+      "route_ref": "brainstorm/S2-contract-gate",
+      "expanded_from": "n_contract_gate"
+    },
+    {
+      "kind": "tool",
+      "action": "写最小失败测试并跑出红；确认失败原因是缺该行为，不是环境/拼写",
+      "command": "python ../../scripts/verify.py <范围>",
+      "command_type": "command",
+      "exit_criteria": "verify 输出失败且失败原因=目标行为缺失",
+      "exit_check": {
+        "kind": "exit_code",
+        "expect": "非 0 且原因匹配目标行为",
+        "evidence": "verify.py 输出片段"
+      },
+      "on_fail": "retry",
+      "on_fail_next": "tdd/RED",
+      "atomic": true,
+      "id": "n_red-RED",
+      "label": "TDD RED：失败测试 · RED",
+      "serves_task": "T2",
+      "ref": "tdd",
+      "route_ref": "tdd/RED",
+      "expanded_from": "n_red"
+    },
+    {
+      "kind": "tool",
+      "action": "写最小实现让测试过；跑全量相关测试（不只单条）",
+      "command": "python ../../scripts/verify.py <全量相关范围>",
+      "command_type": "command",
+      "exit_criteria": "相关测试全绿，无 fake/mock 造假",
+      "exit_check": {
+        "kind": "exit_code",
+        "expect": "0",
+        "evidence": "verify.py rc=0 + source_purity --strict rc=0"
+      },
+      "on_fail": "retry",
+      "on_fail_next": "tdd/RED",
+      "atomic": true,
+      "id": "n_green-GREEN",
+      "label": "GREEN：核心实现 · GREEN",
+      "serves_task": "T3",
+      "ref": "tdd",
+      "route_ref": "tdd/GREEN",
+      "expanded_from": "n_green"
+    },
+    {
+      "kind": "gate",
+      "action": "S4 证据门禁：只认 verify.py 输出，裸跑测试框架不算",
+      "command": "python ../../scripts/verify.py <全量>",
+      "command_type": "gate_check",
+      "exit_criteria": "verify 全绿且 source_purity --strict 通过",
+      "exit_check": {
+        "kind": "exit_code",
+        "expect": "0",
+        "evidence": "verify.py rc=0 + source_purity rc=0"
+      },
+      "on_fail": "abort",
+      "atomic": true,
+      "id": "n_evidence-EVIDENCE",
+      "label": "证据：CLI 门禁 + 全量回归 · EVIDENCE",
+      "serves_task": "T4",
+      "ref": "tdd",
+      "route_ref": "tdd/EVIDENCE",
+      "expanded_from": "n_evidence"
+    },
+    {
+      "kind": "tool",
+      "action": "只暂存本任务精确文件，禁 git add -A/.; 提交前 status --short + diff --cached --stat 两步核对",
+      "command": "git add <精确文件列表> && git status --short && git diff --cached --stat",
+      "command_type": "command",
+      "exit_criteria": "暂存区只有本任务文件，两步核对通过",
+      "exit_check": {
+        "kind": "file_content",
+        "expect": "暂存清单与任务变更清单一致",
+        "evidence": "git status/diff 输出"
+      },
+      "on_fail": "abort",
+      "atomic": true,
+      "id": "n_git_stage-STAGE",
+      "label": "git 暂存 · STAGE",
+      "serves_task": "T6",
+      "ref": "git",
+      "route_ref": "git/STAGE",
+      "expanded_from": "n_git_stage"
+    },
+    {
+      "kind": "skill",
+      "action": "派全新上下文子代理做独立 review：七维 + 接线四问 + 功能遗漏/断点，红队视角找反例",
+      "command": "派新子代理，brief 自包含 diff + 规格 + 完成标准",
+      "command_type": "judgment",
+      "exit_criteria": "收到新子代理报告（非复用旧报告），含 Blocker 分级",
+      "exit_check": {
+        "kind": "file_content",
+        "expect": "报告含 Blocker/Should/Nit 与 文件:行号",
+        "evidence": "overview 独立 review 章节"
+      },
+      "on_fail": "retry",
+      "on_fail_next": "review/DISPATCH",
+      "when": "standard 或 full 档",
+      "atomic": true,
+      "id": "n_review-DISPATCH",
+      "label": "独立复核：review_gate · DISPATCH",
+      "serves_task": "T6",
+      "ref": "review",
+      "route_ref": "review/DISPATCH",
+      "expanded_from": "n_review"
+    },
+    {
+      "kind": "tool",
+      "action": "按 type(scope): 中文简述 提交，body 说为什么；hooks 失败修根因禁 --no-verify",
+      "command": "git commit -m '<type>(<scope>): <简述>' && git log --oneline -1",
+      "command_type": "command",
+      "exit_criteria": "提交成功，hash 记入 overview",
+      "exit_check": {
+        "kind": "exit_code",
+        "expect": "0",
+        "evidence": "git log --oneline -1 + overview commit hash"
+      },
+      "on_fail": "abort",
+      "atomic": true,
+      "id": "n_git_commit-COMMIT",
+      "label": "git 提交 · COMMIT",
+      "serves_task": "T6",
+      "ref": "git",
+      "route_ref": "git/COMMIT",
+      "expanded_from": "n_git_commit"
+    },
+    {
+      "kind": "action",
+      "action": "只记有后续影响的内容；L0 ≤8 行，详情进 .details.md，review 报告内嵌主文件",
+      "command": "按 .conductor/README.md 分类写入 overview 主文件/详情文件",
+      "command_type": "file_write",
+      "exit_criteria": "overview 含本轮决策/证据/未完成项，目录无违规",
+      "exit_check": {
+        "kind": "file_content",
+        "expect": "主文件 L0 ≤8 行 + overview_path --audit violations=null",
+        "evidence": "overview 文件 + audit 输出"
+      },
+      "on_fail": "abort",
+      "atomic": true,
+      "id": "n_memory-RECORD",
+      "label": "memory 沉淀 · RECORD",
+      "serves_task": "T6",
+      "ref": "memory",
+      "route_ref": "memory/RECORD",
+      "expanded_from": "n_memory"
+    },
+    {
+      "id": "n_research",
+      "kind": "tool",
+      "label": "现状调研（已完成）",
+      "action": "读 hybrid_search/ports/service/slots 确认三处靶点：rerank 端口闲置、rerank 阶段无相关性信号、召回指标无实现",
+      "command": "echo RESEARCH-OK",
+      "command_type": "command",
+      "atomic": true,
+      "exit_criteria": "三处靶点有文件:行号证据",
+      "exit_check": {
+        "kind": "exit_code",
+        "expect": "0"
+      },
+      "serves_task": "T1",
+      "next": "n_contract-S2-contract"
+    },
+    {
+      "id": "n_docs",
+      "kind": "tool",
+      "label": "文档同步",
+      "action": "更新 docs/全链路图集.md（F17 接入点：召回评测+词法重排）、docs/设计决策总集.md（ADR-026 简条）、docs/面试准备/01+02（缺口状态：评测已实现）",
+      "command": "git diff --stat docs/",
+      "command_type": "command",
+      "atomic": true,
+      "exit_criteria": "四份文档均有对应更新",
+      "exit_check": {
+        "kind": "exit_code",
+        "expect": "0"
+      },
+      "serves_task": "T5",
+      "on_fail": "retry",
+      "on_fail_next": "n_docs",
+      "budget": {
+        "max_rounds": 2
+      },
+      "next": "n_git_stage-STAGE"
+    }
+  ],
+  "edges": [
+    {
+      "from": "n_research",
+      "to": "n_contract-S2-contract",
+      "type": "seq"
+    },
+    {
+      "from": "n_contract-S2-contract",
+      "to": "n_contract_gate-S2-contract-gate",
+      "type": "seq"
+    },
+    {
+      "from": "n_contract_gate-S2-contract-gate",
+      "to": "n_red-RED",
+      "type": "seq"
+    },
+    {
+      "from": "n_red-RED",
+      "to": "n_green-GREEN",
+      "type": "seq"
+    },
+    {
+      "from": "n_green-GREEN",
+      "to": "n_evidence-EVIDENCE",
+      "type": "seq"
+    },
+    {
+      "from": "n_evidence-EVIDENCE",
+      "to": "n_docs",
+      "type": "seq"
+    },
+    {
+      "from": "n_docs",
+      "to": "n_git_stage-STAGE",
+      "type": "seq"
+    },
+    {
+      "from": "n_git_stage-STAGE",
+      "to": "n_review-DISPATCH",
+      "type": "seq"
+    },
+    {
+      "from": "n_review-DISPATCH",
+      "to": "n_git_commit-COMMIT",
+      "type": "seq"
+    },
+    {
+      "from": "n_git_commit-COMMIT",
+      "to": "n_memory-RECORD",
+      "type": "seq"
+    }
+  ],
+  "paths": [
+    {
+      "id": "P1",
+      "label": "现状调研（已完成） / S2 规格固化 / 契约门禁 contract_check / TDD RED：失败测试",
+      "guard": "默认路线（无分支条件）",
+      "steps": [
+        "n_research",
+        "n_contract-S2-contract",
+        "n_contract_gate-S2-contract-gate",
+        "n_red-RED",
+        "n_green-GREEN",
+        "n_evidence-EVIDENCE",
+        "n_docs",
+        "n_git_stage-STAGE",
+        "n_review-DISPATCH",
+        "n_git_commit-COMMIT",
+        "n_memory-RECORD"
+      ],
+      "terminal": "n_memory-RECORD",
+      "is_happy": true
+    }
+  ],
+  "meta": {
+    "expanded": true
+  }
+}
