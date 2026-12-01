@@ -22,11 +22,12 @@ import json
 import logging
 import re
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from typing import Protocol, TypedDict, cast
 
 from packages.agent_core.types import JsonObject, JsonValue
 from services.guardrails.constants import AESTHETIC_WORDS, CONTENT_WORDS, PURPOSE_WORDS
-from services.guardrails.interpreter.router import InterpreterRouter
+from services.guardrails.interpreter.router import InterpreterRouter, SpanFactory
 from services.guardrails.interpreter.rule import RuleInterpreter
 from services.guardrails.interpreter.types import InterpretResult
 
@@ -73,7 +74,7 @@ class ChannelResult(TypedDict):
 class _NullSpanFactory:
     """无追踪装配的 no-op span 工厂（观测缺失不阻断业务，不编造归属）。"""
 
-    def __call__(self, node: str, session_id: str = "", **attrs: object) -> object:
+    def __call__(self, node: str, session_id: str = "", **attrs: object) -> AbstractContextManager[None]:
         del node, session_id, attrs
         return contextlib.nullcontext()
 
@@ -732,7 +733,7 @@ def run_deterministic(
     brief_reader: BriefReader | None = None,
     clarification_answer: str = "",
     slm=None,
-    trace_span=None,
+    trace_span: SpanFactory | None = None,
 ) -> ChannelResult:
     """一条描述 → 一个通道结果 dict；不调云端解析（llm_fallback 只准备信息）。"""
     span = trace_span if trace_span is not None else _NullSpanFactory()
@@ -1038,7 +1039,7 @@ def run_deterministic(
 
 def _db_bundles(
     target_store: TargetStore, user_id: str, session_id: str,
-    span: Callable[..., object],
+    span: SpanFactory,
 ) -> list[JsonObject]:
     """DB 取数窄口（bundle 目标列表）+ DB_ENRICH span 留证。"""
     with span("DB_ENRICH", session_id, source="bundle_list",

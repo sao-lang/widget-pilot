@@ -11,12 +11,14 @@ ADR-032：cloud_fc 云端 cheap tier 解析中间层已物理删除；第二层 
 Dispatcher 未注入 runner 即走纯 LLM 链路（fail-open）。本模块零云端 LLM 调用
 （SLM 是本地推理；主 LLM 兜底只是信息准备标记，不调云端解析）。
 """
+
 from __future__ import annotations
 
 import contextlib
 import logging
 from collections.abc import Callable
-from typing import TYPE_CHECKING, cast
+from contextlib import AbstractContextManager
+from typing import TYPE_CHECKING, Any, cast
 
 from packages.agent_core.tools.invoke import load as load_capability
 from packages.agent_core.types import Input, JsonObject, JsonValue
@@ -24,7 +26,7 @@ from services.control_plane.attachments.pg_stores import PgAttachmentStore
 from services.deterministic.channel import run_deterministic
 
 if TYPE_CHECKING:
-    from packages.agent_core.injection import ModelGateway, Tracer
+    from packages.agent_core.injection import Tracer
 
 __all__ = ["build_deterministic_runner", "merge_clarification_into_description"]
 
@@ -47,15 +49,19 @@ class _SessionWidgetQuery:
     def __init__(self, bundle_store) -> None:
         self._store = bundle_store
 
-    def list_session_widgets(self, user_id: str, session_id: str, limit: int) -> list[JsonObject]:
+    def list_session_widgets(
+        self, user_id: str, session_id: str, limit: int
+    ) -> list[JsonObject]:
         return self._store.list_by_session(user_id, session_id, None, limit)
 
 
 # gateway 收窄为 ModelGateway 而非 object：CloudFcInterpreter 构造需要该 Protocol，
 # 运行期注入值不变，仅补齐静态类型契约（ADR-030 complete 签名含 tools 后）。
 def build_deterministic_runner(
-    *, dsn: str, gateway: ModelGateway | None = None,
-    tracer: Tracer | None = None, seq_allocator=None,
+    *,
+    dsn: str,
+    tracer: Tracer | None = None,
+    seq_allocator=None,
 ) -> object | None:
     """装配真实信息准备 runner；依赖不全返回 None（fail-open 到纯 LLM，非造假）。
 
@@ -66,7 +72,6 @@ def build_deterministic_runner(
     LOCAL_PARSE/LOCAL_JUDGE/RETRY/MAIN_LLM_FALLBACK）；``gateway`` 参数保留签名
     兼容但不再装配 cloud_fc（ADR-032 已物理删除该中间层）。
     """
-    del gateway  # ADR-032：云端解析中间层删除，gateway 不再被通道消费
     try:
         from services.control_plane.bundles.pg_store import PgBundleStore
 
@@ -92,32 +97,41 @@ def build_deterministic_runner(
 
         # 澄清重入：用户回答（如「4x4」）必须并入解释输入，否则规则层再次判缺
         # grid → 追问死循环（review B4）；拼接逻辑抽成纯函数以便真实测。
-        return dict(run_deterministic(
-            merge_clarification_into_description(inp),
-            user_id=inp.context_user_id or "",
-            session_id=session_id,
-            attachments=tuple(resolve_attachments(inp.attachments, attachment_store)),
-            load_fn=load_capability,
-            target_store=bundle_store,
-            asset_reader=asset_reader,
-            session_query=session_query,
-            task_locator=task_locator,
-            brief_reader=brief_reader,
-            # ADR-028 目标8：附件角色确认答复进通道（确认结果写回任务书）。
-            clarification_answer=inp.clarification_answer or "",
-            slm=slm,
-            trace_span=trace_span,
-        ))
+        return dict(
+            run_deterministic(
+                merge_clarification_into_description(inp),
+                user_id=inp.context_user_id or "",
+                session_id=session_id,
+                attachments=tuple(
+                    resolve_attachments(inp.attachments, attachment_store)
+                ),
+                load_fn=load_capability,
+                target_store=bundle_store,
+                asset_reader=asset_reader,
+                session_query=session_query,
+                task_locator=task_locator,
+                brief_reader=brief_reader,
+                # ADR-028 目标8：附件角色确认答复进通道（确认结果写回任务书）。
+                clarification_answer=inp.clarification_answer or "",
+                slm=slm,
+                trace_span=trace_span,
+            )
+        )
 
     return runner
 
 
-def _make_trace_span(tracer: Tracer | None, seq_allocator) -> Callable[..., object]:
+def _make_trace_span(
+    tracer: Tracer | None, seq_allocator,
+) -> Callable[..., AbstractContextManager[Any]]:
     """解析管线 span 工厂：与 DISPATCH/_trace_span 同域同构（seq 与事件同计数器）。
 
     tracer/seq_allocator 缺失 → no-op（观测缺失不阻断业务，不编造归属）。
     """
-    def factory(node: str, session_id: str = "", **attrs: object) -> object:
+
+    def factory(
+        node: str, session_id: str = "", **attrs: object,
+    ) -> AbstractContextManager[Any]:
         if tracer is None or seq_allocator is None:
             return contextlib.nullcontext()
         try:
@@ -125,7 +139,9 @@ def _make_trace_span(tracer: Tracer | None, seq_allocator) -> Callable[..., obje
         except Exception:  # noqa: BLE001 - seq 分配失败不阻断业务
             return contextlib.nullcontext()
         return tracer.span(
-            node, seq=seq, session_id=session_id,
+            node,
+            seq=seq,
+            session_id=session_id,
             **cast("dict[str, JsonValue]", attrs),
         )
 
@@ -158,10 +174,7 @@ class _SessionTaskLocator:
             return []
         from dataclasses import asdict
 
-        return [
-            dict(asdict(row))
-            for row in self._store.list_by_session(session_id)
-        ]
+        return [dict(asdict(row)) for row in self._store.list_by_session(session_id)]
 
     def list_by_user(self, user_id: str, limit: int = 10) -> list[JsonObject]:
         """ADR-028 Open④：跨会话续做——按用户列出任务（来源会话最近优先）。"""
@@ -169,10 +182,7 @@ class _SessionTaskLocator:
             return []
         from dataclasses import asdict
 
-        return [
-            dict(asdict(row))
-            for row in self._store.list_by_user(user_id, limit)
-        ]
+        return [dict(asdict(row)) for row in self._store.list_by_user(user_id, limit)]
 
 
 def _brief_reader(dsn: str):

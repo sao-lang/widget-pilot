@@ -8,7 +8,8 @@ from __future__ import annotations
 
 from typing import Self, cast
 
-from packages.agent_core.types import JsonObject
+from packages.agent_core.types import JsonObject, JsonValue
+from services.deterministic.channel import TargetStore
 from services.guardrails.interpreter.local_slm import LocalSlmInterpreter
 from services.guardrails.interpreter.router import InterpreterRouter
 from services.guardrails.interpreter.rule import RuleInterpreter
@@ -26,7 +27,7 @@ class _FakeSpan:
         self._sink.append((self._name, dict(self._attrs)))
 
     def set_attribute(self, key: str, value: object) -> None:
-        self._attrs[key] = value
+        self._attrs[key] = cast(JsonValue, value)
 
 
 def make_fake_tracer(sink: list[tuple[str, JsonObject]]):
@@ -127,7 +128,7 @@ def test_channel_emits_clarify_db_enrich_and_fallback_spans() -> None:
     # 修改族 + 空 bundle store → DB_ENRICH + CLARIFY
     run_deterministic(
         "把那个日历改一下", user_id="u1", session_id="s1",
-        target_store=cast(object, _EmptyStore()),
+        target_store=cast(TargetStore, _EmptyStore()),
         trace_span=make_fake_tracer(sink),
     )
     nodes = [name for name, _ in sink]

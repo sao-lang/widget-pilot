@@ -1,0 +1,9 @@
+{
+  // 统一 Pylance / pyright CLI 的解释器口径：仓库 venv（.vscode/settings.json
+  // 同步指定 defaultInterpreterPath）。2026-12-01 前 CLI 直跑会落到系统 Python
+  // 误报 pytest/redis/sqlalchemy 等 import 缺失。
+  "venvPath": ".",
+  "venv": ".venv",
+  "pythonVersion": "3.13",
+  "typeCheckingMode": "standard"
+}

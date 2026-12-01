@@ -24,7 +24,7 @@ import logging
 import time
 from collections.abc import Callable
 from contextlib import AbstractContextManager
-from typing import cast
+from typing import Any, cast
 
 from packages.agent_core.types import JsonObject, JsonValue
 from packages.contracts.enums import IntentFamily, ParseLayer
@@ -48,11 +48,11 @@ from services.guardrails.interpreter.types import InterpretResult, LayerUsed, Sl
 
 logger = logging.getLogger(__name__)
 
-SpanFactory = Callable[..., AbstractContextManager]
+SpanFactory = Callable[..., AbstractContextManager[Any]]
 """span 工厂：(node, session_id, **attrs) -> 上下文管理器；None=no-op。"""
 
 
-def _null_span(node: str, session_id: str = "", **attrs: object) -> AbstractContextManager:
+def _null_span(node: str, session_id: str = "", **attrs: object) -> AbstractContextManager[Any]:
     """无追踪装配的 no-op span（观测缺失不阻断业务，不编造归属）。"""
     del node, session_id, attrs
     return contextlib.nullcontext()
