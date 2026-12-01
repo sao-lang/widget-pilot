@@ -4,6 +4,8 @@ PG 不可达则 skip（不冒充通过）。前置：迁移 0025。
 """
 from __future__ import annotations
 
+from typing import cast
+
 import pytest
 
 from services.control_plane.providers.store import (
@@ -69,4 +71,5 @@ class TestProviderSwitchStore:
         store.append_health(ProviderHealthRow(provider="provider_a", status="UNAVAILABLE"))
         rows = store.health_history("provider_a")
         assert len(rows) == 2
-        assert {r["status"] for r in rows} == {"HEALTHY", "UNAVAILABLE"}
+        # cast 仅静态收窄 JsonValue 为哈希键；运行时字符串与断言不变。
+        assert {cast(str, r["status"]) for r in rows} == {"HEALTHY", "UNAVAILABLE"}

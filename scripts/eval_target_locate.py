@@ -12,7 +12,7 @@ import json
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -53,8 +53,9 @@ def _row(task_id, state, desc, *, reason=None, created=None, session_id="sess-or
 def run_channel(desc: str, locator, reader) -> dict:
     from services.deterministic.channel import run_deterministic
 
-    return run_deterministic(desc, user_id="u1", session_id="s1",
-                             task_locator=locator, brief_reader=reader)
+    # 通道内部返回 ChannelResult(TypedDict)，脚本按通用 dict 消费；cast 仅标注、运行零改动
+    return cast(dict, run_deterministic(desc, user_id="u1", session_id="s1",
+                                        task_locator=locator, brief_reader=reader))
 
 
 def main() -> int:

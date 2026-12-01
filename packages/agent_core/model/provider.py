@@ -6,6 +6,11 @@ usage 字段归一到 Usage。RetryPolicy 只处理基础设施故障（429/5xx/
 
 类型改造后：provider 原始响应用 :data:`JsonObject` 承载（结构由供应商决定，
 统一聚到一处），不再裸 ``dict[str, Any]``。
+
+类型契约：``data``/``extra``/``tools`` 的 JSON 形态分别由 JsonObject、
+list[JsonObject] 聚集；从 JsonValue 联合取值时，数值字段按供应商 schema 以
+``cast(int | str | float, ...)`` 收窄，工具表以 ``cast(JsonValue, ...)`` 越过
+list 不变性——两处 cast 只影响静态检查，运行时取值与请求体完全不变。
 """
 from __future__ import annotations
 
@@ -55,7 +60,8 @@ def _cache_hit_tokens(data: JsonObject) -> int:
         return int(cast(int | str | float, direct))
     details = data.get("prompt_tokens_details")
     if isinstance(details, dict):
-        return int(details.get("cached_tokens", 0) or 0)
+        # usage.cached_tokens 由供应商 schema 约定为数值标量；cast 仅收窄静态类型，int() 调用不变
+        return int(cast(int | str | float, details.get("cached_tokens", 0) or 0))
     return 0
 
 
@@ -169,7 +175,8 @@ def complete(
         if "max_tokens" in extra:
             body["max_tokens"] = extra["max_tokens"]
         if tools is not None:
-            body["tools"] = tools
+            # tools 元素均为 JsonObject（dict 子集，属 JsonValue）；cast 越过 list 不变性，运行赋同值
+            body["tools"] = cast(JsonValue, tools)
         resp = httpx.post(
             endpoint,
             headers={"Authorization": f"Bearer {api_key}"},

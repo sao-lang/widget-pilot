@@ -15,23 +15,25 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
+from packages.agent_core.injection import Deps, ModelGateway, SeqAllocator
 from packages.agent_core.types import JsonObject, ModelOutput, Usage
 from packages.contracts.enums import GridSpec
+from services.control_plane.sessions.service import SessionService
 from services.orchestrator.tasks.fanout import needs_planning
 from services.orchestrator.tasks.ports import (
     PlanningFacts,
     PlanValidationError,
     TaskDraft,
     TaskPlanDraft,
+    TaskStorePort,
 )
 
 if TYPE_CHECKING:
-    from packages.agent_core.injection import Deps
-    from services.control_plane.sessions.service import SessionService
+    # cast() 第一参数在运行时求值，其目标类型已在上方运行块导入；这里只留纯类型引用。
     from services.orchestrator.tasks.pg_stores import GenerationTaskData
-    from services.orchestrator.tasks.ports import PlanLLM, TaskStorePort
+    from services.orchestrator.tasks.ports import PlanLLM
 
 
 class MockPlanLLM:
@@ -209,7 +211,6 @@ _S10_DESC = "来一个 2x1 电量条，再要一个 4x2 今日日程卡片"
 
 
 def _fanout_deps(model_calls: int = 2) -> tuple[Deps, RecordingLedger]:
-    from packages.agent_core.injection import Deps as _Deps
     from tests.conftest import (
         FakeClock,
         FakeLeaseProvider,
@@ -228,8 +229,9 @@ def _fanout_deps(model_calls: int = 2) -> tuple[Deps, RecordingLedger]:
         for _ in range(model_calls)
     ])
     ledger = RecordingLedger()
-    deps = _Deps(
-        model=model,
+    deps = Deps(
+        # cast 仅静态满足 ModelGateway 端口，运行时仍是同一个 FakeModel。
+        model=cast(ModelGateway, model),
         checkpoint_store=InMemoryCheckpointStore(),
         idempotency_store=InMemoryIdempotencyStore(),
         event_bus=InMemoryEventBus(),
@@ -247,9 +249,9 @@ def _make_dispatcher(
     deps: Deps,
     svc: SessionService,
     *,
-    task_store: TaskStorePort | None = None,
+    task_store: Any = None,
     plan_llm: PlanLLM | None = None,
-) -> object:
+) -> Any:
     from services.orchestrator.dispatcher import Dispatcher
     from tests.support import pass_through_validator
 
@@ -292,8 +294,10 @@ def test_dispatcher_fans_out_without_planning_field():
     # plan 成本账行：generation_path="plan"，run_id={parent}-plan（不撞父 run_id）
     plan_rows = [e for e in ledger.entries if getattr(e, "generation_path", "") == "plan"]
     assert len(plan_rows) == 1
-    assert plan_rows[0].run_id == f"{run_id}-plan"
-    assert plan_rows[0].session_id == sid
+    # cast 仅静态收口账单条目的 object 声明；运行时对象与断言不变。
+    plan_row = cast(Any, plan_rows[0])
+    assert plan_row.run_id == f"{run_id}-plan"
+    assert plan_row.session_id == sid
 
 
 def test_fanout_children_consume_to_fan_in_completed():
@@ -483,8 +487,13 @@ def test_fanin_partial_awaiting_surfaces_to_session() -> None:
     ) for i, state in enumerate(["DONE", "AWAITING_INPUT"], start=1)]
 
     sessions = _Sessions()
-    agg = Aggregator(deps=SimpleNamespace(event_bus=None), sessions=sessions,
-                     task_store=_Store(rows), seq_allocator=object())
+    # cast 仅静态满足各端口类型；运行时仍是同一批测试替身，断言不变。
+    agg = Aggregator(
+        deps=cast(Deps, SimpleNamespace(event_bus=None)),
+        sessions=cast(SessionService, sessions),
+        task_store=cast(TaskStorePort, _Store(rows)),
+        seq_allocator=cast(SeqAllocator, object()),
+    )
     handled = agg.fan_in_if_complete("s1", "u1", "r-parent")
     assert handled is True
     assert sessions.await_args is not None
@@ -545,8 +554,13 @@ def test_fanin_partial_notice_lists_all_bundles() -> None:
             self._n += 1
             return self._n
 
-    agg = Aggregator(deps=SimpleNamespace(event_bus=_Bus()), sessions=sessions,
-                     task_store=_Store(rows), seq_allocator=_Alloc())
+    # cast 仅静态满足各端口类型；运行时仍是同一批测试替身，断言不变。
+    agg = Aggregator(
+        deps=cast(Deps, SimpleNamespace(event_bus=_Bus())),
+        sessions=cast(SessionService, sessions),
+        task_store=cast(TaskStorePort, _Store(rows)),
+        seq_allocator=cast(SeqAllocator, _Alloc()),
+    )
     handled = agg.fan_in_if_complete("s1", "u1", "r-parent")
     assert handled is True
     assert sessions.completed_with == "b-1"  # 主产物指针语义不变

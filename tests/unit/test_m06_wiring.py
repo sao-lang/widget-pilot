@@ -11,9 +11,11 @@ validator / store 均为 fake 或内存实现，验证「接线是否接通」�
 
 from __future__ import annotations
 
+from typing import cast
+
 import pytest
 
-from packages.agent_core.injection import Deps
+from packages.agent_core.injection import Deps, ModelGateway
 from packages.agent_core.types import Input, JsonObject, State
 from packages.contracts.enums import ReasonCode, SessionState
 from packages.contracts.types import TaskFields
@@ -119,7 +121,7 @@ class TestA1DispatcherWiring:
 
         model = FakeModel()
         deps = Deps(
-            model=model,
+            model=cast(ModelGateway, model),  # cast 仅静态满足端口，运行时替身不变
             checkpoint_store=None,  # type: ignore[arg-type]
             idempotency_store=InMemoryIdempotencyStore(),
             event_bus=InMemoryEventBus(),
@@ -216,7 +218,7 @@ class TestA1DispatcherWiring:
         monkeypatch.setattr(disp_module, "run", fake_run)
         clock = FakeClock()
         deps = Deps(
-            model=FakeModel(),
+            model=cast(ModelGateway, FakeModel()),  # cast 仅静态满足端口，运行时替身不变
             checkpoint_store=InMemoryCheckpointStore(),
             idempotency_store=InMemoryIdempotencyStore(),
             event_bus=InMemoryEventBus(),
@@ -291,7 +293,7 @@ class TestA1DispatcherWiring:
             ]
         )
         deps = Deps(
-            model=model,
+            model=cast(ModelGateway, model),  # cast 仅静态满足端口，运行时替身不变
             checkpoint_store=InMemoryCheckpointStore(),
             idempotency_store=InMemoryIdempotencyStore(),
             event_bus=InMemoryEventBus(),

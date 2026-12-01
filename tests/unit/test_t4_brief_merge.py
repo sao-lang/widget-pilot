@@ -5,11 +5,24 @@
 
 from __future__ import annotations
 
-from packages.agent_core.types import JsonObject
+from typing import Any, cast
+
 from services.orchestrator.tasks.brief_merge import merge_brief_payload
+from services.orchestrator.tasks.brief_store import TaskBriefStorePort
+from services.orchestrator.tasks.ports import TaskStorePort
 
 
-def _target_payload() -> JsonObject:
+def _merge(
+    target: dict[str, Any], description: str, slots: dict[str, Any],
+    attachment_ids: tuple[str, ...],
+) -> dict[str, Any]:
+    # cast 仅静态收口 JsonObject 返回类型；运行时值与断言完全不变。
+    return cast(dict[str, Any], merge_brief_payload(
+        target, description, slots, attachment_ids,
+    ))
+
+
+def _target_payload() -> dict[str, Any]:
     return {
         "description": "做一个 2x2 时钟",
         "slots": {"grid": "2x2", "content": "时钟", "style": "极简"},
@@ -20,7 +33,7 @@ def _target_payload() -> JsonObject:
 
 def test_merge_overrides_same_slot() -> None:
     """规则1：新描述覆盖同名槽位。"""
-    merged = merge_brief_payload(
+    merged = _merge(
         _target_payload(), "改成 3x3 黑色", {"grid": "3x3", "style": "黑色"}, (),
     )
     assert merged["slots"]["grid"] == "3x3"
@@ -29,7 +42,7 @@ def test_merge_overrides_same_slot() -> None:
 
 def test_merge_appends_unknown_slot() -> None:
     """规则2：未知槽位追加，既有槽位不丢。"""
-    merged = merge_brief_payload(
+    merged = _merge(
         _target_payload(), "加上闹钟功能", {"interaction": "点击暂停"}, (),
     )
     assert merged["slots"]["interaction"] == "点击暂停"
@@ -39,13 +52,13 @@ def test_merge_appends_unknown_slot() -> None:
 
 def test_merge_empty_new_slot_does_not_override() -> None:
     """空值新槽位不覆盖（覆盖语义只对非空值生效）。"""
-    merged = merge_brief_payload(_target_payload(), "继续", {"style": ""}, ())
+    merged = _merge(_target_payload(), "继续", {"style": ""}, ())
     assert merged["slots"]["style"] == "极简"
 
 
 def test_merge_dedups_attachments() -> None:
     """规则3：附件引用去重保序。"""
-    merged = merge_brief_payload(
+    merged = _merge(
         _target_payload(),
         "再补一张底图",
         {},
@@ -57,14 +70,14 @@ def test_merge_dedups_attachments() -> None:
 
 def test_merge_inherits_target_ref() -> None:
     """规则4：目标引用继承（目标任务/bundle 引用原样传递）。"""
-    merged = merge_brief_payload(_target_payload(), "继续", {}, ())
+    merged = _merge(_target_payload(), "继续", {}, ())
     assert merged["target"] == {"task_id": "t-old", "bundle_ref": "bundle-1"}
 
 
 def test_merge_idempotent() -> None:
     """幂等：同输入两次合并结果一致。"""
-    once = merge_brief_payload(_target_payload(), "改成 3x3", {"grid": "3x3"}, ("att-2",))
-    twice = merge_brief_payload(once, "改成 3x3", {"grid": "3x3"}, ("att-2",))
+    once = _merge(_target_payload(), "改成 3x3", {"grid": "3x3"}, ("att-2",))
+    twice = _merge(once, "改成 3x3", {"grid": "3x3"}, ("att-2",))
     assert once == twice
 
 
@@ -72,13 +85,13 @@ def test_merge_is_append_only() -> None:
     """append-only：入参 payload 不被修改（合并只产新 dict）。"""
     target = _target_payload()
     original = {**target, "slots": dict(target["slots"])}
-    merge_brief_payload(target, "改成 3x3", {"grid": "3x3"}, ("att-2",))
+    _merge(target, "改成 3x3", {"grid": "3x3"}, ("att-2",))
     assert target == original
 
 
 def test_merge_description_carries_new_round() -> None:
     """合并结果 description=本轮新描述（source 原文在 brief 行的 source_description 列）。"""
-    merged = merge_brief_payload(_target_payload(), "把秒针加上", {}, ())
+    merged = _merge(_target_payload(), "把秒针加上", {}, ())
     assert merged["description"] == "把秒针加上"
 
 
@@ -100,8 +113,10 @@ def test_dispatcher_writes_merged_brief_for_continue() -> None:
             briefs.append(brief)
 
     d = Dispatcher.__new__(Dispatcher)
-    d._task_store = _Store()
-    d._brief_store = _Briefs()
+    # cast 仅静态满足 TaskStorePort，运行时仍是同一个测试替身。
+    d._task_store = cast(TaskStorePort, _Store())
+    # cast 仅静态满足 TaskBriefStorePort，运行时仍是同一个测试替身。
+    d._brief_store = cast(TaskBriefStorePort, _Briefs())
     task = {"description": "改成 3x3 黑色", "attachment_ids": ["att-9"]}
     d._ensure_task_row(task, "s1", "run-cont", {
         "task_type": "continue",

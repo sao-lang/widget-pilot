@@ -15,9 +15,12 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
+from typing import cast
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+
+from packages.agent_core.types import JsonObject
 
 BLOCKERS: list[str] = []
 
@@ -63,14 +66,16 @@ def main() -> int:
                        if s.parent_span_id and s.parent_span_id not in span_ids]
             if orphans:
                 BLOCKERS.append(f"{trace_id}: 孤儿 span {orphans[:3]}")
-            node_types = {str((s.attributes or {}).get("node_type", "")) for s in spans}
+            # TraceSpan.attributes 列形态为 JSON 对象；cast 仅收窄静态类型，or {} 的运行路径不变
+            node_types = {str(cast(JsonObject, s.attributes or {}).get("node_type", "")) for s in spans}
             if not any("HTTP_ENTRY" in nt or "INTERPRET" in nt or "DISPATCH" in nt
                        for nt in node_types):
                 BLOCKERS.append(f"{trace_id}: 关键节点缺失（HTTP_ENTRY/DISPATCH/INTERPRET）")
             if not any("WRITE_BACK" in nt or "CALL_MODEL" in nt for nt in node_types):
                 BLOCKERS.append(f"{trace_id}: 终端节点缺失（WRITE_BACK/CALL_MODEL）")
             for s in spans:
-                imp = (s.attributes or {}).get("importance")
+                # 同上：attributes 形态确知为对象，cast 不改变 or {} 缺省行为
+                imp = cast(JsonObject, s.attributes or {}).get("importance")
                 if imp not in ("P0", "P1", "P2"):
                     BLOCKERS.append(f"{trace_id}/{s.span_id}: importance 缺失 {imp!r}")
                     break

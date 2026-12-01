@@ -4,7 +4,9 @@ PG 不可达则 skip。前置：迁移 0026 前的 cost_ledger / trace_span / se
 """
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
+from typing import Any, cast
 
 import pytest
 
@@ -24,7 +26,7 @@ UID = "u-mtrend"
 
 
 @pytest.fixture(autouse=True)
-def _setup() -> None:
+def _setup() -> Iterator[None]:
     with pg_connection(PG_DSN) as conn:
         pg_execute(conn, "DELETE FROM trace_span WHERE session_id = 'sess-mtrend'")
         pg_execute(conn, "DELETE FROM sessions WHERE id = 'sess-mtrend'")
@@ -70,7 +72,8 @@ def test_trends_buckets_and_scope() -> None:
     """按天分桶 + 用户归属限定；未知 metric/range 拒绝。"""
     _seed()
     # tokens：两天各一桶
-    trends = metrics_trends(PG_DSN, UID, "tokens", "7d")
+    # cast 仅静态收口 JsonObject 返回类型；运行时值与断言完全不变。
+    trends = cast(dict[str, Any], metrics_trends(PG_DSN, UID, "tokens", "7d"))
     assert trends["metric"] == "tokens"
     assert len(trends["days"]) == 2  # 昨天 + 今天
     assert trends["series"][0]["name"] == "P50"
@@ -80,11 +83,13 @@ def test_trends_buckets_and_scope() -> None:
     ci = trends["ci"][0]
     assert ci["lo"] <= ci["p50"] <= ci["hi"]
     # span 时延：两 span 同天 → P50=200；P95 按线性插值 = 100+0.95*200 = 290
-    latency = metrics_trends(PG_DSN, UID, "span_duration_ms", "7d")
+    # cast 仅静态收口 JsonObject 返回类型；运行时值与断言完全不变。
+    latency = cast(dict[str, Any], metrics_trends(PG_DSN, UID, "span_duration_ms", "7d"))
     assert latency["series"][0]["points"] == [pytest.approx(200.0)]
     assert latency["series"][1]["points"] == [pytest.approx(290.0)]
     # 他人视角看不到（user 隔离）
-    other = metrics_trends(PG_DSN, "u-other", "tokens", "7d")
+    # cast 仅静态收口 JsonObject 返回类型；运行时值与断言完全不变。
+    other = cast(dict[str, Any], metrics_trends(PG_DSN, "u-other", "tokens", "7d"))
     assert other["n"] == 0 and other["days"] == []
     # 非法参数拒绝
     with pytest.raises(ValueError):

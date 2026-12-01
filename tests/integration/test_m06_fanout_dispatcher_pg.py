@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+from typing import cast
 from uuid import uuid4
 
 import pytest
@@ -22,7 +23,7 @@ pytestmark = pytest.mark.skipif(
     not pg_available(PG_DSN), reason="PG 未就绪（需 docker compose --profile core up -d）"
 )
 
-from packages.agent_core.injection import Deps
+from packages.agent_core.injection import Deps, ModelGateway
 from services.control_plane.accounts.pg_stores import PgUserStore
 from services.control_plane.accounts.stores import UserRow
 from services.control_plane.audit.pg_ledger import PgAuditLedger
@@ -85,7 +86,7 @@ def _deps(event_bus: InMemoryEventBus, ledger: PgCostLedger | None = None,
         content='{"signal":"DONE","bundle_ref":"bundle/fan"}', usage=Usage(1, 1)
     ) for _ in range(done_outputs)])
     return Deps(
-        model=model,
+        model=cast(ModelGateway, model),  # cast 仅静态满足端口，运行时替身不变
         checkpoint_store=build_checkpoint_store(PG_DSN, REDIS_URL),
         idempotency_store=InMemoryIdempotencyStore(),
         event_bus=event_bus,

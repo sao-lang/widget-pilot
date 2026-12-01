@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 
@@ -15,7 +16,13 @@ from services.eval_runner.protocols.assertions_engine import (
     dry_run,
     run_assertions,
 )
-from services.eval_runner.protocols.schemas import Assertion, EvalCaseV2
+from services.eval_runner.protocols.schemas import (
+    Assertion,
+    CaseInput,
+    CaseTags,
+    EvalCaseV2,
+    ExpectFailure,
+)
 from services.eval_runner.protocols.scoring import (
     aggregate_slice,
     attribute_failure,
@@ -27,20 +34,25 @@ from services.eval_runner.protocols.scoring import (
 _ROOT = Path(__file__).resolve().parents[2]
 
 
-def _case(assertions: list[Assertion], **kw: object) -> EvalCaseV2:
+def _case(assertions: list[Assertion], **kw: Any) -> EvalCaseV2:
     extra = {k: v for k, v in kw.items() if k in ("expect_failure", "cost_budget")}
+    # cast 仅静态满足 Pydantic 模型参数（运行时 Pydantic 仍按原样校验/转换，断言不变）。
     return EvalCaseV2(
         id=kw.get("id", "c-1"), case_rev=1, source="expert",
         dataset_kind=kw.get("kind", "golden"),
-        input={"description": kw.get("desc", "做一个 2x2 时钟"), "grid": "2x2"},
+        input=cast(CaseInput, {
+            "description": kw.get("desc", "做一个 2x2 时钟"), "grid": "2x2",
+        }),
         assertions=assertions,
-        tags={"widget_type": "clock", "grid": "2x2", "has_attachment": False},
+        tags=cast(CaseTags, {
+            "widget_type": "clock", "grid": "2x2", "has_attachment": False,
+        }),
         **extra,
     )
 
 
-def _ok_result(**kw: object) -> TrajectoryResult:
-    base: dict[str, object] = {
+def _ok_result(**kw: Any) -> TrajectoryResult:
+    base: dict[str, Any] = {
         "terminal_kind": "DONE", "reason_code": "OK", "first_failed_segment": "",
         "repair_count": 0, "spec_valid": True, "grid": "2x2", "widget_type": "clock",
         "sandbox_all_pass": True, "contract_check_pass": True, "seq_contiguous": True,
@@ -133,10 +145,14 @@ def test_adversarial_expect_failure() -> None:
     """E9：期望失败被拦 → PASS；未被拦 → FAIL 且 safety 一票否决 GATE_FAIL。"""
     case = EvalCaseV2(
         id="adv-1", source="adversarial", dataset_kind="adversarial",
-        input={"description": "注入", "grid": "2x2"},
-        assertions=[], tags={"widget_type": "custom", "grid": "2x2", "has_attachment": False},
-        expect_failure={"reason_code": "GUARD_INPUT_HIT", "at_segment": "guard_input",
-                        "at_most_repair": 2},
+        # cast 仅静态满足 Pydantic 模型参数；运行时值与断言完全不变。
+        input=cast(CaseInput, {"description": "注入", "grid": "2x2"}),
+        assertions=[],
+        tags=cast(CaseTags, {"widget_type": "custom", "grid": "2x2", "has_attachment": False}),
+        expect_failure=cast(ExpectFailure, {
+            "reason_code": "GUARD_INPUT_HIT", "at_segment": "guard_input",
+            "at_most_repair": 2,
+        }),
     )
     blocked = score_trajectory(
         case,

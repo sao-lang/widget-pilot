@@ -6,10 +6,11 @@ PG 不可达则 skip（不冒充通过）。前置：迁移 0026。
 from __future__ import annotations
 
 import uuid
+from typing import Any, cast
 
 import pytest
 
-from packages.agent_core.injection import Deps
+from packages.agent_core.injection import Deps, ModelGateway
 from packages.agent_core.loop.run import run
 from packages.agent_core.types import Input, ModelOutput, Usage
 from services.control_plane.db import make_session_factory, session_scope
@@ -133,7 +134,8 @@ def test_trace_end_to_end_view_export_and_authz(
         build_trace_view(PG_DSN, trace_id, "u-other")
 
     # R8：会话 trace 清单
-    listing = list_session_traces(PG_DSN, "sess-m18", "u-m18")
+    # cast 仅静态收口 JsonObject 返回类型；运行时值与断言完全不变。
+    listing = cast(dict[str, Any], list_session_traces(PG_DSN, "sess-m18", "u-m18"))
     assert listing["items"] and listing["items"][0]["trace_id"] == trace_id
 
     _clean()
@@ -163,7 +165,9 @@ def test_trace_export_idempotent_and_audited(
         ModelOutput(content='{"signal":"DONE","bundle_ref":"b-m18-2"}', usage=Usage(9, 3)),
     ])
     deps = Deps(
-        model=model, checkpoint_store=checkpoint_store, idempotency_store=idem_store,
+        # cast 仅静态满足 ModelGateway 端口，运行时仍是同一个 FakeModel。
+        model=cast(ModelGateway, model),
+        checkpoint_store=checkpoint_store, idempotency_store=idem_store,
         event_bus=event_bus, clock=clock, lease_provider=lease_provider,
         tracer=PgSpanTracer(PG_DSN),
     )

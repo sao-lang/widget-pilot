@@ -27,7 +27,14 @@ from sqlalchemy import select
 from packages.agent_core.errors import CoreError
 from packages.agent_core.injection import Deps, EventBus, SeqAllocator
 from packages.agent_core.model import provider as model_provider
-from packages.agent_core.types import CheckpointNode, JsonObject, Message, ModelOutput, State
+from packages.agent_core.types import (
+    CheckpointNode,
+    Message,
+    ModelOutput,
+    State,
+)
+
+# JsonObject 由 packages.contracts.types 统一 re-export（与 agent_core 同一类型），此处单一来源。
 from packages.contracts.types import JsonObject
 from services.control_plane.db import make_session_factory, session_scope
 from services.control_plane.models import Checkpoint

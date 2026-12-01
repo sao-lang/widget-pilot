@@ -10,11 +10,14 @@
 
 from __future__ import annotations
 
+from typing import Any, cast
+
 import pytest
 import redis
 
-from packages.agent_core.injection import Deps
+from packages.agent_core.injection import Deps, ModelGateway
 from packages.contracts.enums import ReasonCode, SessionState
+from packages.contracts.types import TaskFields
 from services.control_plane.accounts.pg_stores import PgUserStore
 from services.control_plane.accounts.stores import UserRow
 from services.control_plane.attachments.pg_stores import PgAttachmentStore
@@ -96,7 +99,7 @@ def test_injection_is_blocked_before_model() -> None:
     )
     model = FakeModel()  # 无脚本：若被调用会抛错（证明护栏短路生效）
     deps = Deps(
-        model=model,
+        model=cast(ModelGateway, model),  # cast 仅静态满足端口，运行时替身不变
         checkpoint_store=None,  # type: ignore[arg-type]  # 护栏短路不进 run()，无需 checkpoint
         idempotency_store=InMemoryIdempotencyStore(),
         event_bus=InMemoryEventBus(),
@@ -150,7 +153,7 @@ def test_injection_hit_persisted_to_guard_hit_pg() -> None:
         }
     )
     deps = Deps(
-        model=FakeModel(),  # 无脚本：若被调用会抛错（证明护栏短路）
+        model=cast(ModelGateway, FakeModel()),  # cast 静态满足端口；无脚本替身运行时不变
         checkpoint_store=None,  # type: ignore[arg-type]
         idempotency_store=InMemoryIdempotencyStore(),
         event_bus=InMemoryEventBus(),
@@ -189,7 +192,7 @@ def test_pg_stores_injected_and_written() -> None:
     )
     result = validator(
         "做一个 4x4 日历控件",
-        {
+        cast(TaskFields, {  # cast 仅静态满足 TaskFields，运行时字段字典不变
             "session_id": "s-pg",
             "user_id": "u-pg-test",
             "run_id": "r-pg",
@@ -198,7 +201,7 @@ def test_pg_stores_injected_and_written() -> None:
             "attachment_ids": [],
             "clarified_grid": None,
             "clarification_reply": "",
-        },
+        }),
     )
     # 放行路径走完 step11，意图路由日志落 PG
     assert result.ok is True
@@ -255,7 +258,7 @@ def test_ambiguous_attachment_leads_to_awaiting_input() -> None:
     )
     model = FakeModel()  # 无脚本：语义挂起不应进模型
     deps = Deps(
-        model=model,
+        model=cast(ModelGateway, model),  # cast 仅静态满足端口，运行时替身不变
         checkpoint_store=None,  # type: ignore[arg-type]
         idempotency_store=InMemoryIdempotencyStore(),
         event_bus=InMemoryEventBus(),
@@ -287,7 +290,7 @@ def test_clarification_loop_terminates_on_grid_answer() -> None:
     # 第 1 次：充分描述但无 grid → SPEC_MISSING（触发规格询问）
     first = validator(
         "做一个能翻月的日历",
-        {
+        cast(TaskFields, {  # cast 仅静态满足 TaskFields，运行时字段字典不变
             "session_id": "s-clarify",
             "user_id": "u-pg-test",
             "run_id": "r-clarify",
@@ -296,7 +299,7 @@ def test_clarification_loop_terminates_on_grid_answer() -> None:
             "attachment_ids": [],
             "clarified_grid": None,
             "clarification_reply": "",
-        },
+        }),
     )
     assert first.ok is False
     assert first.reason_code is ReasonCode.SPEC_MISSING
@@ -304,7 +307,7 @@ def test_clarification_loop_terminates_on_grid_answer() -> None:
     # 第 2 次：用户答 "4x4" → server 解析为 clarified_grid=4x4 + 澄清标记 → 放行
     second = validator(
         "4x4",
-        {
+        cast(TaskFields, {  # cast 仅静态满足 TaskFields，运行时字段字典不变
             "session_id": "s-clarify",
             "user_id": "u-pg-test",
             "run_id": "r-clarify-2",
@@ -313,7 +316,7 @@ def test_clarification_loop_terminates_on_grid_answer() -> None:
             "clarified_grid": "4x4",
             "clarification_reply": "1",
             "attachment_ids": [],
-        },
+        }),
     )
     assert second.ok is True, f"澄清后仍被拒：{second.reason_code}"
     assert second.grid_source is not None and second.grid_source.value == "clarified"
@@ -322,7 +325,7 @@ def test_clarification_loop_terminates_on_grid_answer() -> None:
     # clarified_grid=4x4 + 澄清标记，即使 answer 不是精确枚举也应放行。
     third = validator(
         "四行四列",
-        {
+        cast(TaskFields, {  # cast 仅静态满足 TaskFields，运行时字段字典不变
             "session_id": "s-clarify",
             "user_id": "u-pg-test",
             "run_id": "r-clarify-3",
@@ -331,7 +334,7 @@ def test_clarification_loop_terminates_on_grid_answer() -> None:
             "clarified_grid": "4x4",
             "clarification_reply": "1",
             "attachment_ids": [],
-        },
+        }),
     )
     assert third.ok is True, f"纯文本规格回答仍被拒：{third.reason_code}"
 
@@ -353,7 +356,7 @@ def test_guard_events_share_main_seq_domain() -> None:
     validator = build_validator(PgAttachmentStore(PG_DSN).get, REDIS_URL, dsn=PG_DSN)
     result = validator(
         "做一个 4x4 日历控件",
-        {
+        cast(TaskFields, {  # cast 仅静态满足 TaskFields，运行时字段字典不变
             "session_id": sid,
             "user_id": "u-pg-test",
             "run_id": "r-seq-domain",
@@ -362,12 +365,13 @@ def test_guard_events_share_main_seq_domain() -> None:
             "attachment_ids": [],
             "clarified_grid": None,
             "clarification_reply": "",
-        },
+        }),
     )
     assert result.ok is True
 
     client = redis.from_url(REDIS_URL)
-    rows = client.xrange(f"checkpoint:events:{sid}")
+    # cast 仅静态收口 redis-py 的 Optional/bytes 声明；运行时字段字典与断言不变。
+    rows = cast(list[tuple[Any, Any]], client.xrange(f"checkpoint:events:{sid}"))
     assert rows, "护栏事件未写入会话事件流"
     # redis-py xrange 返回的 field 名可能是 str 或 bytes，兼容两种
     event_seqs = [
@@ -398,7 +402,7 @@ def test_invalid_grid_is_deterministic_reject_not_exception() -> None:
     validator = build_validator(PgAttachmentStore(PG_DSN).get, REDIS_URL, dsn=PG_DSN)
     result = validator(
         "做一个日历",
-        {
+        cast(TaskFields, {  # cast 仅静态满足 TaskFields，运行时字段字典不变
             "session_id": "s-bad-grid",
             "user_id": "u-pg-test",
             "run_id": "r-bad-grid",
@@ -407,7 +411,7 @@ def test_invalid_grid_is_deterministic_reject_not_exception() -> None:
             "attachment_ids": [],
             "clarified_grid": None,
             "clarification_reply": "",
-        },
+        }),
     )
     assert result.ok is False
     # M1：非法 grid 是不可补救的入参错误 → CONTRACT_MISMATCH（拒绝码），

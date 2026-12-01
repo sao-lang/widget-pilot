@@ -21,10 +21,11 @@ from __future__ import annotations
 
 import itertools
 import json
+from typing import cast
 
 import pytest
 
-from packages.agent_core.injection import Deps
+from packages.agent_core.injection import Deps, ModelGateway
 from packages.agent_core.loop.run import run
 from packages.agent_core.types import ModelOutput, Usage
 from packages.contracts.enums import ModelTier
@@ -195,7 +196,8 @@ def test_seq_domain_single_counter_no_collision(seq_env) -> None:
     allocator_ext = _make_allocator(shared)
 
     deps = Deps(
-        model=ConcurrentEmitModel(allocator_ext, bus, per_call=3),
+        # cast 仅静态满足 ModelGateway 端口，运行时仍是同一个测试替身。
+        model=cast(ModelGateway, ConcurrentEmitModel(allocator_ext, bus, per_call=3)),
         checkpoint_store=_checkpoint_store(),
         idempotency_store=_idem_store(),
         event_bus=bus,
@@ -253,7 +255,8 @@ def test_run_tail_events_each_allocate_from_allocator(seq_env) -> None:
     allocator = _make_allocator(shared)
 
     deps = Deps(
-        model=ConcurrentEmitModel(allocator, bus, per_call=0),
+        # cast 仅静态满足 ModelGateway 端口，运行时仍是同一个测试替身。
+        model=cast(ModelGateway, ConcurrentEmitModel(allocator, bus, per_call=0)),
         checkpoint_store=_checkpoint_store(),
         idempotency_store=_idem_store(),
         event_bus=bus,
@@ -280,7 +283,8 @@ def test_typed_emitter_reasoning_no_collision_after_run(seq_env) -> None:
     allocator = _make_allocator(shared)
 
     deps = Deps(
-        model=ConcurrentEmitModel(allocator, bus, per_call=0),
+        # cast 仅静态满足 ModelGateway 端口，运行时仍是同一个测试替身。
+        model=cast(ModelGateway, ConcurrentEmitModel(allocator, bus, per_call=0)),
         checkpoint_store=_checkpoint_store(),
         idempotency_store=_idem_store(),
         event_bus=bus,

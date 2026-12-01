@@ -15,7 +15,7 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
@@ -223,12 +223,16 @@ def test_write_back_ask_user_carries_question_in_evidence() -> None:
         ) -> None:
             self.args = (session_id, user_id, reason_code, evidence_ref)
 
+    from services.control_plane.sessions.service import SessionService
+
+    # cast 仅静态满足 SessionService 端口，运行时仍是同一个测试替身。
     writeback = WriteBack(
-        deps=None, sessions=_Sessions(), fact_summary_store=None,
+        deps=None, sessions=cast(SessionService, _Sessions()), fact_summary_store=None,
         task_store=None, task_turn_store=None,
         llm_artifact_sink=None, artifact_verifier=None,
     )
-    sessions = writeback._sessions
+    # cast 仅静态还原替身真实类型，运行时仍是同一个 sessions 对象。
+    sessions = cast(Any, writeback._sessions)
     state = State.initial("s1", "r1", "做一个 2x2 待办卡片", None)
     state = state.bump(
         spec=state.spec.model_copy(update={"question": "请确认底图用哪张"})

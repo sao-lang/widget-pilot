@@ -7,11 +7,11 @@ select_task 澄清、失败原因双通道、续做频控、ReasonCode 文案映
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
-from packages.agent_core.types import JsonObject
 from services.deterministic.channel import run_deterministic
-from services.orchestrator.tasks.brief_store import TaskBriefData
+from services.orchestrator.tasks.brief_store import TaskBriefData, TaskBriefStorePort
+from services.orchestrator.tasks.ports import TaskStorePort
 
 
 class _FakeTaskLocator:
@@ -67,14 +67,15 @@ def _brief(task_id: str, description: str, slots: dict | None = None) -> TaskBri
     )
 
 
-def _run_continue(description: str, *, locator: Any, reader: Any) -> JsonObject:
-    return run_deterministic(
+def _run_continue(description: str, *, locator: Any, reader: Any) -> dict[str, Any]:
+    # cast 仅收口静态类型：运行时仍是同一 ChannelResult，断言与行为完全不变。
+    return cast(dict[str, Any], run_deterministic(
         description,
         user_id="u1",
         session_id="s1",
         task_locator=locator,
         brief_reader=reader,
-    )
+    ))
 
 
 def test_continue_locates_cancelled_task_and_reads_brief() -> None:
@@ -188,9 +189,11 @@ def test_dispatcher_ensure_task_row_direct_path() -> None:
             briefs.append(brief)
 
     d = Dispatcher.__new__(Dispatcher)
-    d._task_store = _Store()
-    d._brief_store = _Briefs()
-    task = {"description": "做一个 2x2 时钟"}
+    # cast 仅静态满足 TaskStorePort，运行时仍是同一个测试替身。
+    d._task_store = cast(TaskStorePort, _Store())
+    # cast 仅静态满足 TaskBriefStorePort，运行时仍是同一个测试替身。
+    d._brief_store = cast(TaskBriefStorePort, _Briefs())
+    task: dict[str, Any] = {"description": "做一个 2x2 时钟"}
     d._ensure_task_row(
         task, "s1", "run-abc",
         {"task_type": "generate", "description": "做一个 2x2 时钟"},
@@ -222,8 +225,10 @@ def test_dispatcher_ensure_task_row_idempotent_on_existing_brief() -> None:
             appended.append(brief)
 
     d = Dispatcher.__new__(Dispatcher)
-    d._task_store = _Store()
-    d._brief_store = _Briefs()
-    task = {"description": "做一个时钟", "task_id": "t-1"}
+    # cast 仅静态满足 TaskStorePort，运行时仍是同一个测试替身。
+    d._task_store = cast(TaskStorePort, _Store())
+    # cast 仅静态满足 TaskBriefStorePort，运行时仍是同一个测试替身。
+    d._brief_store = cast(TaskBriefStorePort, _Briefs())
+    task: dict[str, Any] = {"description": "做一个时钟", "task_id": "t-1"}
     d._ensure_task_row(task, "s1", "run-1", {"task_type": "create"})
     assert appended == []

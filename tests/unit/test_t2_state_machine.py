@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+from typing import cast
+
 from packages.agent_core.types import State, Terminal, TerminalKind
 from packages.contracts.enums import SessionState
 from services.control_plane.audit.ledger import AuditActions
@@ -105,7 +107,8 @@ def test_write_back_stale_run_does_not_overwrite() -> None:
 
     sessions = _SessionStub(run_id="run-new", state=SessionState.RUNNING)
     wb = WriteBack(
-        deps=None, sessions=sessions, fact_summary_store=None,
+        # cast 仅静态满足 SessionService 端口，运行时仍是同一个测试替身。
+        deps=None, sessions=cast(SessionService, sessions), fact_summary_store=None,
         task_store=None, task_turn_store=None,
         llm_artifact_sink=None, artifact_verifier=None,
     )
@@ -123,7 +126,8 @@ def test_write_back_same_run_failed_still_lands() -> None:
 
     sessions = _SessionStub(run_id="run-same", state=SessionState.RUNNING)
     wb = WriteBack(
-        deps=None, sessions=sessions, fact_summary_store=None,
+        # cast 仅静态满足 SessionService 端口，运行时仍是同一个测试替身。
+        deps=None, sessions=cast(SessionService, sessions), fact_summary_store=None,
         task_store=None, task_turn_store=None,
         llm_artifact_sink=None, artifact_verifier=None,
     )

@@ -9,6 +9,7 @@ from typing import cast
 import pytest
 from PIL import Image
 
+from packages.agent_core.injection import ModelGateway
 from packages.agent_core.tools.registry import (
     REGISTRY,
     capability_detail,
@@ -88,8 +89,9 @@ def test_vision_tools_registered_and_l1_schema_real() -> None:
     unfreeze_registry()
     REGISTRY.clear()
     data = _png((1, 2, 3))
+    # cast 仅静态满足 ModelGateway 端口，运行时仍是同一个测试替身。
     register_capabilities(
-        gateway=MockGateway('{"elements":[]}'),
+        gateway=cast(ModelGateway, MockGateway('{"elements":[]}')),
         blob_reader=lambda ref: data,
         derived_writer=MemoryWriter(),
     )

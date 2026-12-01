@@ -134,6 +134,8 @@ def create_prod_app() -> FastAPI:
             "session_id": session_id, "run_id": "", "description": description,
             "grid": None, "attachment_ids": [], "clarified_grid": None,
             "clarification_reply": "", "user_id": user_id,
+            # TaskFields 必填键；空串 = 普通任务（消费方 .get("child_task", "") 等价，运行语义不变）
+            "child_task": "",
         }
         return bool(real_validator(description, fields).ok)
 

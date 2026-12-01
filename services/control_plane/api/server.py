@@ -33,6 +33,7 @@ from fastapi import (
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from packages.agent_core.injection import SeqAllocator, Tracer
 from packages.contracts.enums import ReasonCode, SessionState
 from packages.contracts.types import ApiEnvelope, JsonObject, JsonValue
 from services.control_plane.accounts.service import (
@@ -261,8 +262,8 @@ def create_app(
     trace_dsn: str | None = None,
     eval_dsn: str | None = None,
     cancel_sink: Callable[[str], None] | None = None,
-    trace_sink: object | None = None,
-    entry_seq_allocator: object | None = None,
+    trace_sink: Tracer | None = None,  # 既有 Tracer 端口精确注解替代 object；span 调用点零改动
+    entry_seq_allocator: SeqAllocator | None = None,  # 既有 SeqAllocator 端口精确注解替代 object
 ) -> FastAPI:
     """构造 M04 API app（所有真实依赖必须显式注入，源码不保留测试桩）。
 

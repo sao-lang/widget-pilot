@@ -17,9 +17,8 @@ def main() -> int:
         print("ENV-MISSING: SILICONFLOW_API_KEY")
         return 2
     os.environ.setdefault("WIDGETPILOT_MODEL_PROVIDERS", "infra/deploy/model_providers.yaml")
-    from services.orchestrator.deps import build_deps  # noqa: F401  (装配路径校验)
-
     from packages.agent_core.model.providers.registry import build_registry_gateway
+    from services.orchestrator.deps import build_deps  # noqa: F401  (装配路径校验)
 
     gateway = build_registry_gateway(os.environ["WIDGETPILOT_MODEL_PROVIDERS"])
     from services.guardrails.interpreter.cloud_fc import CloudFcInterpreter

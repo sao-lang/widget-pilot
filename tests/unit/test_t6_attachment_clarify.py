@@ -6,7 +6,8 @@
 
 from __future__ import annotations
 
-from packages.agent_core.types import JsonObject
+from typing import Any, cast
+
 from services.guardrails.attachment_sniff import sniff_text_role
 
 
@@ -46,14 +47,17 @@ def test_sniff_plain_text_returns_none() -> None:
 
 
 def _run(description: str, attachments: tuple, *, reader: object | None = None,
-         clarification_answer: str = "") -> JsonObject:
-    from services.deterministic.channel import run_deterministic
+         clarification_answer: str = "") -> dict[str, Any]:
+    from services.deterministic.channel import AssetReader, run_deterministic
 
-    return run_deterministic(
+    # cast 仅收口静态类型：运行时仍是同一 ChannelResult，断言与行为完全不变。
+    return cast(dict[str, Any], run_deterministic(
         description, user_id="u1", session_id="s1",
-        attachments=attachments, asset_reader=reader,
+        attachments=attachments,
+        # cast 仅静态满足 AssetReader 端口，运行时还是传入同一个测试替身。
+        asset_reader=cast(AssetReader, reader) if reader is not None else None,
         clarification_answer=clarification_answer,
-    )
+    ))
 
 
 def test_css_attachment_requires_role_clarification() -> None:

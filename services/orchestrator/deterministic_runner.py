@@ -10,11 +10,15 @@ Dispatcher 未注入 runner 即走纯 LLM 链路（fail-open）。本模块零�
 from __future__ import annotations
 
 import logging
+from typing import TYPE_CHECKING
 
 from packages.agent_core.tools.invoke import load as load_capability
 from packages.agent_core.types import Input, JsonObject
 from services.control_plane.attachments.pg_stores import PgAttachmentStore
 from services.deterministic.channel import run_deterministic
+
+if TYPE_CHECKING:
+    from packages.agent_core.injection import ModelGateway
 
 __all__ = ["build_deterministic_runner", "merge_clarification_into_description"]
 
@@ -41,7 +45,9 @@ class _SessionWidgetQuery:
         return self._store.list_by_session(user_id, session_id, None, limit)
 
 
-def build_deterministic_runner(*, dsn: str, gateway: object | None = None) -> object | None:
+# gateway 收窄为 ModelGateway 而非 object：CloudFcInterpreter 构造需要该 Protocol，
+# 运行期注入值不变，仅补齐静态类型契约（ADR-030 complete 签名含 tools 后）。
+def build_deterministic_runner(*, dsn: str, gateway: ModelGateway | None = None) -> object | None:
     """装配真实信息准备 runner；依赖不全返回 None（fail-open 到纯 LLM，非造假）。
 
     依赖：PG（bundle 定位 + 附件索引）。素材读取（图片 data URL）由 worker 注入
@@ -138,7 +144,7 @@ def _brief_reader(dsn: str):
         return None
 
 
-def _cloud_fc(gateway: object | None):
+def _cloud_fc(gateway: ModelGateway | None):
     """云端 FC 兜底装配（ADR-028 目标9）：缺 gateway 返回 None（关闭）。"""
     if gateway is None:
         return None

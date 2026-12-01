@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from dataclasses import replace as _dc_replace
 from pathlib import Path
+from typing import cast
 
 _REPO = Path(__file__).resolve().parents[2]
 _QUEUE_KEY = "orchestrator:tasks"  # 与 dispatcher.TASK_QUEUE_KEY 一致（测试隔离用）
@@ -178,6 +179,7 @@ def build_e2e() -> dict:
         )
 
     from services.orchestrator.deterministic_runner import build_deterministic_runner
+    from services.orchestrator.dispatch import DeterministicRunnerFn
 
     def _brief_store_or_none(dsn: str):
         """ADR-028：任务书 store 装配（与 worker.py 同款，缺依赖诚实降级）。"""
@@ -215,7 +217,10 @@ def build_e2e() -> dict:
         # ADR-024 v2：信息准备通道对齐生产接线（解释/附件工具链/修改定位 →
         # interp_context 拼进 prompt 交主 LLM）——场景矩阵必须覆盖 llm-prepared
         # 路径，否则 v2 验收失真。缺依赖（PG）时工厂返回 None → 纯 LLM 链路。
-        deterministic_runner=_prepared_runner,
+        # cast 仅静态收口工厂的 object|None 返回；运行时 runner 与降级路径不变。
+        deterministic_runner=cast(
+            DeterministicRunnerFn | None, _prepared_runner,
+        ),
         terminal_event_emitter=make_terminal_event_emitter(deps),
         artifact_verifier=_verify_bundle,
         occurrence_sink=occurrence_store.append,

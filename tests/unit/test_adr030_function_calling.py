@@ -5,17 +5,20 @@
 from __future__ import annotations
 
 import json
+from typing import Any, cast
 
 import httpx
 import pytest
 
+from packages.agent_core.injection import ModelGateway
 from packages.agent_core.model import provider as model_provider
 from packages.agent_core.model.providers.protocol import ProviderRequest
 from packages.agent_core.model.providers.registry import ProviderRegistryGateway
 from packages.agent_core.types import Message, ModelOutput, Usage
+from packages.contracts.enums import ModelTier
 from services.guardrails.interpreter.cloud_fc import CloudFcInterpreter
 
-_OK_OUT = ModelOutput(content="fine", usage=Usage(1, 1), tier="standard", raw={})
+_OK_OUT = ModelOutput(content="fine", usage=Usage(1, 1), tier=ModelTier.STANDARD, raw={})
 
 
 # ---- provider 层：tools 进请求体 + 非流式 tool_calls 解析 ----
@@ -65,7 +68,9 @@ def test_provider_complete_sends_tools_and_parses_tool_calls(
     )
     body = captured["body"]
     assert body["tools"] == tools  # 原样透传
-    assert out.tool_calls and out.tool_calls[0]["function"]["name"] == "submit_intent"
+    # cast 仅静态收窄 JsonValue 嵌套，运行时 tool_calls 与断言不变。
+    calls = cast(tuple[dict[str, Any], ...], out.tool_calls)
+    assert calls and calls[0]["function"]["name"] == "submit_intent"
     assert out.usage.input_tokens == 3
 
 
@@ -170,7 +175,7 @@ class _FcGateway:
         tools: list[dict] | None = None,
     ) -> ModelOutput:
         self.calls.append({"tools": tools, "tier": tier})
-        return ModelOutput(content="", usage=Usage(10, 10), tier="cheap", raw={}, tool_calls=self._tool_calls)
+        return ModelOutput(content="", usage=Usage(10, 10), tier=ModelTier.CHEAP, raw={}, tool_calls=self._tool_calls)
 
 
 class _LegacyGateway:
@@ -182,7 +187,7 @@ class _LegacyGateway:
 
     def complete(self, messages: list[Message], tier: str, stream: bool) -> ModelOutput:
         self.calls += 1
-        return ModelOutput(content=self._content, usage=Usage(10, 10), tier="cheap")
+        return ModelOutput(content=self._content, usage=Usage(10, 10), tier=ModelTier.CHEAP)
 
 
 def _envelope(intent: str, slots: dict, confidence: float = 0.9) -> str:
@@ -222,7 +227,8 @@ def test_cloud_fc_wrong_tool_name_honest_fallback() -> None:
 def test_cloud_fc_legacy_gateway_duck_fallback() -> None:
     """旧签名网关（无 tools 参数）：鸭子探测回落文本信封，存量零破坏。"""
     gw = _LegacyGateway(_envelope("WIDGET_GENERATION", {"grid": "2x2"}))
-    fc = CloudFcInterpreter(gateway=gw)
+    # cast 仅静态满足 ModelGateway 端口，运行时仍是同一个旧签名替身。
+    fc = CloudFcInterpreter(gateway=cast(ModelGateway, gw))
     result = fc.interpret("做一个 2x2 的桌面卡片")
     assert result.kind == "compiled"
     assert gw.calls == 1

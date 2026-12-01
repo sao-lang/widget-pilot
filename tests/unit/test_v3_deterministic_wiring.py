@@ -7,7 +7,9 @@
 """
 from __future__ import annotations
 
-from packages.agent_core.injection import Deps
+from typing import Any, cast
+
+from packages.agent_core.injection import Deps, ModelGateway
 from packages.agent_core.types import JsonObject, ModelOutput, Usage
 from packages.contracts.enums import SessionState
 from packages.contracts.types import TaskFields
@@ -60,7 +62,7 @@ def _setup(description: str = "做一个任务清单"):
                     usage=Usage(1, 1))
     ])
     deps = Deps(
-        model=model,
+        model=cast(ModelGateway, model),  # cast 仅静态满足端口，运行时替身不变
         checkpoint_store=InMemoryCheckpointStore(),
         idempotency_store=InMemoryIdempotencyStore(),
         event_bus=InMemoryEventBus(),
@@ -496,7 +498,8 @@ def test_gate_retry_second_roll_completes() -> None:
     )
     assert dispatcher.process_one() == 1
     assert svc.get(row.id).state is SessionState.COMPLETED
-    assert store.get(row.id).bundle_ref == "model-fixed"
+    # cast 仅静态消除 Optional 告警；运行时查询对象与断言不变。
+    assert cast(Any, store.get(row.id)).bundle_ref == "model-fixed"
     # 重掷反馈进 prompt（结论槽可见门禁反馈）
     prompt_texts = [
         m.content for call in model.calls for m in call["messages"]

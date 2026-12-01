@@ -14,6 +14,7 @@ from packages.agent_core.model.providers.config import load_config, resolve_tier
 from packages.agent_core.model.providers.protocol import ProviderRequest
 from packages.agent_core.model.providers.registry import ProviderRegistryGateway
 from packages.agent_core.types import Message, ModelOutput, Usage
+from packages.contracts.enums import ModelTier
 
 
 def _write_config(tmp_path: Path, text: str) -> str:
@@ -80,7 +81,7 @@ fallback_chain:
 """
 
 _OK = ModelOutput(
-    content="fine", usage=Usage(input_tokens=1, output_tokens=1), tier="standard", raw={}
+    content="fine", usage=Usage(input_tokens=1, output_tokens=1), tier=ModelTier.STANDARD, raw={}
 )
 
 
@@ -322,7 +323,7 @@ def test_registry_logs_cache_hit_when_declared_and_reported(
     cached_out = ModelOutput(
         content="fine",
         usage=Usage(input_tokens=100, output_tokens=8, cached_tokens=64),
-        tier="standard",
+        tier=ModelTier.STANDARD,
         raw={},
     )
     monkeypatch.setattr(
@@ -335,7 +336,7 @@ def test_registry_logs_cache_hit_when_declared_and_reported(
     # 供应商未上报命中（cached_tokens=0）→ 不记日志
     plain_out = ModelOutput(
         content="fine", usage=Usage(input_tokens=100, output_tokens=8),
-        tier="standard", raw={},
+        tier=ModelTier.STANDARD, raw={},
     )
     monkeypatch.setattr(
         gateway, "_adapters", {"provider_a": _ScriptedAdapter([plain_out])}

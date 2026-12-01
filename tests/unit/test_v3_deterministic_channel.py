@@ -12,10 +12,12 @@ from typing import cast
 
 from packages.agent_core.types import JsonObject
 from services.deterministic.channel import (
+    AssetReader,
     collect_image_assets,
     render_interp_context,
     run_deterministic,
 )
+from services.orchestrator.capabilities import DerivedWriter
 
 
 @dataclass(frozen=True)
@@ -385,7 +387,8 @@ def _register_readonly_tools(blob: bytes) -> None:
 
     unfreeze_registry()
     register_capabilities(
-        derived_writer=lambda k, n, d: f"derived/{n}#sha256:{'b' * 64}",
+        # cast 仅静态满足 DerivedWriter 端口，运行时仍是同一个 lambda。
+        derived_writer=cast(DerivedWriter, lambda k, n, d: f"derived/{n}#sha256:{'b' * 64}"),
         blob_reader=lambda ref: blob,
     )
 
@@ -443,7 +446,9 @@ def test_text_css_json_attachments_get_semantic_purpose_and_parse() -> None:
         attachments=(_Att("css1", "text/css"),),
     )
     assert asked["question_kind"] == "attachment_role"
-    assert asked["target_choices"][0]["sniffed_role"] == "style_reference"
+    # cast 仅静态收窄 Optional/JsonValue；运行时结果与断言不变。
+    choices = cast(list[dict[str, object]], asked["target_choices"])
+    assert choices[0]["sniffed_role"] == "style_reference"
     result = run_deterministic(
         "按我上传的样式文件做一个 2x2 天气卡片，风格照着文件来",
         user_id="u1", session_id="sess", load_fn=load_capability,
@@ -469,7 +474,8 @@ def test_oversize_image_gets_honest_note() -> None:
     result = run_deterministic(
         "用这张图作为 2x2 卡片底图", user_id="u1", session_id="sess",
         attachments=(_Img(),),
-        asset_reader=lambda ref: b"\x89PNG" + b"x" * 100_000,
+        # cast 仅静态满足 AssetReader 端口，运行时仍是同一个 lambda。
+        asset_reader=cast(AssetReader, lambda ref: b"\x89PNG" + b"x" * 100_000),
         clarification_answer='{"big1": "visual_reference"}',
     )
     ctx = cast(JsonObject, result["interp_context"])

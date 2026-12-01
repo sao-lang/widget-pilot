@@ -5,10 +5,14 @@ HTTP 打桩只 monkeypatch 本包 ``_post_json`` 出口（零外呼 I11）；fak
 """
 from __future__ import annotations
 
+from typing import cast
+
 import pytest
 
 import packages.agent_core.model.providers.embedding as emb_mod
+from packages.agent_core.injection import ModelGateway
 from packages.agent_core.types import Message, ModelOutput, Usage
+from packages.contracts.enums import ModelTier
 from services.guardrails.gateway_ports import (
     GatewayEmbedder,
     GatewayIntentClassifier,
@@ -30,7 +34,8 @@ class _FakeGateway:
         return ModelOutput(
             content=self._content,
             usage=Usage(input_tokens=10, output_tokens=5),
-            tier=tier,
+            # cast 仅静态满足 ModelTier 声明；StrEnum 运行时值与原字符串相同。
+            tier=cast(ModelTier, tier),
             raw={},
         )
 
@@ -48,8 +53,9 @@ class _FakeEmbeddingProvider:
 
 def test_m20_ports_satisfy_protocols() -> None:
     """M20 义务 #4：真实实现类与 M06 mock 桩同契约（runtime_checkable Protocol）。"""
-    assert isinstance(GatewayIntentClassifier(_FakeGateway("{}")), IntentClassifier)
-    assert isinstance(GatewayIntentGateway(_FakeGateway("{}")), IntentGateway)
+    # cast 仅静态满足 ModelGateway 端口，运行时仍是同一个测试替身。
+    assert isinstance(GatewayIntentClassifier(cast(ModelGateway, _FakeGateway("{}"))), IntentClassifier)
+    assert isinstance(GatewayIntentGateway(cast(ModelGateway, _FakeGateway("{}"))), IntentGateway)
     assert isinstance(
         GatewayEmbedder(_FakeEmbeddingProvider()), Embedder  # type: ignore[arg-type]
     )
@@ -87,7 +93,8 @@ def test_l3_classifier_parse_rules(
     content: str, expect_parseable: bool, expect_intent: str | None
 ) -> None:
     """L3：可解析裁定 / 拒绝类不采纳 / 不可解析升级（ports.py 级联纪律）。"""
-    clf = GatewayIntentClassifier(_FakeGateway(content))
+    # cast 仅静态满足 ModelGateway 端口，运行时仍是同一个测试替身。
+    clf = GatewayIntentClassifier(cast(ModelGateway, _FakeGateway(content)))
     result = clf.classify("帮我把日历加上翻月", 512)
     assert result.parseable is expect_parseable
     assert (result.intent.value if result.intent else None) == expect_intent
@@ -95,7 +102,8 @@ def test_l3_classifier_parse_rules(
 
 def test_l3_token_cap_enforced() -> None:
     """L3 token 上限强制（M06 §6.2：超限裁定按不可解析升级）。"""
-    clf = GatewayIntentClassifier(_FakeGateway('{"intent":"WIDGET_GENERATION"}'))
+    # cast 仅静态满足 ModelGateway 端口，运行时仍是同一个测试替身。
+    clf = GatewayIntentClassifier(cast(ModelGateway, _FakeGateway('{"intent":"WIDGET_GENERATION"}')))
     result = clf.classify("text", 1)  # usage 15 > 1 → 不可解析
     assert result.parseable is False
 
@@ -103,7 +111,8 @@ def test_l3_token_cap_enforced() -> None:
 def test_l4_gateway_uses_frontier_tier() -> None:
     """L4：走 frontier 档（M20 fallback_chain.frontier 解析），只做放行方向归类。"""
     gw_model = _FakeGateway('{"intent":"WIDGET_MODIFY"}')
-    l4 = GatewayIntentGateway(gw_model)
+    # cast 仅静态满足 ModelGateway 端口，运行时仍是同一个测试替身。
+    l4 = GatewayIntentGateway(cast(ModelGateway, gw_model))
     result = l4.resolve("改一下颜色", 256)
     assert result.parseable is True
     assert result.intent is not None and result.intent.value == "WIDGET_MODIFY"

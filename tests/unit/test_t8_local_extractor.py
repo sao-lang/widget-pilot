@@ -6,6 +6,8 @@ tests/support 注入 fake 抽取器——锁协议语义、确定性后处理、
 
 from __future__ import annotations
 
+from typing import cast
+
 from services.guardrails.interpreter.local_extractor import LocalExtractorInterpreter
 from services.guardrails.interpreter.types import LayerUsed
 
@@ -87,7 +89,8 @@ def test_extractor_out_of_scope_via_intent() -> None:
 def test_extractor_unhealthy_backend_honest_fallback() -> None:
     """后端不健康/加载失败 → LAYER_UNAVAILABLE fallback（不造假）。"""
     itp = _itp([], )
-    itp._backend.healthy = False
+    # cast 仅静态还原替身真实类型，运行时仍是同一个 backend 对象。
+    cast(_FakeExtractorBackend, itp._backend).healthy = False
     result = itp.interpret("做一个 2x2 时钟")
     assert result.kind == "fallback"
     assert result.reason == "LAYER_UNAVAILABLE"
@@ -113,7 +116,7 @@ def test_manager_lazy_load_and_singleton() -> None:
 
 def test_knn_retired_no_residue() -> None:
     """退役清单（红线3）：LocalModelInterpreter/OnnxEmbedder 无残留。"""
-    import importlib
+    import importlib.util
 
     assert importlib.util.find_spec("services.guardrails.interpreter.local_model") is None
     for module in (

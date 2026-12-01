@@ -17,6 +17,10 @@ ChannelRouter+run() → WriteBack/Aggregator。**ACK 收口唯一出口**：任�
 - 仅 _handle 正常返回才 ACK；异常留 PEL 由 XAUTOCLAIM 重投，超限写死信；
 - 恢复任务由 worker 从 sessions 表按 run_id 反查完整 session_id/user_id 后入队；
 - DONE 无可信产物转 FAILED（不假绿）。
+
+类型契约：Task 走 JsonObject（Redis JSON 边界，取值先经 task_str 收窄）；
+interp_context 同为 JsonObject，其嵌套 instances/target 先 isinstance 判型再取字段；
+brief_store 以 TaskBriefStorePort 精确注解（append-only 端口，鸭子实现零改动）。
 """
 
 from __future__ import annotations
@@ -92,6 +96,7 @@ from services.orchestrator.llm_artifact import LlmArtifactSinkFn
 from services.orchestrator.memory.ports import FactSummaryStorePort
 from services.orchestrator.reasoning import ReasoningStage
 from services.orchestrator.reasoning_events import ReasoningSink
+from services.orchestrator.tasks.brief_store import TaskBriefStorePort
 from services.orchestrator.tasks.ports import PlanLLM, TaskStorePort, TaskTurnStorePort
 from services.orchestrator.tasks.states import TaskState
 
@@ -133,7 +138,7 @@ class Dispatcher:
         plan_llm: PlanLLM | None = None,
         task_turn_store: TaskTurnStorePort | None = None,
         deterministic_runner: DeterministicRunnerFn | None = None,
-        brief_store: object | None = None,
+        brief_store: TaskBriefStorePort | None = None,
         terminal_event_emitter: Callable[[State], None] | None = None,
         artifact_verifier: Callable[[str, str], bool] | None = None,
         occurrence_sink: OccurrenceSink | None = None,
@@ -418,17 +423,19 @@ class Dispatcher:
             if (
                 ctx_type in ("continue", "modify")
                 and isinstance(target, dict)
-                and isinstance(target.get("brief"), dict)
+                and isinstance(raw_brief := target.get("brief"), dict)
             ):
                 from services.orchestrator.tasks.brief_merge import merge_brief_payload
 
-                target_brief = target["brief"]
+                # 复用判型时的局部变量，避免二次索引丢失窄化（取值与运行路径不变）
+                target_brief = raw_brief
                 new_slots: JsonObject = {}
                 instances = interp_context.get("instances")
                 if isinstance(instances, list):
                     for inst in instances:
-                        if isinstance(inst, dict) and isinstance(inst.get("slots"), dict):
-                            new_slots.update(inst["slots"])
+                        if isinstance(inst, dict) and isinstance(slots := inst.get("slots"), dict):
+                            # 复用判型时的局部变量；原二次索引取值相同，仅静态窄化生效
+                            new_slots.update(slots)
                 parent_brief_id = str(target_brief.get("brief_id") or "")
                 payload = merge_brief_payload(
                     target_brief,

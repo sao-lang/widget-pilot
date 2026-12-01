@@ -64,6 +64,7 @@ def gen_images():
     # 底图：竖向渐变 + 标题字（visual_reference / 底图形态）
     im = Image.new("RGB", (400, 240))
     px = im.load()
+    assert px is not None  # 新建 RGB 图像 load() 恒有像素访问器；仅收窄 Optional，运行路径不变
     for y in range(240):
         for x in range(400):
             px[x, y] = (30 + x // 8, 60 + y // 4, 140 - x // 10)

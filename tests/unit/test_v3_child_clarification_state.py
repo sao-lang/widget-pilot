@@ -12,7 +12,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import cast
 
-from packages.agent_core.injection import Deps
+from packages.agent_core.injection import Deps, ModelGateway
 from packages.agent_core.types import JsonObject
 from packages.contracts.enums import SessionState
 from packages.contracts.types import TaskFields
@@ -96,7 +96,7 @@ def _setup(child_task: bool = True):
 
     clock = FakeClock()
     deps = Deps(
-        model=FakeModel(),
+        model=cast(ModelGateway, FakeModel()),  # cast 仅静态满足端口，运行时替身不变
         checkpoint_store=InMemoryCheckpointStore(),
         idempotency_store=InMemoryIdempotencyStore(),
         event_bus=InMemoryEventBus(),

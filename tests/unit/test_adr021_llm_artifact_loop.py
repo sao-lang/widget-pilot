@@ -10,8 +10,10 @@ fake 只在测试侧显式构造，不进生产源码。
 """
 from __future__ import annotations
 
+from typing import cast
+
 from packages.agent_core.context.slots import SYSTEM_CONTRACT_TEXT, assemble
-from packages.agent_core.injection import Deps
+from packages.agent_core.injection import Deps, ModelGateway
 from packages.agent_core.loop.run import apply_model_output
 from packages.agent_core.types import ModelOutput, SlotConfig, State
 from packages.contracts.enums import SessionState
@@ -123,7 +125,7 @@ def _setup(description: str, model_content: str):
     model = FakeModel()
     model.set_script([ModelOutput(content=model_content)])
     deps = Deps(
-        model=model,
+        model=cast(ModelGateway, model),  # cast 仅静态满足端口，运行时替身不变
         checkpoint_store=InMemoryCheckpointStore(),
         idempotency_store=InMemoryIdempotencyStore(),
         event_bus=InMemoryEventBus(),

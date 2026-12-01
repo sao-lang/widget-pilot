@@ -4,9 +4,13 @@ PG 不可达则 skip。前置：迁移 0026。
 """
 from __future__ import annotations
 
+from collections.abc import Iterator
+from typing import Any, cast
+
 import pytest
 
 from packages.agent_core.errors import CoreError
+from packages.agent_core.types import JsonObject
 from services.control_plane.db import make_session_factory
 from services.control_plane.models import EvalCaseIndex
 from services.eval_runner.experiments.cards import ExperimentStore
@@ -39,7 +43,7 @@ def _clean() -> None:
 
 
 @pytest.fixture(autouse=True)
-def _setup() -> None:
+def _setup() -> Iterator[None]:
     _clean()
     yield
     _clean()
@@ -55,9 +59,12 @@ def test_dataset_publish_immutable_versioning() -> None:
     assert r2["dataset_rev"] == 1  # 同内容幂等
     modified = [dict(c, input={"description": c["input"]["description"] + " 改", "grid": "2x2"})
                 for c in cases]
-    r3 = store.publish_dataset("ds-m19", "golden", modified, created_by="curator-1")
+    # cast 仅静态收口数据集载荷类型；运行时字典内容与断言不变。
+    r3 = store.publish_dataset("ds-m19", "golden", cast(list[JsonObject], modified),
+                               created_by="curator-1")
     assert r3["dataset_rev"] == 2  # 升版
-    listing = store.list_datasets()
+    # cast 仅静态收窄 JsonValue；运行时清单与断言不变。
+    listing = cast(list[dict[str, Any]], store.list_datasets())
     assert any(d["dataset_id"] == "ds-m19" and int(d["dataset_rev"]) == 2 for d in listing)
     # case 索引已落
     factory = make_session_factory(PG_DSN)

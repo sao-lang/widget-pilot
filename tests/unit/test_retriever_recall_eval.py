@@ -10,6 +10,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -40,19 +41,21 @@ def _q(intent: str = "日历 翻月", grid: str = "4x4") -> RetrievalQuery:
 def test_hit_at_k_known_solution() -> None:
     from services.retriever.eval_recall import hit_at_k
 
-    assert hit_at_k(["a", "b", "c"], {"a"}, 3) == 1.0
-    assert hit_at_k(["b", "c", "a"], {"a"}, 2) == 0.0
-    assert hit_at_k(["b", "c", "a"], {"a"}, 3) == 1.0
-    assert hit_at_k(["b", "c"], {"a"}, 5) == 0.0
+    # frozenset 匹配 relevant 的 Sequence|frozenset 声明；成员/判定语义不变。
+    assert hit_at_k(["a", "b", "c"], frozenset({"a"}), 3) == 1.0
+    assert hit_at_k(["b", "c", "a"], frozenset({"a"}), 2) == 0.0
+    assert hit_at_k(["b", "c", "a"], frozenset({"a"}), 3) == 1.0
+    assert hit_at_k(["b", "c"], frozenset({"a"}), 5) == 0.0
 
 
 def test_mrr_known_solution() -> None:
     from services.retriever.eval_recall import mrr
 
-    assert mrr(["a", "b", "c"], {"b"}) == pytest.approx(0.5)
-    assert mrr(["b", "a"], {"b"}) == pytest.approx(1.0)
-    assert mrr(["a", "b"], {"x"}) == pytest.approx(0.0)
-    assert mrr([], {"a"}) == pytest.approx(0.0)
+    # frozenset 匹配 relevant 的 Sequence|frozenset 声明；成员/判定语义不变。
+    assert mrr(["a", "b", "c"], frozenset({"b"})) == pytest.approx(0.5)
+    assert mrr(["b", "a"], frozenset({"b"})) == pytest.approx(1.0)
+    assert mrr(["a", "b"], frozenset({"x"})) == pytest.approx(0.0)
+    assert mrr([], frozenset({"a"})) == pytest.approx(0.0)
 
 
 def test_ndcg_at_k_known_solution() -> None:
@@ -62,9 +65,10 @@ def test_ndcg_at_k_known_solution() -> None:
     # DCG = 1/log2(2) + 0 + 1/log2(4) = 1.5
     # IDCG = 1/log2(2) + 1/log2(3)
     expected = 1.5 / (1.0 + 1.0 / __import__("math").log2(3))
-    assert ndcg_at_k(["a", "b", "c"], {"a", "c"}, 3) == pytest.approx(expected)
-    assert ndcg_at_k(["a", "c", "b"], {"a", "c"}, 3) == pytest.approx(1.0)
-    assert ndcg_at_k(["b", "c", "a"], {"a"}, 3) == pytest.approx(1.0 / 2.0)
+    # frozenset 匹配 relevant 的 Sequence|frozenset 声明；成员/判定语义不变。
+    assert ndcg_at_k(["a", "b", "c"], frozenset({"a", "c"}), 3) == pytest.approx(expected)
+    assert ndcg_at_k(["a", "c", "b"], frozenset({"a", "c"}), 3) == pytest.approx(1.0)
+    assert ndcg_at_k(["b", "c", "a"], frozenset({"a"}), 3) == pytest.approx(1.0 / 2.0)
 
 
 def test_evaluate_recall_aggregates_rows() -> None:
@@ -209,11 +213,13 @@ class _StubCorpusObjects:
 
 
 def test_retrieval_service_passes_rerank_port_to_search() -> None:
+    from services.retriever.ports import CorpusStorePort
     from services.retriever.service import RetrievalService
 
     port = _RecordingRerank()
     svc = RetrievalService(
-        _StubCorpusStore([Candidate("c1", "日历 翻月", 0.9)]),
+        # cast 仅静态满足 CorpusStorePort，运行时仍是同一个测试替身。
+        cast(CorpusStorePort, _StubCorpusStore([Candidate("c1", "日历 翻月", 0.9)])),
         InMemoryAuditLedger(),
         _StubCorpusObjects(),
         rerank=port,  # type: ignore[arg-type]

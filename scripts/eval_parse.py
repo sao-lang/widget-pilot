@@ -19,9 +19,12 @@ import json
 import sys
 import time
 from pathlib import Path
+from typing import cast
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+
+from packages.agent_core.types import JsonObject
 
 DATASET = ROOT / "packages" / "datasets" / "parse_complex.jsonl"
 
@@ -56,7 +59,8 @@ def classify(item: dict, obj: str) -> tuple[str, dict, float]:
     slots: dict = {}
     instances = ctx.get("instances") or []
     if isinstance(instances, list) and instances:
-        first = instances[0]
+        # interp_context.instances 由确定性通道产出、元素形态恒为任务书 dict；cast 仅收窄静态类型，运行路径不变
+        first = cast(JsonObject, instances[0])
         for k in ("grid", "host"):
             v = first.get(k)
             if isinstance(v, str) and v:

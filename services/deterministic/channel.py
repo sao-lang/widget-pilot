@@ -133,7 +133,8 @@ def _resolve_continue_task(
         list_by_user = getattr(task_locator, "list_by_user", None)
         if callable(list_by_user):
             rows = [
-                row for row in list_by_user(user_id)
+                # callable() 仅收窄到 Callable[..., object]；鸭子探测契约返回任务行列表，cast 运行零改动
+                row for row in cast(Callable[[str], list[JsonObject]], list_by_user)(user_id)
                 if is_continuable_state(str(row.get("state", "")))
             ]
             cross_session = True
@@ -171,7 +172,8 @@ def _resolve_continue_task(
             # 测试替身可能给 dict）。
             brief = cast(JsonObject, (
                 asdict(brief_obj) if dataclasses.is_dataclass(brief_obj)
-                and not isinstance(brief_obj, type) else dict(brief_obj)
+                # 非 dataclass 分支形态为 dict（测试替身/快照）；cast 仅收窄静态类型，dict() 调用不变
+                and not isinstance(brief_obj, type) else dict(cast(dict[str, JsonValue], brief_obj))
             ))
             # 生产 TaskBriefData.payload 才是档案（slots/attachments/target 在
             # 内层）；展平供合并器按统一形状消费（ADR-028 目标4）。

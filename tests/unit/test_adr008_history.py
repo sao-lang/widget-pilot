@@ -4,6 +4,8 @@
 """
 from __future__ import annotations
 
+from typing import cast
+
 import pytest
 
 from packages.agent_core.types import AgentEvent
@@ -13,7 +15,11 @@ from services.control_plane.sessions.history import (
     EventHistoryService,
     HistoryPage,
 )
-from services.orchestrator.adapters import RedisEventBus, make_event_decoder
+from services.orchestrator.adapters import (
+    RedisEventBus,
+    StreamWriter,
+    make_event_decoder,
+)
 from tests.support.adr008 import FakeEventHistory, FakeRedisClient
 
 
@@ -129,12 +135,15 @@ def test_emit_frame_carries_branch_id() -> None:
         def xtrim(self, key, maxlen, approximate):
             return 0
 
-    bus = RedisEventBus("redis://unused", 500, make_event_decoder(), client=_Redis())
+    # cast 仅静态满足 StreamWriter 端口，运行时仍是同一个内存替身。
+    bus = RedisEventBus("redis://unused", 500, make_event_decoder(),
+                        client=cast(StreamWriter, _Redis()))
     ev = AgentEvent(
         seq=7, session_id="s1", run_id="r1", ts="2026-01-01T00:00:00+00:00",
         kind="checkpoint", phase="RUNNING", payload={"rev": 1}, trace_id="t1",
         branch_id="br-42",
     )
     bus.emit(ev)
-    frame = json.loads(bus._client.frames[0])
+    # cast 仅静态还原替身真实类型，运行时读取的仍是同一份 frames。
+    frame = json.loads(cast(_Redis, bus._client).frames[0])
     assert frame["branchId"] == "br-42"

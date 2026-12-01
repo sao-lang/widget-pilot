@@ -3,12 +3,16 @@
 任务书 = interp_context 的持久化形态：任务创建时即落库（kind=initial），
 合并/续做只新增行（kind=merged/continuation，parent_brief_id 指向父任务书）——
 **append-only，绝不 UPDATE 旧行**。契约形状见 packages/contracts/task_brief.schema.json。
+
+类型契约：TaskBriefData.payload 恒为 JsonObject（任务书快照的 JSON 聚集口）；
+TaskBriefStorePort 是 append-only 端口的静态契约，PG 实现与测试替身按结构 conform；
+PG 行在 _brief_from_row 内经最小行视图收窄，cast 只影响静态类型、运行取值不变。
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Protocol
+from typing import Protocol, cast
 
 from packages.agent_core.types import JsonObject
 from services.orchestrator.tasks.states import TaskState
@@ -90,18 +94,33 @@ class TaskBriefStorePort(Protocol):
         ...
 
 
+class _BriefRowView(Protocol):
+    """PG 行的最小读视图：只声明 _brief_from_row 实际访问的字段。"""
+
+    id: object
+    task_id: object
+    session_id: object
+    kind: object
+    task_type: object
+    parent_brief_id: str | None
+    source_description: object
+    payload: JsonObject | None
+    created_at: datetime | None
+
+
 def _brief_from_row(row: object) -> TaskBriefData:  # pragma: no cover - PG 集成覆盖
-    """ORM 行 → 不可变快照。"""
+    """ORM 行 → 不可变快照（行视图只收窄静态类型，运行读取路径不变）。"""
+    r = cast(_BriefRowView, row)  # 行由 TaskBriefRow 查询产出，字段形态由 schema 固定
     return TaskBriefData(
-        brief_id=str(row.id),
-        task_id=str(row.task_id),
-        session_id=str(row.session_id),
-        kind=str(row.kind),
-        task_type=str(row.task_type),
-        parent_brief_id=row.parent_brief_id,
-        source_description=str(row.source_description),
-        payload=dict(row.payload or {}),
-        created_at=getattr(row, "created_at", None),
+        brief_id=str(r.id),
+        task_id=str(r.task_id),
+        session_id=str(r.session_id),
+        kind=str(r.kind),
+        task_type=str(r.task_type),
+        parent_brief_id=r.parent_brief_id,
+        source_description=str(r.source_description),
+        payload=dict(r.payload or {}),
+        created_at=getattr(r, "created_at", None),
     )
 
 

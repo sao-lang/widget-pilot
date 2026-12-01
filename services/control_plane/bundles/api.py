@@ -13,7 +13,7 @@ from uuid import uuid4
 from fastapi import Depends, FastAPI, HTTPException, Query
 from pydantic import BaseModel, ConfigDict
 
-from packages.contracts.types import ApiEnvelope, JsonValue
+from packages.contracts.types import ApiEnvelope, JsonObject, JsonValue
 from services.control_plane.accounts.stores import UserRow
 from services.control_plane.bundles.errors import BundleError
 from services.control_plane.bundles.ports import bundle_error_to_http
@@ -195,7 +195,8 @@ def register_bundle_routes(
         # 2026-11-27 浏览器冒烟补齐：全仓此前没有任何 widget:ready 生产者
         # （桥接契约与前端监听俱在，发送方缺失）——harness 在挂载完成后按
         # BRIDGE_MESSAGES 契约上报 ready，前端 render_timeout 熔断据此解除。
-        grid = str((bundle.get("manifest") or {}).get("grid", "2x2"))
+        # manifest 契约形态为 JSON 对象；cast 仅收窄静态类型，or {} 缺省行为不变
+        grid = str(cast(JsonObject, bundle.get("manifest") or {}).get("grid", "2x2"))
         ready_js = (
             "window.addEventListener('load',function(){"
             f"parent.postMessage({{kind:'widget:ready',bundle_id:'{bundle_id}',grid:'{grid}'}},'*');"

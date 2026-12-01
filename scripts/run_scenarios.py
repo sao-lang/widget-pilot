@@ -195,7 +195,8 @@ def main() -> None:
             "question": question[:200], **flow,
         }
 
-    def cost_of(sid: str) -> dict:
+    # 返回逐行成本列表（一个 session 可有多条 cost_ledger 记录）；标注为 list 与实现一致，运行零改动
+    def cost_of(sid: str) -> list[dict]:
         import asyncio
 
         import asyncpg

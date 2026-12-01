@@ -16,6 +16,11 @@ from __future__ import annotations
 import logging
 import re
 from functools import lru_cache
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from onnxruntime import InferenceSession
+    from tokenizers import Tokenizer
 
 from services.guardrails.interpreter.model_manager import (
     LocalModelManager,
@@ -61,7 +66,10 @@ class _GlinerModel:
 
     estimated_bytes = GLINER_ESTIMATED_BYTES
 
-    def __init__(self, session: object, tokenizer: object, max_width: int) -> None:
+    # 具体库类型精确注解替代 object（TYPE_CHECKING 下导入，运行零改动）；构造点传入的就是两者
+    def __init__(
+        self, session: InferenceSession, tokenizer: Tokenizer, max_width: int,
+    ) -> None:
         self.session = session
         self.tokenizer = tokenizer
         self.max_width = max_width

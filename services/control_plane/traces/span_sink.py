@@ -18,7 +18,7 @@ ADR-028 目标11（追踪完善）：
 from __future__ import annotations
 
 import logging
-from contextvars import ContextVar
+from contextvars import ContextVar, Token
 from datetime import UTC, datetime
 from typing import Self
 from uuid import uuid4
@@ -84,7 +84,8 @@ class _PgSpan:
         self._start_ts: datetime | None = None
         self._ctx: tuple[str, str, str] | None = None
         self._parent: str | None = None
-        self._token: object | None = None
+        # ContextVar.set() 真实返回 Token[str | None]；精确注解替代 object，reset 调用零改动
+        self._token: Token[str | None] | None = None
 
     def __enter__(self) -> Self:
         self._start_ts = datetime.now(UTC)

@@ -14,9 +14,12 @@ CoreError 原样上抛（run.py 契约：retryable 不吞）、任务不 ACK 留
 
 from __future__ import annotations
 
+from typing import cast
+
 import pytest
 import redis
 
+from packages.agent_core.injection import ModelGateway
 from packages.agent_core.types import ModelOutput, Usage
 from services.control_plane.accounts.pg_stores import PgUserStore
 from services.control_plane.accounts.stores import UserRow
@@ -109,7 +112,7 @@ class TestCrashResume:
             ]
         )
         deps = Deps(
-            model=model,
+            model=cast(ModelGateway, model),  # cast 仅静态满足端口，运行时替身不变
             checkpoint_store=build_checkpoint_store(PG_DSN, REDIS_URL),
             idempotency_store=InMemoryIdempotencyStore(),
             event_bus=InMemoryEventBus(),

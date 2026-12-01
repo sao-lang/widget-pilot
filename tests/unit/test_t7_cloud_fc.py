@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 
-from packages.agent_core.types import Message, ModelOutput, Usage
+from packages.agent_core.types import JsonObject, Message, ModelOutput, Usage
 from services.guardrails.interpreter.cloud_fc import CloudFcInterpreter
 from services.guardrails.interpreter.router import InterpreterRouter
 from services.guardrails.interpreter.types import LayerUsed
@@ -21,7 +21,12 @@ class _FakeGateway:
         self._replies = list(replies)
         self.calls: list[dict] = []
 
-    def complete(self, messages: list[Message], tier: str, stream: bool) -> ModelOutput:
+    # tools 形参对齐 ModelGateway Protocol（ADR-030 新增可选参数）；替身不消费 tools，
+    # 仅补齐签名以通过静态检查，运行时行为与断言保持不变。
+    def complete(
+        self, messages: list[Message], tier: str, stream: bool,
+        tools: list[JsonObject] | None = None,
+    ) -> ModelOutput:
         self.calls.append({"tier": tier, "n_messages": len(messages)})
         return ModelOutput(content=self._replies.pop(0), usage=Usage(10, 10))
 

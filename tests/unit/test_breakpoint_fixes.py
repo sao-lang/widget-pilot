@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import inspect
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 
@@ -45,7 +46,8 @@ def test_fork_payload_carries_trace_id() -> None:
     svc = BranchService(
         FakeBranchPort(turns=[(1, "one"), (2, "two")]),  # type: ignore[arg-type]
         audit=_RecordingAudit(),  # type: ignore[arg-type]
-        task_enqueuer=captured.append,
+        # cast 仅静态对齐回调签名，运行时仍是同一个 list.append。
+        task_enqueuer=cast(Any, captured.append),
     )
     svc.fork("t1", turn_id="turn-2", description="edit", user_id="u1")
     assert captured, "enqueuer 必须被调用"
@@ -63,7 +65,8 @@ def test_branch_audit_records_real_trace() -> None:
     svc = BranchService(
         FakeBranchPort(turns=[(1, "one"), (2, "two")]),  # type: ignore[arg-type]
         audit=audit,  # type: ignore[arg-type]
-        task_enqueuer=captured.append,
+        # cast 仅静态对齐回调签名，运行时仍是同一个 list.append。
+        task_enqueuer=cast(Any, captured.append),
     )
     svc.fork("t1", turn_id="turn-2", description="edit", user_id="u1")
     fork_entries = [e for e in audit.entries if e["action"] == "TURN_EDIT_FORK"]

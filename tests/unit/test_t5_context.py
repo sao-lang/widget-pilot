@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from typing import Any, cast
+
 from packages.agent_core.context.budget import ContextBudget
 from packages.agent_core.types import State, Terminal, TerminalKind
 from services.orchestrator.memory.fact_summary import (
@@ -85,11 +87,17 @@ def test_write_back_failed_writes_fact() -> None:
             pass
 
     class _Reader:
-        def read_fact_summary_with_index(store, session_id):
+        def read_fact_summary_with_index(self, store, session_id):
             return 0, ""
 
+    from services.control_plane.sessions.service import SessionService
+    from services.orchestrator.memory.ports import FactSummaryStorePort
+
+    # cast 仅静态满足端口类型；运行时仍是同一个测试替身，断言不变。
     wb = WriteBack(
-        deps=None, sessions=_Sessions(), fact_summary_store=_Store(),
+        deps=None,
+        sessions=cast(SessionService, _Sessions()),
+        fact_summary_store=cast(FactSummaryStorePort, _Store()),
         task_store=None, task_turn_store=None,
         llm_artifact_sink=None, artifact_verifier=None,
     )
@@ -179,5 +187,6 @@ def test_continue_with_new_attachments_uses_same_tool_chain() -> None:
     ctx = result["interp_context"]
     assert ctx is not None
     assert ctx["task_type"] == "continue"
-    briefs = ctx["attachments"]
+    # cast 仅静态收窄 JsonValue；运行时仍是同一份 interp_context，断言不变。
+    briefs = cast(list[dict[str, Any]], ctx["attachments"])
     assert briefs and briefs[0]["id"] == "att-new"

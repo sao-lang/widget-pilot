@@ -23,6 +23,7 @@ import json
 import os
 import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from typing import Any
 
 _DONE = {"signal": "DONE", "bundle_ref": "b-e2e", "reason": "OK"}
 
@@ -92,8 +93,9 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def log_message(self, fmt: str, *args: object) -> None:
-        sys.stderr.write("[mock-llm] " + fmt % args + "\n")
+    # 形参名对齐基类签名（None→Any 仅为静态签名，运行时日志行为不变）。
+    def log_message(self, format: str, *args: Any) -> None:
+        sys.stderr.write("[mock-llm] " + format % args + "\n")
 
 
 def main() -> None:
