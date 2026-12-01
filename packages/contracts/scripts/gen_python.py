@@ -17,6 +17,7 @@ SCHEMA_FILES = [
     ("WidgetSpec", "widget_spec.schema.json"),
     ("WidgetBundle", "widget_bundle.schema.json"),
     ("WidgetRuntime", "widget_runtime.schema.json"),
+    ("IntentIR", "intent_ir.schema.json"),
 ]
 
 PY_TYPE = {

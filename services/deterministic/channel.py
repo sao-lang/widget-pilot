@@ -1,21 +1,23 @@
-"""意图识别 0-LLM 通道（v2 架构）：解释 → 附件工具链 → 信息准备 → 交主 LLM。
+"""意图识别 0-LLM 通道（v2 架构，ADR-032 三层分流）：路由 → 解析 → DB 取数 → 信息准备 → 交主 LLM。
 
-分支统一返回 dict（内部通道结果，不进公共 JSON Schema）：
-- prepared      : 解释成功 → 产出 interp_context（结构化生成上下文：意图、槽位、
+解析分层（ADR-032）：复杂度路由器分流 → SIMPLE 走关键词快路径 /
+LOCAL 走本地 SLM+judge+重试 → 两路均失败落主 LLM 最终兜底（parse_degraded
+标记交 run()）。本分支统一返回 dict（内部通道结果，不进公共 JSON Schema）：
+- prepared      : 解析成功 → 产出 interp_context（结构化生成上下文：意图、槽位、
                   附件工具链结果、图片素材占位符、修改目标），交回编排层拼接
                   prompt 由主 LLM 生成代码。本通道**不产代码、不进沙箱、不返工**。
 - clarification : 缺槽位/目标歧义/取消/会话查询 → 追问（question_kind + missing_slots）
 - rejected      : 越界/拒绝/附件不安全 → FAILED，零模型
-- llm_fallback  : 解释器解析不出 → 仍做附件素材准备（图片占位符），交 run() 主 LLM
+- llm_fallback  : 两路解析均失败 → 仍做附件素材准备 + parse_degraded 标记，交 run() 主 LLM
 
-依赖窄口注入：目标定位 store（修改意图查会话内 widget）、素材读取（图片进
-widget 的唯一通道——沙箱 --network none，data URL 占位符由 llm_artifact 物化时
-确定性替换）、会话查询（列出本会话已生成 widget）。
-本模块零云端模型调用。
+DB_ENRICH：所有路径的目标定位/会话查询/附件处理等 DB 取数统一落 span；
+CLARIFY：澄清出口统一落 span。依赖窄口注入。本模块零云端 LLM 调用
+（主 LLM 兜底只是信息准备，不调云端解析）。
 """
 from __future__ import annotations
 
 import base64
+import contextlib
 import json
 import logging
 import re
@@ -24,7 +26,6 @@ from typing import Protocol, TypedDict, cast
 
 from packages.agent_core.types import JsonObject, JsonValue
 from services.guardrails.constants import AESTHETIC_WORDS, CONTENT_WORDS, PURPOSE_WORDS
-from services.guardrails.interpreter.local_extractor import LocalExtractorInterpreter
 from services.guardrails.interpreter.router import InterpreterRouter
 from services.guardrails.interpreter.rule import RuleInterpreter
 from services.guardrails.interpreter.types import InterpretResult
@@ -65,6 +66,26 @@ class ChannelResult(TypedDict):
     reason: str
     target_choices: list[JsonObject] | None
     session_items: list[JsonObject] | None
+    intent_ir: JsonObject | None
+    parse_route: str
+
+
+class _NullSpanFactory:
+    """无追踪装配的 no-op span 工厂（观测缺失不阻断业务，不编造归属）。"""
+
+    def __call__(self, node: str, session_id: str = "", **attrs: object) -> object:
+        del node, session_id, attrs
+        return contextlib.nullcontext()
+
+
+def _span_attr(span_obj: object, key: str, value: object) -> None:
+    """向已进入的 span 追加属性（无 set_attribute 端口的替身静默跳过）。"""
+    setter = getattr(span_obj, "set_attribute", None)
+    if callable(setter):
+        try:
+            setter(key, value)
+        except Exception as exc:  # noqa: BLE001 - 观测属性失败不阻断业务
+            logger.debug("span attribute set failed (%s): %s", key, exc)
 
 
 class TargetStore(Protocol):
@@ -221,6 +242,10 @@ _SESSION_QUERY_PATTERN = re.compile(
     r"(?:查一下|查查|列出|看看|给我看|显示一下).{0,20}(?:widget|控件|组件|小组件)"
     r"|(?:哪些|已有|生成过).{0,8}(?:widget|控件|组件|小组件)"
     r"|(?:widget|控件).{0,8}(?:有哪些|生成了哪些|有哪些)"
+    # 任务/清单式查询（ADR-032 SESSION_QUERY 族：会话内任务列表查询）
+    r"|(?:会话|session).{0,12}(?:哪些|有哪些|几个).{0,8}(?:任务|控件|widget)"
+    r"|(?:查一下|看看|列出).{0,16}(?:任务|任务在跑|控件)"
+    r"|(?:生成了|做了).{0,8}(?:几个|多少个?|哪些).{0,8}(?:控件|widget|组件|卡片)"
 )
 
 
@@ -229,8 +254,8 @@ def _is_session_query(description: str) -> bool:
     if not _SESSION_QUERY_PATTERN.search(description):
         return False
     # 查询句里的「生成了哪些widget」会被生成动词正则命中，属明确查询语境，
-    # 先排除这类"生成了哪些/生成过"问法再判生成动词。
-    query_only = re.sub(r"生成了哪些|生成过哪些|有哪些", "", description)
+    # 先排除这类"生成了哪些/生成过/生成几个"问法再判生成动词。
+    query_only = re.sub(r"生成了哪些|生成过哪些|有哪些|生成了几个|做了几个|生成几个", "", description)
     return not any(re.search(p, query_only, re.IGNORECASE) for p in WIDGET_GENERATION_PATTERNS)
 
 
@@ -706,21 +731,24 @@ def run_deterministic(
     task_locator: TaskLocator | None = None,
     brief_reader: BriefReader | None = None,
     clarification_answer: str = "",
-    cloud_fc=None,
+    slm=None,
+    trace_span=None,
 ) -> ChannelResult:
-    """一条描述 → 一个通道结果 dict；不调云端模型（llm_fallback 只准备信息）。"""
+    """一条描述 → 一个通道结果 dict；不调云端解析（llm_fallback 只准备信息）。"""
+    span = trace_span if trace_span is not None else _NullSpanFactory()
     itp = interpreter or InterpreterRouter(
         rule=RuleInterpreter(
             capability_load_fn=load_fn if load_fn is not None else None,
         ),
-        # ADR-028 目标9（P2）：本地抽取层取代 kNN（GLiNER schema 绑定抽取；
-        # 权重缺失时内部 fail-safe LAYER_UNAVAILABLE，不造假实现）。
-        local_model=LocalExtractorInterpreter(),
-        # ADR-028 目标9（P1）：云端 FC 兜底第三层（cheap tier 结构化抽取）。
-        # 未注入（缺 gateway/开关 off）保持原 fallback（诚实降级）。
-        cloud_fc=cloud_fc,
+        # ADR-032 第二层：本地 SLM（0.6B-1.7B 约束解码）+ judge + 重试；
+        # 未注入/权重不可用 → 本地层不可用，直接落主 LLM 兜底（诚实降级）。
+        slm=slm,
+        span_factory=span,
     )
-    result = itp.interpret(description, attachments, {"session_id": session_id})
+    result = itp.interpret(description, attachments, {
+        "session_id": session_id,
+        "clarification_answer": clarification_answer,
+    })
     branch = _branch_from(result)
 
     # rejected 必须带非空 reason_code（Terminal 不变量：FAILED 需 reason+evidence）。
@@ -736,18 +764,30 @@ def run_deterministic(
         "reason": reason,
         "target_choices": None,
         "session_items": None,
+        "intent_ir": result.intent_ir,
+        "parse_route": itp.last_route,
     }
+
+    def _clarify() -> ChannelResult:
+        """澄清出口统一落 CLARIFY span（question_kind/missing_slots 留证）。"""
+        with span("CLARIFY", session_id, question_kind=base["question_kind"],
+                  missing_slots=base["missing_slots"]):
+            pass
+        return base
+
     # v2fix Round3 B2：纯查询检测前置到所有分支之前——带 grid 的查询句
     # （「查一下本会话生成了哪些widget，比如2x2的」）解释器会 compiled，
     # 若只认 clarification 分支就会误判为新生成。
     if _is_session_query(description):
-        items = (
-            session_query.list_session_widgets(user_id, session_id, 50)
-            if session_query is not None else []
-        )
+        if session_query is not None:
+            with span("DB_ENRICH", session_id, source="session_query",
+                      desc_head=description[:60]):
+                items = list(session_query.list_session_widgets(user_id, session_id, 50))
+        else:
+            items = []
         base.update(branch="clarification", question_kind="session_query",
                     session_items=list(items))
-        return base
+        return _clarify()
 
     # 附件派生 ref（视频截帧/裁剪等）从解释槽位收集——prepared 分支才有完整槽位。
     # 工具链输出按附件归属的消费在 ctx 构建（chain_by_attachment），平铺串不再需要。
@@ -761,63 +801,77 @@ def run_deterministic(
     if fill is not None and fill.intent_id == "WIDGET_CANCEL":
         base.update(branch="clarification", question_kind="cancel",
                     missing_slots=["cancel_target"])
-        return base
+        return _clarify()
 
     # 修改/继续意图：先定位会话内目标 widget（不定位就等于改错对象）。
+    # DB_ENRICH：目标定位的 DB 取数（bundle 列表/任务行）统一落 span。
     target_summary: JsonObject | None = None
     restored_assets: dict[str, str] = {}
     resolved_task_type = "generate"
     if fill is not None and fill.intent_id in ("WIDGET_MODIFY", "WIDGET_CONTINUE"):
         # ADR-028 目标2：CONTINUE（以及 MODIFY 无 bundle 时）优先定位 DB 任务行
         # （含 CANCELLED/FAILED）+ 读任务书——终态降任务级，取消/失败任务可续做。
+        # ADR-032 决策4：继续任务仅会话内——本会话无候选直接 CLARIFY(continue_target)，
+        # 不再跨会话放宽（跨会话续做沿用 ADR-028 Deferred）。
+        _bundles_cache: list[JsonObject] | None = None
+
+        def _bundles_once() -> list[JsonObject]:
+            """bundle 列表单次取数缓存（条件探测与定位分支共用，不重复查库）。"""
+            nonlocal _bundles_cache
+            if _bundles_cache is None and target_store is not None:
+                _bundles_cache = _db_bundles(target_store, user_id, session_id, span)
+            return _bundles_cache or []
+
         if task_locator is not None and (
             fill.intent_id == "WIDGET_CONTINUE"
-            or (
-                target_store is None
-                or not target_store.list_by_session(user_id, session_id, None, 50)
-            )
+            or target_store is None
+            or not _bundles_once()
         ):
-            route, payload = _resolve_continue_task(
-                task_locator, brief_reader, session_id,
-                explicit_task_id=_explicit_task_id(description),
-                user_id=user_id,
-            )
+            with span("DB_ENRICH", session_id, source="task_locator",
+                      intent=fill.intent_id):
+                route, payload = _resolve_continue_task(
+                    task_locator, brief_reader, session_id,
+                    explicit_task_id=_explicit_task_id(description),
+                    user_id="",
+                )
             if route == "select_task":
                 base.update(branch="clarification", question_kind="select_task",
                             missing_slots=["target_task"],
                             target_choices=cast(list[JsonObject], payload))
-                return base
+                return _clarify()
             if route == "continue_limit":
                 base.update(branch="clarification", question_kind="continue_limit",
                             missing_slots=["continue_limit"])
-                return base
+                return _clarify()
             if route == "target":
-                base.update(branch="clarification", question_kind="target",
+                base.update(branch="clarification", question_kind="continue_target",
                             missing_slots=["target_task"])
-                return base
+                return _clarify()
             target_summary = cast(JsonObject, payload)
             resolved_task_type = "continue"
         elif target_store is None:
             base.update(branch="clarification", question_kind="target",
                         missing_slots=["target_bundle"])
-            return base
+            return _clarify()
         else:
             from services.control_plane.bundles.registry import resolve_target
             from services.control_plane.bundles.target_hint import parse_target_hint
 
-            bundles = target_store.list_by_session(user_id, session_id, None, 50)
+            with span("DB_ENRICH", session_id, source="bundle_target",
+                      intent=fill.intent_id):
+                bundles = _bundles_once()
             if not bundles:
                 base.update(branch="clarification", question_kind="target",
                             missing_slots=["target_bundle"])
-                return base
+                return _clarify()
             hint = parse_target_hint(description)
             method = str(hint.pop("method", "last"))
             target = resolve_target(bundles, method, **hint)  # type: ignore[arg-type]
             if isinstance(target, dict) and "choices" in target:
-                base.update(branch="clarification", question_kind="target",
+                base.update(branch="clarification", question_kind="target_choice",
                             missing_slots=["target_bundle"],
                             target_choices=target["choices"])  # type: ignore[assignment]
-                return base
+                return _clarify()
             if isinstance(target, dict):
                 target_summary, restored_assets = _target_summary(target, asset_reader)
             elif isinstance(target, list):
@@ -826,16 +880,16 @@ def run_deterministic(
                 # choices 带全部候选（不静默只改一个 = 改错一半）。
                 from services.control_plane.bundles.registry import ambiguous_choices
 
-                base.update(branch="clarification", question_kind="target",
+                base.update(branch="clarification", question_kind="target_choice",
                             missing_slots=["target_bundle"],
                             target_choices=ambiguous_choices(
                                 [b for b in target if isinstance(b, dict)]),
                             reason="MULTI_TARGET_SCOPE")
-                return base
+                return _clarify()
             else:
                 base.update(branch="clarification", question_kind="target",
                             missing_slots=["target_bundle"])
-                return base
+                return _clarify()
             resolved_task_type = "modify"
 
     # 生成意图（prepared / llm_fallback）：做信息准备——产出主 LLM 可直接
@@ -940,7 +994,7 @@ def run_deterministic(
             base.update(branch="clarification", question_kind="attachment_role",
                         missing_slots=[f"attachment_role:{e['attachment_id']}" for e in pending],
                         target_choices=cast(list[JsonObject], pending))
-            return base
+            return _clarify()
 
         _interp_text = description + " " + " ".join(
             str(s) for s in merged_slots.values() if isinstance(s, str)
@@ -960,9 +1014,33 @@ def run_deterministic(
             # 先经 LOAD_CAPABILITY level=2 加载对应技能正文再写代码）。
             "skill_hints": [cast(JsonValue, h) for h in skill_hints_for(_interp_text)],
             "target": target_summary,
+            # ADR-032：统一 IntentIR（三条路径同结构）+ 解析路由留证进任务书。
+            "intent_ir": base["intent_ir"],
+            "parse_route": base["parse_route"],
         }
+        if branch == "llm_fallback":
+            # ADR-032 决策5：主 LLM 最终兜底——两路失败类别 + parse_degraded
+            # 标记随已收集上下文交 run()（安全门禁已在 validate_chain 前置）。
+            ctx["parse_degraded"] = True
+            ctx["parse_failure_category"] = str(result.reason or "")
+            with span("MAIN_LLM_FALLBACK", session_id,
+                      failure_category=str(result.reason or ""),
+                      route=base["parse_route"],
+                      has_attachments=bool(attachments_brief),
+                      target_candidates=(base["target_choices"] is not None)):
+                pass
         base["interp_context"] = ctx
         # prepared 与 llm_fallback 都经信息准备交主 LLM，账目同路径（单一链路）。
         base["generation_path"] = "llm-prepared"
         return base
     return base
+
+
+def _db_bundles(
+    target_store: TargetStore, user_id: str, session_id: str,
+    span: Callable[..., object],
+) -> list[JsonObject]:
+    """DB 取数窄口（bundle 目标列表）+ DB_ENRICH span 留证。"""
+    with span("DB_ENRICH", session_id, source="bundle_list",
+              user_id=user_id):
+        return list(target_store.list_by_session(user_id, session_id, None, 50))

@@ -20,26 +20,17 @@ from services.guardrails.audit import (
     evidence_ref,
     snapshot_hash,
 )
+from services.guardrails.constants import INTENT_SAMPLES_VERSION
 from services.guardrails.guard_hit import GuardHitStore
-from services.guardrails.input_guard import check_input
-from services.guardrails.intent_cascade import is_out_of_scope
-from services.guardrails.ports import (
-    Embedder,
-    IntentClassifier,
-    IntentGateway,
-    IntentRouteLogStorePort,
-)
+from services.guardrails.input_guard import check_safety, check_scope
+from services.guardrails.ports import IntentRouteLogStorePort
 from services.guardrails.semantic import validate_semantic
-from services.guardrails.semantic_router import INTENT_SAMPLES_VERSION
 from services.guardrails.telemetry import IntentRouteLogRow
 from services.guardrails.types import (
     AttachmentView,
     BudgetView,
     EventPayload,
     GridSource,
-    GuardHitType,
-    HitDecision,
-    InputGuardHit,
     IntentCategory,
     RouteLayer,
     SpecConflict,
@@ -132,13 +123,9 @@ def validate_chain(
     preferred_grids: list[str] | None = None,
     extracted_texts: list[str] | None = None,
     event_sink: Callable[[EventPayload], None] | None = None,
-    embedder: Embedder | None = None,
-    classifier: IntentClassifier | None = None,
-    gateway: IntentGateway | None = None,  # L4 主 LLM 端口（M07 注入；默认结构化兜底）
-    on_fallback: Callable[[str], None] | None = None,  # 降级告警回调（接 M11）
     clarified_grid: GridSpec | None = None,
     clarification_reply: bool = False,  # R2（v1.8 复审）：澄清重入标记，跳过描述充分性
-    child_task: bool = False,  # ADR-006：扇出子任务标记，跳过描述充分性（父任务已过校验）
+    child_task: bool = False,  # ADR-006 v2：扇出子任务，仅跳描述充分性（父任务已过完整校验）
     intent_latency_ms: int = 0,  # 2026-11-29 收口：调用方实测的 0-LLM 意图归一耗时，进 routing 留证
 ) -> ValidationResult:
     """执行完整校验链，返回放行 / 挂起 / 拒绝结论。
@@ -156,10 +143,9 @@ def validate_chain(
         hit_store: 命中留证存储（生产为 PgGuardHitStore）。
         route_log: 意图路由日志存储（生产为 PG）。
         audit_store: 输入快照审计存储（生产为 PG 适配器，无内存默认）。
-        embedder / classifier: L2/L3 可注入端口（测试计数 / 真实模型）。
-        gateway: L4 主 LLM 端口（M07 注入；默认结构化兜底）。
-        on_fallback: 降级告警回调（接 M11；默认仅日志）。
         clarified_grid: 用户经 /clarifications 回答后的规格（v1.3 D-6，溯源 clarified）。
+        clarification_reply / child_task: 分别经 grid_confirmed / skip_sufficiency
+            跳过描述充分性（ADR-006 v2：两个开关语义独立，不得互相顶替）。
 
     Returns:
         ValidationResult；ok=True 表示放行。
@@ -191,22 +177,17 @@ def validate_chain(
                 evidence_ref=ref,
             )
 
-    # 【A3/I14 修正】step0：L1 越界判定先于语义层——拒绝类必须先短路，
-    # 否则短描述或无 grid 的越界请求会先拿到 INPUT_INVALID/SPEC_MISSING，
-    # A3「非控件请求被拒」永不兑现。此路径零模型调用（embedder/classifier 未构造）。
+    # ADR-032 决策2 前置校验①：check_scope（越界能力边界）先于语义层——拒绝类
+    # 必须先短路，否则短描述或无 grid 的越界请求会先拿到 INPUT_INVALID/SPEC_MISSING，
+    # A3「非控件请求被拒」永不兑现。此路径零模型调用（本链无模型端口）。
     # 越界判定耗时实测（2026-11-29 收口）：进本路径 route_log 留证。
     _oos_t0 = monotonic()
-    out_of_scope = is_out_of_scope(description)
+    scope_guard = check_scope(description)
     oos_latency_ms = int((monotonic() - _oos_t0) * 1000)
-    if out_of_scope:
+    if not scope_guard.passed:
         # 与正常 guard 命中路径一致：构造 InputGuardHit + 写 guard_hit 留证，
         # 事件 hits 四字段齐全（§4.2 / I2 / I8），避免「guard 报命中但查不到留证」盲区。
-        scope_hit = InputGuardHit(
-            hit_type=GuardHitType.INTENT,
-            rule_id="INTENT_GENERIC_CHAT",
-            judgement="非控件生成意图，L1 越界短路",
-            excerpt=description[:80],
-        )
+        scope_hit = scope_guard.hits[0]
         store.log_hit(session_id, run_id, scope_hit, trace_id)
         _emit(
             event_sink,
@@ -239,14 +220,14 @@ def validate_chain(
         )
         return _terminal(ReasonCode.INTENT_OUT_OF_SCOPE, trace_id, event_sink, ref)
 
-    # step7-10：进护栏四类（注入 / PII / 意图 / 预算），命中即短路
-    # 【顺序修正】安全护栏先于语义层：注入/PII 描述多不含控件槽位，若先过语义层会被
-    # 「描述不足」拦下、reason_code 失真（A1 期望 GUARD_INPUT_HIT）。安全红线优先，
-    # 与 step0 越界前置短路同级，均为零模型调用。
-    guard = check_input(
+    # ADR-032 决策2 前置校验②：check_safety（注入 / PII / 敏感词 / 危险调用 /
+    # 预算），命中即短路。安全护栏先于语义层：注入/PII 描述多不含控件槽位，若先过
+    # 语义层会被「描述不足」拦下、reason_code 失真（A1 期望 GUARD_INPUT_HIT）。
+    # 混排反问/意图白名单/正向豁免等语义前置已按 ADR-032 删除（不迁移）——
+    # 语义结论由解析路径的通用意图+槽位解析自然产出。
+    guard = check_safety(
         description,
         extracted_texts or [a.extracted_text for a in attachments],
-        intent,
         BudgetView(left=budget_left, user_id=""),
     )
     _emit(
@@ -267,59 +248,15 @@ def validate_chain(
             "code": (
                 "OK"
                 if guard.passed
-                else (
-                    # ADR-020 D1：AWAIT 命中（混排反问）的事件码要与 notice 一致，
-                    # 不能报 INTENT_OUT_OF_SCOPE 误导前端/监控为硬拒。
-                    ReasonCode.CLARIFICATION_REQUIRED.value
-                    if guard.hits[0].decision is HitDecision.AWAIT
-                    else _RC_BY_HIT.get(
-                        guard.hits[0].hit_type.value, ReasonCode.GUARD_INPUT_HIT
-                    ).value
-                )
+                else _RC_BY_HIT.get(
+                    guard.hits[0].hit_type.value, ReasonCode.GUARD_INPUT_HIT
+                ).value
             ),
         },
     )
     if not guard.passed and guard.hits:
         hit = guard.hits[0]
-        # ADR-020 D1：AWAIT（混排反问）不是护栏拒绝，不写 guard_hit——
-        # 否则 `hit_type=INTENT` 的 FPR 统计会把反问误算成越界硬拒。
-        if hit.decision is not HitDecision.AWAIT:
-            store.log_hit(session_id, run_id, hit, trace_id)
-        # ADR-020 D1 强化：AWAIT 命中（生成+教程混排）走语义挂起反问，
-        # 带两个片段让用户确认；不是硬拒（INTENT_OUT_OF_SCOPE）。
-        # dispatcher 见 CLARIFICATION_REQUIRED 不在 _REJECT_CODES → AWAITING_INPUT。
-        if hit.decision is HitDecision.AWAIT:
-            # S2：guard_hit 不写（保 FPR 统计纯净），但 route_log 留一条
-            # CLARIFICATION_REQUIRED，保证持久化审计看得到这次反问。
-            rlog.append(
-                IntentRouteLogRow(
-                    session_id,
-                    run_id,
-                    RouteLayer.L1,
-                    ReasonCode.CLARIFICATION_REQUIRED.value,
-                    None,
-                    intent_latency_ms,
-                    INTENT_SAMPLES_VERSION,
-                    trace_id,
-                    None,
-                )
-            )
-            _emit(
-                event_sink,
-                "notice",
-                _notice_payload(
-                    ReasonCode.CLARIFICATION_REQUIRED,
-                    (hit.judgement,),
-                    None,
-                    None,
-                ),
-            )
-            return ValidationResult(
-                ok=False,
-                reason_code=ReasonCode.CLARIFICATION_REQUIRED,
-                trace_id=trace_id,
-                evidence_ref=ref,
-            )
+        store.log_hit(session_id, run_id, hit, trace_id)
         rc = _RC_BY_HIT.get(hit.hit_type.value, ReasonCode.GUARD_INPUT_HIT)
         return _terminal(rc, trace_id, event_sink, ref)
 
@@ -331,6 +268,8 @@ def validate_chain(
     # R2-2：空 answer 由 API 层 min_length 拒绝，此处 description 非空且做注入扫描。
     # grid_optional（2026-11-27 场景化测试 S13）：修改/继续意图的规格继承自
     # 目标 spec，描述无 grid 合法——L1 规则判定（零模型）在此复用。
+    # ADR-006 v2：child_task 只映射为 skip_sufficiency，不写 clarification_reply
+    # 对应的 grid_confirmed，两个开关互不污染；其余门禁一律保持。
     from services.guardrails.intent_cascade import _l1_rule_intent, is_modify_intent
     from services.guardrails.types import IntentCategory as _IC
 
@@ -344,6 +283,7 @@ def validate_chain(
             preferred_grids,
             grid_confirmed=clarification_reply,
             grid_optional=grid_optional,
+            skip_sufficiency=child_task,
         )
         if semantic.ok:
             semantic = replace(semantic, grid_source=GridSource.CLARIFIED)
@@ -355,6 +295,7 @@ def validate_chain(
             preferred_grids,
             grid_confirmed=clarification_reply,
             grid_optional=grid_optional,
+            skip_sufficiency=child_task,
         )
     if not semantic.ok:
         _emit(
@@ -374,8 +315,8 @@ def validate_chain(
             evidence_ref=ref,
         )
 
-    # ADR-020 D2：意图裁判唯一化——拒绝类由 step0 `is_out_of_scope` 零模型短路，
-    # 放行方向由 step7 `check_input` 意图白名单裁定，二者已足够。
+    # ADR-032：拒绝类由前置 check_scope 零模型短路；放行方向不再有意图白名单
+    # 裁决（旧 INTENT 白名单前置分支已删除）——语义结论由解析路径自然产出。
     # 原 step11 四级意图级联与此重复且会打架（ADR-004 硬样本
     # 「桌面放个2x2天气卡片，显示今天天气怎么样」被 L1 二次裁判误拒），按
     # v3 spec FR-11 删除本处调用。级联函数本身保留供独立端口/单测使用。

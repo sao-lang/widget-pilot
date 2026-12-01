@@ -1,0 +1,106 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "IntentIR",
+  "description": "ADR-032 意图解析统一中间表示（版本化契约资产）：三条解析路径（关键词快路径 / 本地 SLM+judge / 主 LLM 兜底）产出同结构 IntentIR，落 task_brief 并经 render_interp_context 拼进 prompt；任何路径都不产代码，代码生成仍唯一交 run()（ADR-024 v2 不变量）。submit_intent 工具 schema（ADR-030）自本版本起由本契约取代，不作为调用链。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "intent",
+    "instances",
+    "slots",
+    "missing_slots",
+    "evidence",
+    "layer_used",
+    "retries"
+  ],
+  "properties": {
+    "version": {
+      "const": "intent_ir.v1",
+      "description": "契约版本（I5 纪律：结构变更必须升版本）"
+    },
+    "intent": {
+      "enum": [
+        "GENERATE_SINGLE",
+        "GENERATE_MULTI",
+        "MODIFY_SINGLE",
+        "MODIFY_MULTI",
+        "CONTINUE_SINGLE",
+        "CONTINUE_MULTI",
+        "CANCEL_TASK",
+        "SESSION_QUERY",
+        "OUT_OF_SCOPE",
+        "CLARIFY"
+      ],
+      "description": "意图族（ADR-032 决策1 单一事实源，10 族封闭集合）"
+    },
+    "instances": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["instance_id", "slots"],
+        "properties": {
+          "instance_id": { "type": "string" },
+          "intent": {
+            "enum": [
+              "GENERATE_SINGLE",
+              "MODIFY_SINGLE",
+              "CONTINUE_SINGLE"
+            ],
+            "description": "实例级意图（多任务时逐实例可不同目标引用）"
+          },
+          "target_ref": {
+            "type": "object",
+            "description": "实例级目标引用（generation_task/run_id/bundle_id；必须可在当前 session 内解析，否则触发 CLARIFY(continue_target)）"
+          },
+          "slots": { "type": "object" },
+          "missing_slots": { "type": "array", "items": { "type": "string" } }
+        }
+      },
+      "description": "多任务用 instances[] 承载每项的目标引用与槽位（GENERATE/MODIFY/CONTINUE_MULTI）"
+    },
+    "target_ref": {
+      "type": "object",
+      "description": "整体目标引用（generation_task / run_id / bundle_id）；继续/取消必须落到明确 target_ref"
+    },
+    "attachment_refs": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "本请求涉及的附件 id 清单（角色处理按 ADR-028 澄清协议）"
+    },
+    "slots": {
+      "type": "object",
+      "description": "会话级槽位（grid/host/content/style 等；未提及不编造）"
+    },
+    "missing_slots": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "缺失/待澄清槽位（缺槽触发 ASK_USER，不推断）"
+    },
+    "evidence": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "解析证据（槽位来源/失败类别/降级标记如 parse_degraded）"
+    },
+    "score": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "本地 judge 聚合分（0-1；KEYWORD/MAIN_LLM 路径未打分时缺省）"
+    },
+    "layer_used": {
+      "enum": ["KEYWORD", "LOCAL_SLM", "MAIN_LLM"],
+      "description": "解析发生在哪一层（ADR-032 三层）"
+    },
+    "retries": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "本地层重试次数（0/1；judge 0.50≤score<0.80 时降温度重试 1 次）"
+    },
+    "clarification_needed": {
+      "type": "object",
+      "description": "待澄清信息（question_kind/missing_slots/choices）；非空即 ASK_USER 挂起，重入原解析层"
+    }
+  }
+}

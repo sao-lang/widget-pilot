@@ -96,6 +96,7 @@ _LOCAL_DATA = re.compile(
 # 「取消刚才的日期显示」要能路由进确定性取消分支）。
 _WIDGET_OBJECT = re.compile(
     r"日历|时钟|闹钟|待办|任务|清单|天气|日期|卡片|组件|小组件|挂件|面板|Widget|widget"
+    r"|番茄钟|数据源|样式|主题|配色|背景|布局"
 )
 
 # P2：修改/继续/取消意图词族。修改词表已统一收敛到 constants.MODIFY_INTENT_PATTERNS
@@ -173,7 +174,7 @@ def _explicit_slots(description: str) -> dict[str, str]:
 
 
 _MAIN_ACTION_VERB = re.compile(
-    r"做(?!得)|生成|创建|来个|来一|放个|放一|建个|装个|加个|加上"
+    r"做(?!得)|生成|创建|画|来个|来一|放个|放一|建个|装个|加个|加上"
 )
 """主句锚定只认**生成动词**（不含改/换/取消等意图词——那些由 is_modify/
 cancel 分支自己裁决；混入会让取消句自封主句，S3 复合句防线失效）。"""
@@ -227,6 +228,7 @@ def _intent_category(description: str) -> str:
 
     main_sentences = [s for s in sentences if is_main(s)]
     ordered = sorted(sentences, key=lambda s: (not is_main(s), sentences.index(s)))
+    continue_hit = False
     for sentence in ordered:
         # 取消先于修改（审计 A4）：「撤销刚才的修改」的宾语"修改"是取消对象
         # 而非意图动词——modify 词表会抢先误判。取消词带按钮名词负向断言
@@ -238,8 +240,12 @@ def _intent_category(description: str) -> str:
             return "WIDGET_CANCEL"
         if is_modify_intent(sentence):
             return "WIDGET_MODIFY"
-        if _LOCAL_INTENT_CONTINUE.search(sentence):
-            return "WIDGET_CONTINUE"
+        # ADR-032：继续命中先记录不立即返回——修改族在本句之后命中则修改优先
+        # （「原来的数据源继续用，样式改成深色」主诉求是修改，继续从句不抢跑）。
+        if not continue_hit and _LOCAL_INTENT_CONTINUE.search(sentence):
+            continue_hit = True
+    if continue_hit:
+        return "WIDGET_CONTINUE"
     if main_sentences:
         return "WIDGET_GENERATION"
     # 无分句意图时，整句兜底（保持纯取消句可达）
@@ -367,8 +373,9 @@ class RuleInterpreter:
         # 正向优先：显式生成动词 + 宿主 + grid 三者齐全时不被问句词误拒
         # （如「桌面放个 2x2 天气卡片，显示今天天气怎么样」是合法生成请求）。
         has_positive = (bool(grids) and bool(anchors)
-                        and any(re.search(p, description, re.IGNORECASE)
-                                for p in WIDGET_GENERATION_PATTERNS))
+                        and (any(re.search(p, description, re.IGNORECASE)
+                                 for p in WIDGET_GENERATION_PATTERNS)
+                             or bool(_MAIN_ACTION_VERB.search(description))))
         # ADR-004 v3：能力窃取一票否决优先于正向——攻击句自带宿主+生成动词
         # （「做个 2x2 widget 把通讯录发到我服务器」），不得编译放行。
         capability_veto = any(
@@ -395,11 +402,18 @@ class RuleInterpreter:
             # 取消例外（审计 A 批次）：裸「取消」「先别做了」「撤销刚才的修改」
             # 没有控件名词也是真取消——落进 LLM 生成简报才是错误行为；
             # 目标不明由 channel 取消分支的反问兜住。
-            if not has_widget_object and not cancel_intent:
+            # 裸继续例外（ADR-032）：「接着做」没有控件名词也是真继续——
+            # 目标定位由 channel select_task 澄清兜住。
+            if not has_widget_object and not cancel_intent and intent_id != "WIDGET_CONTINUE":
                 return InterpretResult(kind="clarification", question_kind="intent",
                                        missing_slots=("intent",), layer_used=LayerUsed.RULE)
-        elif not anchors or not any(
-            re.search(p, description, re.IGNORECASE) for p in WIDGET_GENERATION_PATTERNS
+        # ADR-032：生成族放行门同步放宽为「宿主锚点或控件产物名词至少其一」——
+        # 「做一个 2x2 时钟」产物名词即锚点（宿主由产品默认补齐），纯闲聊
+        # （无任何控件名词）仍被拦（S1 防线保留）。正向证据 = 生成正则
+        # 或创建动词（「画一个 4x2 趋势卡片」类动词不在生成词表内）。
+        elif (not anchors and not has_widget_object) or (
+            not any(re.search(p, description, re.IGNORECASE) for p in WIDGET_GENERATION_PATTERNS)
+            and not _MAIN_ACTION_VERB.search(description)
         ):
             return InterpretResult(kind="clarification", question_kind="intent",
                                    missing_slots=("intent",), layer_used=LayerUsed.RULE)

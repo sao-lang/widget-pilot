@@ -73,6 +73,34 @@ def main() -> int:
                 BLOCKERS.append(f"{trace_id}: 关键节点缺失（HTTP_ENTRY/DISPATCH/INTERPRET）")
             if not any("WRITE_BACK" in nt or "CALL_MODEL" in nt for nt in node_types):
                 BLOCKERS.append(f"{trace_id}: 终端节点缺失（WRITE_BACK/CALL_MODEL）")
+            # ADR-032 决策8：解析管线节点断言——INTERPRET 在场的 trace 必须能看
+            # 到解析子节点（COMPLEXITY_ROUTE 恒发；KEYWORD_PARSE/LOCAL_PARSE/
+            # DB_ENRICH/CLARIFY/MAIN_LLM_FALLBACK 按路径至少其一），失败/降级
+            # 也有终态 span（MAIN_LLM_FALLBACK 带 failure_category）。
+            if any("INTERPRET" in nt for nt in node_types):
+                parse_nodes = node_types & {
+                    "COMPLEXITY_ROUTE", "KEYWORD_PARSE", "LOCAL_PARSE", "DB_ENRICH",
+                    "CLARIFY", "MAIN_LLM_FALLBACK",
+                }
+                if "COMPLEXITY_ROUTE" not in parse_nodes:
+                    BLOCKERS.append(
+                        f"{trace_id}: 解析节点缺失（COMPLEXITY_ROUTE 恒发）"
+                    )
+                if not parse_nodes - {"COMPLEXITY_ROUTE"}:
+                    BLOCKERS.append(
+                        f"{trace_id}: 解析子节点缺失（KEYWORD_PARSE/LOCAL_PARSE/"
+                        "DB_ENRICH/CLARIFY/MAIN_LLM_FALLBACK 至少其一）"
+                    )
+            fallback_spans = [
+                cast(JsonObject, s.attributes or {})
+                for s in spans
+                if cast(JsonObject, s.attributes or {}).get("node_type") == "MAIN_LLM_FALLBACK"
+            ]
+            for attrs in fallback_spans:
+                if not attrs.get("failure_category"):
+                    BLOCKERS.append(
+                        f"{trace_id}: MAIN_LLM_FALLBACK 缺 failure_category（降级必留证）"
+                    )
             for s in spans:
                 # 同上：attributes 形态确知为对象，cast 不改变 or {} 缺省行为
                 imp = cast(JsonObject, s.attributes or {}).get("importance")

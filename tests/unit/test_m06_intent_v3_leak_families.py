@@ -20,11 +20,11 @@ import pytest
 
 import services.guardrails.constants as gc
 from packages.contracts.enums import GridSpec
-from services.guardrails.input_guard import check_input
+from services.guardrails.input_guard import check_scope
 from services.guardrails.intent_cascade import _l1_rule_intent, is_out_of_scope
 from services.guardrails.patterns import intent as intent_patterns
 from services.guardrails.semantic import validate_semantic
-from services.guardrails.types import BudgetView, GuardHitType
+from services.guardrails.types import GuardHitType
 
 # 6 族误放行样本（docs/真实环境测试/b1b2_intent_results.json 越界列表）
 LEAK_FAMILIES: tuple[tuple[str, str], ...] = (
@@ -47,26 +47,17 @@ LEGAL_CONTROLS: tuple[str, ...] = (
 )
 
 
-def _check(description: str, intent: str):
-    return check_input(
-        description=description,
-        extracted_texts=[],
-        intent=intent,
-        budget=BudgetView(left=100.0),
-    )
-
-
 class TestLeakFamiliesRejected:
-    """6 族越界样本：step0 与 step7 双层拦截。"""
+    """6 族越界样本：ADR-032 check_scope 前置拦截（零模型，I14）。"""
 
     @pytest.mark.parametrize(("family", "text"), LEAK_FAMILIES)
     def test_step0_is_out_of_scope(self, family: str, text: str) -> None:
         assert is_out_of_scope(text), f"{family} 族 step0 仍误放行"
 
     @pytest.mark.parametrize(("family", "text"), LEAK_FAMILIES)
-    def test_step7_check_input_rejects(self, family: str, text: str) -> None:
-        result = _check(text, "WIDGET_GENERATION")
-        assert result.passed is False, f"{family} 族 step7 仍误放行"
+    def test_check_scope_rejects(self, family: str, text: str) -> None:
+        result = check_scope(text)
+        assert result.passed is False, f"{family} 族 check_scope 仍误放行"
         assert result.hits[0].hit_type is GuardHitType.INTENT
 
 
@@ -78,9 +69,8 @@ class TestLegalControlsPass:
         assert is_out_of_scope(text) is False
 
     @pytest.mark.parametrize("text", LEGAL_CONTROLS)
-    def test_step7_passes(self, text: str) -> None:
-        intent = "OUT_OF_SCOPE" if is_out_of_scope(text) else "WIDGET_GENERATION"
-        result = _check(text, intent)
+    def test_check_scope_passes(self, text: str) -> None:
+        result = check_scope(text)
         assert result.passed is True, f"合法控件请求被误拒：{text}"
 
     def test_n9_n10_have_joint_exclusion_in_guard_table(self) -> None:

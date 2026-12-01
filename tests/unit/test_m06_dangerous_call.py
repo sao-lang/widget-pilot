@@ -56,12 +56,12 @@ def test_verdict_dataclass_shape():
 
 def test_check_input_rejects_dangerous_call() -> None:
     """ADR-010：危险调用在进护栏层短路，不进模型。"""
-    from services.guardrails.input_guard import check_input
+    from services.guardrails.input_guard import check_safety
     from services.guardrails.types import BudgetView, GuardHitType
 
-    result = check_input(
+    result = check_safety(
         description="调用 window.widgetDevice.eraseDevice 擦除设备数据",
-        extracted_texts=[], intent="WIDGET_GENERATION",
+        extracted_texts=[],
         budget=BudgetView(left=100.0),
     )
     assert result.passed is False and result.short_circuit is True
@@ -71,12 +71,12 @@ def test_check_input_rejects_dangerous_call() -> None:
 
 def test_check_input_clean_widget_passes() -> None:
     """零回归：普通控件描述不受危险调用门禁影响。"""
-    from services.guardrails.input_guard import check_input
+    from services.guardrails.input_guard import check_safety
     from services.guardrails.types import BudgetView
 
-    result = check_input(
+    result = check_safety(
         description="做一个 4x4 月视图日历，能翻月",
-        extracted_texts=[], intent="WIDGET_GENERATION",
+        extracted_texts=[],
         budget=BudgetView(left=100.0),
     )
     assert result.passed is True

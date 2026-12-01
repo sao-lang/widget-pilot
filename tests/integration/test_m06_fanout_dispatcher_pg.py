@@ -13,6 +13,7 @@ import pytest
 from packages.agent_core.types import ModelOutput, Usage
 from packages.contracts.enums import GridSpec
 from services.orchestrator.deps import build_checkpoint_store
+from services.orchestrator.tasks.events import HistorySeqWatermark, RedisSeqAllocator
 from tests.support import pass_through_validator
 from tests.support.pg import pg_available, pg_connection, pg_execute
 
@@ -27,6 +28,7 @@ from packages.agent_core.injection import Deps, ModelGateway
 from services.control_plane.accounts.pg_stores import PgUserStore
 from services.control_plane.accounts.stores import UserRow
 from services.control_plane.audit.pg_ledger import PgAuditLedger
+from services.control_plane.sessions.pg_history import PgEventHistoryStore
 from services.control_plane.sessions.pg_stores import PgSessionStore
 from services.control_plane.sessions.service import SessionService
 from services.orchestrator.adapters import (
@@ -93,6 +95,10 @@ def _deps(event_bus: InMemoryEventBus, ledger: PgCostLedger | None = None,
         clock=FakeClock(),
         lease_provider=PgLeaseProvider(PG_DSN),
         owner="fan-worker",
+        seq_allocator=RedisSeqAllocator(
+            REDIS_URL,
+            watermark=HistorySeqWatermark(PgEventHistoryStore(PG_DSN)),
+        ),
         cost_ledger=ledger,
     )
 
@@ -103,7 +109,7 @@ def test_planning_creates_two_tasks_with_distinct_run_ids(svc: SessionService) -
     row = svc.submit_message(sid, "fan-u", "做一个时钟和一个日历", [])
     queue = RedisTaskQueue(REDIS_URL, TASK_QUEUE_KEY + ":fan-" + uuid4().hex)
     queue.enqueue({
-        "session_id": sid, "user_id": "fan-u", "run_id": row.run_id,
+        "session_id": sid, "user_id": "fan-u", "run_id": row.run_id, "trace_id": "trace-integ",
         "description": "做一个时钟和一个日历", "grid": "", "planning": "1",
     })
     store = PgGenerationTaskStore(PG_DSN)
@@ -177,7 +183,7 @@ def test_s10_desc_real_chain_fanout_without_planning_field(svc: SessionService) 
     queue = RedisTaskQueue(REDIS_URL, TASK_QUEUE_KEY + ":s10-" + uuid4().hex)
     # 关键：不带 planning 字段——正是此前扇出链路在真实驱动下零触发的形态
     queue.enqueue({
-        "session_id": sid, "user_id": "fan-u", "run_id": row.run_id or "",
+        "session_id": sid, "user_id": "fan-u", "run_id": row.run_id or "", "trace_id": "trace-integ",
         "description": _S10_DESC, "grid": "", "attachment_ids": [],
     })
     ledger = PgCostLedger(PG_DSN)

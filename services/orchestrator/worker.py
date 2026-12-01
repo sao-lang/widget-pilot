@@ -46,7 +46,6 @@ from services.orchestrator.dispatcher import (
 
 if TYPE_CHECKING:
     from packages.agent_core.model.providers.config import EmbeddingProvider
-    from services.guardrails.ports import Embedder
     from services.retriever.ports import RerankPort
 
 HEARTBEAT_INTERVAL_S = 10
@@ -90,13 +89,6 @@ def _load_embedding_config() -> EmbeddingProvider | None:
         )
         return None
     return provider
-
-
-def _build_route_embedder(provider: EmbeddingProvider) -> Embedder:
-    """构造 M06 L2 语义路由 Embedder（真实端点；签名见 guardrails.ports.Embedder）。"""
-    from services.guardrails.gateway_ports import GatewayEmbedder
-
-    return GatewayEmbedder(provider)
 
 
 def enrich_input_ports(
@@ -378,9 +370,8 @@ async def main() -> None:
 
     # A3（v1.8）：传 dsn 注入 PG 留证（guard_hit + IntentRouteLog；能力审计走 loop 内适配器）；
     # guard_hit PG 不可用时保守拒绝放行。表由迁移 0005/0007 建立（0009 删技能预取表）。
-    # M20（2026-11-26）：L3/L4 经 ModelGateway 注入（模型已配即注入，M06 §2.3 级联纪律）；
-    # L2 embedder 仅在 yaml 配置了 embedding 端点时注入，否则 DefaultEmbedder
-    # 确定性兜底（设计允许的生产兜底，非测试桩）。
+    # ADR-020 D2 / 2026-12-01：validate_chain 的 step11 意图级联已删除，
+    # L2/L3/L4 路由端口与降级回调不再注入（端口定义保留供独立单测）。
     # role 纠偏端口（2026-11-27 S01-S09 根因修复）：消息描述重解析命中后
     # 回写 role 并重跑处理器补产 insight（M05 A8/A9 纠偏链路）。
     from services.control_plane.attachments.events import RedisEventSink
@@ -388,28 +379,19 @@ async def main() -> None:
     from services.control_plane.attachments.service import AttachmentService
     from services.control_plane.attachments.tenant_guard import SessionTenantGuard
     from services.control_plane.sessions.pg_history import PgEventHistoryStore
-    from services.guardrails.gateway_ports import (
-        GatewayIntentClassifier,
-        GatewayIntentGateway,
-    )
 
     attachment_service = AttachmentService(
         objects=S3ObjectStore(),
         attachments=attachment_store,
         tenant=SessionTenantGuard(PgSessionStore(dsn)),
         processor=RealProcessor(),
-        event_sink=RedisEventSink(deps.event_bus, redis_url),
+        event_sink=RedisEventSink(deps.event_bus, redis_url, dsn=dsn),
     )
 
     validator = build_validator(
         attachment_store.get, redis_url, dsn=dsn,
         history=PgEventHistoryStore(dsn),  # guard/routing 事件双写历史（trace 全链路）
         preferred_grids_get=_preferred_grids_get,
-        embedder=(
-            _build_route_embedder(embedding_cfg) if embedding_cfg is not None else None
-        ),
-        classifier=GatewayIntentClassifier(_cached_model()),
-        gateway=GatewayIntentGateway(_cached_model()),
         role_patch_port=attachment_service.patch_roles,
     )
     # ADR-006/009/010：多任务/多轮真实 PG 存储端口（生产必注入，无内存桩）。
@@ -427,9 +409,13 @@ async def main() -> None:
     # → Dispatcher 未注入 → 走纯 run() 链路，fail-open 不阻断生产。
     from services.orchestrator.deterministic_runner import build_deterministic_runner
 
-    # ADR-028 目标9：gateway 注入即启用云端 FC 兜底第三层（cheap tier）。
+    # ADR-032：解析管线追踪（COMPLEXITY_ROUTE/KEYWORD_PARSE/DB_ENRICH/CLARIFY/
+    # LOCAL_PARSE/LOCAL_JUDGE/RETRY/MAIN_LLM_FALLBACK）与 DISPATCH 同域同构——
+    # 复用 deps 注入的 tracer 与统一 seq 分配器。
     deterministic_runner = build_deterministic_runner(
-        dsn=dsn, gateway=getattr(deps, "model_gateway", None),
+        dsn=dsn,
+        tracer=getattr(deps, "tracer", None),
+        seq_allocator=getattr(deps, "seq_allocator", None),
     )
 
     # ADR-021：主 LLM 产物物化 sink（模型 DONE 信封 spec.tsx → 占位符替换 →

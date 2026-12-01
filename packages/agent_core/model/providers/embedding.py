@@ -4,7 +4,7 @@
 - ``HttpCorpusEmbedder`` / ``HttpReranker``（services.retriever.ports，M10 检索）
 - ``HttpNer``（services.retriever.ports.NerPort，ADR-019 D-1 脱敏追加层）
 - ``VectorEndpoint`` 共享 /embeddings 直连助手（M06 L2 Embedder 的
-  guardrails 侧适配见 services/guardrails/gateway_ports.py——分层：packages
+  M06 四级路由端口已随 ADR-032 级联退役删除——分层：packages
   不 import services）
 
 无真实端点/密钥时生产不构造（装配层按配置判），保持设计允许的确定性兜底；
@@ -147,7 +147,7 @@ class HttpCorpusEmbedder(VectorEndpoint):
     """M10 ``EmbeddingPort`` 实现（embed 返回 tuple[float, ...] 契约逐字对齐）。
 
     M06 L2 语义路由 Embedder 的 guardrails 侧适配见
-    ``services/guardrails/gateway_ports.py``（返回 Embedding dataclass）。
+    ``services/retriever``（M10 检索域消费）。
     """
 
     def embed(self, text: str) -> tuple[float, ...]:

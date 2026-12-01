@@ -1,22 +1,22 @@
-"""ADR-030 原生 function calling 单测：tools 透传 / tool_calls 解析 / 鸭子回落。
+"""ADR-030 原生 function calling 单测：tools 透传 / tool_calls 解析。
 
 真模型 FC 验证走 tests/realmodel（cheap tier 真端点）；本文件零外呼。
+ADR-032：cloud_fc 解析中间层已物理删除，其 submit_intent 工具 schema 迁为
+IntentIR 契约资产（packages/contracts/intent_ir.schema.json），本文件只保留
+provider/registry 层的 tools 透传与解析单测。
 """
 from __future__ import annotations
 
-import json
 from typing import Any, cast
 
 import httpx
 import pytest
 
-from packages.agent_core.injection import ModelGateway
 from packages.agent_core.model import provider as model_provider
 from packages.agent_core.model.providers.protocol import ProviderRequest
 from packages.agent_core.model.providers.registry import ProviderRegistryGateway
 from packages.agent_core.types import Message, ModelOutput, Usage
 from packages.contracts.enums import ModelTier
-from services.guardrails.interpreter.cloud_fc import CloudFcInterpreter
 
 _OK_OUT = ModelOutput(content="fine", usage=Usage(1, 1), tier=ModelTier.STANDARD, raw={})
 
@@ -160,75 +160,3 @@ fallback_chain:
     tools = [{"type": "function", "function": {"name": "t"}}]
     gateway.complete([Message("user", "hi")], "cheap", False, tools=tools)
     assert adapter.last_req is not None and adapter.last_req.tools == tools
-
-
-# ---- cloud_fc 层：原生 FC 优先 / 旧网关鸭子回落 ----
-class _FcGateway:
-    """FC 能力网关替身：签名含 tools，记录调用；按脚本返回 tool_calls。"""
-
-    def __init__(self, tool_calls: tuple[dict, ...] = ()) -> None:
-        self._tool_calls = tool_calls
-        self.calls: list[dict] = []
-
-    def complete(
-        self, messages: list[Message], tier: str, stream: bool,
-        tools: list[dict] | None = None,
-    ) -> ModelOutput:
-        self.calls.append({"tools": tools, "tier": tier})
-        return ModelOutput(content="", usage=Usage(10, 10), tier=ModelTier.CHEAP, raw={}, tool_calls=self._tool_calls)
-
-
-class _LegacyGateway:
-    """旧签名网关替身（ADR-028 时代）：无 tools 参数，返回文本信封。"""
-
-    def __init__(self, content: str) -> None:
-        self._content = content
-        self.calls = 0
-
-    def complete(self, messages: list[Message], tier: str, stream: bool) -> ModelOutput:
-        self.calls += 1
-        return ModelOutput(content=self._content, usage=Usage(10, 10), tier=ModelTier.CHEAP)
-
-
-def _envelope(intent: str, slots: dict, confidence: float = 0.9) -> str:
-    return json.dumps({
-        "intent": intent,
-        "instances": [{"intent_id": intent, "slots": slots}],
-        "missing_slots": [],
-        "confidence": confidence,
-    }, ensure_ascii=False)
-
-
-def _tool_call(name: str, arguments: str) -> dict:
-    return {"id": "c-1", "type": "function", "function": {"name": name, "arguments": arguments}}
-
-
-def test_cloud_fc_native_tool_call_parsed() -> None:
-    """网关支持 FC：tools 下发 + tool_calls[0].arguments 走同一 schema 校验。"""
-    gw = _FcGateway((_tool_call(
-        "submit_intent",
-        _envelope("WIDGET_GENERATION", {"grid": "2x2", "host": "桌面"}),
-    ),))
-    fc = CloudFcInterpreter(gateway=gw)
-    result = fc.interpret("帮我整一个放桌面的小玩意儿")
-    assert result.kind == "compiled"
-    assert result.instances[0].slots["grid"] == "2x2"
-    assert gw.calls and gw.calls[0]["tools"] is not None
-    assert gw.calls[0]["tools"][0]["function"]["name"] == "submit_intent"
-
-
-def test_cloud_fc_wrong_tool_name_honest_fallback() -> None:
-    """tool name 非 submit_intent → SCHEMA_MISMATCH（schema 硬约束不双标）。"""
-    gw = _FcGateway((_tool_call("other_tool", "{}"),))
-    result = CloudFcInterpreter(gateway=gw).interpret("随便说点什么")
-    assert result.kind == "fallback" and result.reason == "SCHEMA_MISMATCH"
-
-
-def test_cloud_fc_legacy_gateway_duck_fallback() -> None:
-    """旧签名网关（无 tools 参数）：鸭子探测回落文本信封，存量零破坏。"""
-    gw = _LegacyGateway(_envelope("WIDGET_GENERATION", {"grid": "2x2"}))
-    # cast 仅静态满足 ModelGateway 端口，运行时仍是同一个旧签名替身。
-    fc = CloudFcInterpreter(gateway=cast(ModelGateway, gw))
-    result = fc.interpret("做一个 2x2 的桌面卡片")
-    assert result.kind == "compiled"
-    assert gw.calls == 1

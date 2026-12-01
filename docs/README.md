@@ -20,7 +20,7 @@
 | `04-核心运行时与能力披露.md` | M03 + M20 + ADR-003/014 |
 | `05-账号会话与编排.md` | M04 + ADR-001/006/009/011/012 |
 | `06-附件处理域.md` | M05 |
-| `07-输入护栏与意图级联.md` | M06 + ADR-004/005/020 |
+| `07-输入护栏与意图级联.md` | M06 + ADR-004/005/020 + ADR-032（级联退役/三层分流收口） |
 | `08-生成编排记忆与成本.md` | M07 + ADR-002 |
 | `09-出护栏沙箱与确定性通道.md` | M08 + ADR-010/013 |
 | `10-产物与包管理.md` | M09 |
@@ -59,7 +59,7 @@
 
 ## 六、代码精读与分析类（代码精读/）
 
-`01-多任务规划扇出汇总链路` ~ `06-设备模拟与危险调用门禁链路`（6 份链路逐行精读）+ `接线点驱动阅读路线与M09速读.md`（接线点阅读路线）+ `死代码与未用设计统计.md`（真死代码/wired-unreachable/doc-only/口径矛盾四类审计）。行号随代码演进可能漂移，以源码为准。
+`07-意图识别模块一小时精读.md`（ADR-032 三层分流一小时精读路径，2026-12-01 新增）。行号随代码演进可能漂移，以源码为准。
 
 ## 七、真实环境测试留痕（真实环境测试/）
 
@@ -67,7 +67,7 @@
 
 ## 八、操作手册类（runbook/）
 
-`local-full-stack.md`（本机全栈启动）/ `m06-docker-and-model-testing.md` / `provider-switch.md` / `embedding-migration.md` / `eval-operations.md` —— 联调与演练 runbook。
+`local-full-stack.md`（本机全栈启动）/ `m06-docker-and-model-testing.md` / `provider-switch.md` / `embedding-migration.md` / `eval-operations.md` / `slm-ollama-intent.md`（ADR-032 本地 SLM/Ollama 意图解析层运维）—— 联调与演练 runbook。
 
 ## 九、数据资产
 

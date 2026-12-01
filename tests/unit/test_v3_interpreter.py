@@ -105,112 +105,159 @@ def test_oos_not_touched_by_interpreter() -> None:
     assert result.kind != "compiled"
 
 
-# ---------- 三层降级 ----------
+# ---------- 三层分流（ADR-032：复杂度路由 → 关键词 / 本地 SLM+judge → 主 LLM 兜底）----------
 
 def test_router_uses_rule_first_zero_model() -> None:
+    """SIMPLE 路由 + 规则层编译命中 → 不触任何模型（零模型快路径）。"""
     types = _import("services.guardrails.interpreter.types")
     Router = _import("services.guardrails.interpreter.router").InterpreterRouter
     RuleInterpreter = _import("services.guardrails.interpreter.rule").RuleInterpreter
 
-    class _NeverCalledLocal:
-        def interpret(self, *a, **k):
-            pytest.fail("规则层已命中，不应调本地模型")
-
-    router = Router(rule=RuleInterpreter(), local_model=_NeverCalledLocal())
+    router = Router(rule=RuleInterpreter(), slm=None)
     result = router.interpret("桌面上加个 2x2 显示今天日期的卡片", (), {})
     assert result.layer_used == types.LayerUsed.RULE
     assert result.kind == "compiled"
+    assert router.last_route == "SIMPLE_PATH"
+    # IntentIR 统一出口（ADR-032 决策6）
+    assert result.intent_ir is not None
+    assert result.intent_ir["intent"] == "GENERATE_SINGLE"
+    assert result.intent_ir["layer_used"] == "KEYWORD"
 
 
-class _FakeExtractor:
-    """自包含 fake 后端（ADR-028 P2：tests/support 注入口径）。"""
-
-    def __init__(self, entities): self._entities = list(entities)
-
-    def health(self): return True
-
-    def extract(self, text, labels): return list(self._entities)
-
-
-def test_router_falls_to_local_when_rule_low_confidence() -> None:
-    """rule 缺 grid 的 clarification → 本地抽取层命中 → compiled。"""
-    types = _import("services.guardrails.interpreter.types")
+def test_router_local_route_slm_parses_full_intent_ir() -> None:
+    """LOCAL 路由（缺 grid）→ SLM 一次产完整 IntentIR + judge 通过。"""
     Router = _import("services.guardrails.interpreter.router").InterpreterRouter
+    LocalSlmInterpreter = _import(
+        "services.guardrails.interpreter.local_slm").LocalSlmInterpreter
     RuleInterpreter = _import("services.guardrails.interpreter.rule").RuleInterpreter
-    LocalExtractorInterpreter = _import(
-        "services.guardrails.interpreter.local_extractor").LocalExtractorInterpreter
+    from tests.support.slm import FakeSlmBackend, judge_payload
 
-    model = LocalExtractorInterpreter(
-        backend=_FakeExtractor([
-            {"label": "规格", "text": "2x2", "score": 0.93},
-        ]),
+    backend = FakeSlmBackend(
+        parse_script=[('{"intent":"GENERATE_SINGLE","instances":[{"slots":{"content":"日期"},'
+                      '"missing_slots":["grid"]}],"slots":{"content":"日期"},'
+                      '"missing_slots":["grid"]}')],
+        judge_script=[judge_payload(1.0, 0.9, 1.0, 0.0)],
     )
-    router = Router(rule=RuleInterpreter(), local_model=model)
-    # 「帮我整一个显示日期的小玩意，规格 2x2」：rule 缺 grid 追问 → 抽取层命中
-    result = router.interpret("帮我整一个显示日期的小玩意，规格 2x2", (), {})
-    assert result.layer_used == types.LayerUsed.LOCAL
-    assert result.kind == "compiled"
-    assert result.instances[0].slots["grid"] == "2x2"
-    assert "host" not in result.instances[0].slots  # 未提及的槽不臆造
+    router = Router(
+        rule=RuleInterpreter(),
+        slm=LocalSlmInterpreter(backend=backend),
+    )
+    result = router.interpret("帮我在桌面做个显示日期的小组件", (), {})
+    assert router.last_route == "LOCAL_MODEL_PATH"
+    # D-6 不推断：生成族缺槽 → 澄清追问（不硬编 grid）
+    assert result.kind == "clarification"
+    assert "grid" in result.missing_slots
+    assert result.intent_ir["layer_used"] == "LOCAL_SLM"
+    assert result.intent_ir["intent"] == "GENERATE_SINGLE"
+    assert backend.judge_calls == 1
 
 
 def test_router_short_circuits_oos_clarification() -> None:
-    """ADR-022 分流：带 out_of_scope 证据的 clarification 不进本地层（I14）。"""
+    """SIMPLE 路由 + 规则层安全否决（out_of_scope 证据）→ 不进本地层（I14）。"""
     Router = _import("services.guardrails.interpreter.router").InterpreterRouter
     RuleInterpreter = _import("services.guardrails.interpreter.rule").RuleInterpreter
+    LocalSlmInterpreter = _import(
+        "services.guardrails.interpreter.local_slm").LocalSlmInterpreter
+    from tests.support.slm import FakeSlmBackend
 
-    class _NeverCalledLocal:
-        def interpret(self, *a, **k):
-            pytest.fail("越界 clarification 不应进本地层")
-
-    router = Router(rule=RuleInterpreter(), local_model=_NeverCalledLocal())
-    oos = router.interpret("帮我总结下这个文档然后放到一个 2x2 的卡片里", (), {})
-    assert oos.kind == "clarification"
-
-
-def test_router_keeps_rule_clarification_when_local_misses() -> None:
-    """分流：本地抽取层低置信未命中 → 返回 rule 原 clarification，不落 cloud。"""
-    types = _import("services.guardrails.interpreter.types")
-    Router = _import("services.guardrails.interpreter.router").InterpreterRouter
-    RuleInterpreter = _import("services.guardrails.interpreter.rule").RuleInterpreter
-    LocalExtractorInterpreter = _import(
-        "services.guardrails.interpreter.local_extractor").LocalExtractorInterpreter
-
+    backend = FakeSlmBackend(parse_script=[], judge_script=[])
     router = Router(
         rule=RuleInterpreter(),
-        local_model=LocalExtractorInterpreter(backend=_FakeExtractor([]), min_confidence=0.9),
+        slm=LocalSlmInterpreter(backend=backend),
     )
-    result = router.interpret("帮我在桌面做个显示日期的小组件", (), {})
-    assert result.kind == "clarification"
-    assert result.layer_used == types.LayerUsed.RULE
+    oos = router.interpret("帮我总结下这个文档然后放到一个 2x2 的卡片里", (), {})
+    assert oos.kind == "clarification"
+    assert any(str(e).startswith("out_of_scope") for e in oos.evidence)
+    assert backend.parse_calls == 0  # 安全否决不进任何模型
+    assert oos.intent_ir["intent"] == "OUT_OF_SCOPE"
 
 
-def test_router_cloud_fallback_when_all_above_fail() -> None:
+def test_router_fallback_when_slm_unavailable() -> None:
+    """本地层不可用（权重缺失）→ 直接降主 LLM 兜底（诚实降级，禁假模型）。"""
     types = _import("services.guardrails.interpreter.types")
     Router = _import("services.guardrails.interpreter.router").InterpreterRouter
+    RuleInterpreter = _import("services.guardrails.interpreter.rule").RuleInterpreter
+    LocalSlmInterpreter = _import(
+        "services.guardrails.interpreter.local_slm").LocalSlmInterpreter
+    from tests.support.slm import FakeSlmBackend
 
-    class _AlwaysFail:
-        def interpret(self, *a, **k):
-            return types.InterpretResult.fallback("stub-fail")
+    backend = FakeSlmBackend(available=False)
+    router = Router(
+        rule=RuleInterpreter(),
+        slm=LocalSlmInterpreter(backend=backend),
+    )
+    result = router.interpret("帮我在桌面做个显示日期的小组件", (), {})
+    assert result.kind == "fallback"
+    assert result.layer_used == types.LayerUsed.MAIN_LLM
+    assert "parse_degraded" in result.evidence
+    assert result.reason.startswith("LOCAL_LAYER_UNAVAILABLE")
 
-    router = Router(rule=None, local_model=_AlwaysFail())
-    result = router.interpret("帮我总结下这个文档然后放到一个 2x2 的卡片里", (), {})
-    assert result.layer_used == types.LayerUsed.CLOUD
+
+def test_router_fallback_when_judge_below_threshold() -> None:
+    """judge 聚合分 < 0.50 → 不重试直接降主 LLM（ADR-032 拍板阈值）。"""
+    types = _import("services.guardrails.interpreter.types")
+    Router = _import("services.guardrails.interpreter.router").InterpreterRouter
+    RuleInterpreter = _import("services.guardrails.interpreter.rule").RuleInterpreter
+    LocalSlmInterpreter = _import(
+        "services.guardrails.interpreter.local_slm").LocalSlmInterpreter
+    from tests.support.slm import FakeSlmBackend, judge_payload
+
+    backend = FakeSlmBackend(
+        parse_script=[('{"intent":"GENERATE_SINGLE","instances":[{"slots":{"grid":"2x2"},'
+                      '"missing_slots":[]}],"slots":{"grid":"2x2"},"missing_slots":[]}')],
+        judge_script=[judge_payload(0.3, 0.2, 0.4, 0.8)],
+    )
+    router = Router(
+        rule=RuleInterpreter(),
+        slm=LocalSlmInterpreter(backend=backend),
+    )
+    result = router.interpret("帮我总结这个", (), {})
+    assert result.kind == "fallback" and result.layer_used == types.LayerUsed.MAIN_LLM
+    assert backend.parse_calls == 1  # < 0.50 不重试
+
+
+def test_router_retry_on_moderate_judge_score() -> None:
+    """judge 0.50≤score<0.80 → 降温度+简化 schema 重试 1 次；重试通过即接受。"""
+    Router = _import("services.guardrails.interpreter.router").InterpreterRouter
+    RuleInterpreter = _import("services.guardrails.interpreter.rule").RuleInterpreter
+    LocalSlmInterpreter = _import(
+        "services.guardrails.interpreter.local_slm").LocalSlmInterpreter
+    from tests.support.slm import FakeSlmBackend, judge_payload
+
+    RuleInterpreter = _import("services.guardrails.interpreter.rule").RuleInterpreter
+    no_grid_parse = ('{"intent":"GENERATE_SINGLE","instances":[{"slots":{"content":"日期"},'
+                     '"missing_slots":["grid"]}],"slots":{"content":"日期"},'
+                     '"missing_slots":["grid"]}')
+    backend = FakeSlmBackend(
+        parse_script=[no_grid_parse, no_grid_parse],
+        judge_script=[judge_payload(0.6, 0.6, 0.7, 0.3),  # 首轮 ≈0.63 → 落重试区间
+                      judge_payload(1.0, 0.9, 1.0, 0.0)],  # 重试后 ≈0.97 → 接受
+    )
+    router = Router(
+        rule=RuleInterpreter(),
+        slm=LocalSlmInterpreter(backend=backend),
+    )
+    result = router.interpret("帮我在桌面做个显示日期的小组件", (), {})
+    assert backend.parse_calls == 2  # 重试 1 次（温度序列：parse0.3 → judge0.1 → 重试parse0.1 → judge0.1）
+    assert backend.last_temperatures[2] < backend.last_temperatures[0]  # 降温度
+    assert result.intent_ir is not None and result.intent_ir["retries"] == 1
 
 
 def test_router_no_rule_goes_local_first() -> None:
-    """rule 未注入（测试/降级）→ 本地抽取层直进（原三层链路保持）。"""
+    """rule 未注入（测试/降级）→ LOCAL 路由直进本地 SLM 层。"""
     types = _import("services.guardrails.interpreter.types")
     Router = _import("services.guardrails.interpreter.router").InterpreterRouter
-    LocalExtractorInterpreter = _import(
-        "services.guardrails.interpreter.local_extractor").LocalExtractorInterpreter
+    LocalSlmInterpreter = _import(
+        "services.guardrails.interpreter.local_slm").LocalSlmInterpreter
+    from tests.support.slm import FakeSlmBackend, judge_payload
 
-    router = Router(rule=None, local_model=LocalExtractorInterpreter(
-        backend=_FakeExtractor([
-            {"label": "规格", "text": "2x2", "score": 0.95},
-            {"label": "宿主", "text": "桌面", "score": 0.9},
-        ]),
-    ))
+    backend = FakeSlmBackend(
+        parse_script=[('{"intent":"GENERATE_SINGLE","instances":[{"slots":{"grid":"2x2",'
+                      '"host":"桌面"},"missing_slots":[]}],"slots":{"grid":"2x2"},'
+                      '"missing_slots":[]}')],
+        judge_script=[judge_payload(1.0, 1.0, 1.0, 0.0)],
+    )
+    router = Router(rule=None, slm=LocalSlmInterpreter(backend=backend))
     result = router.interpret("桌面规格 2x2 放卡片", (), {})
     assert result.layer_used == types.LayerUsed.LOCAL
     assert result.kind == "compiled"

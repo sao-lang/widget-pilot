@@ -22,7 +22,7 @@ _MIGRATIONS = Path(__file__).resolve().parents[2] / "services" / "control_plane"
 
 
 def test_question_kind_enum_has_new_values() -> None:
-    """question_kind 收编进契约：既有 5 值 + 选任务/附件角色新值。"""
+    """question_kind 收编进契约：ADR-032 增补 target_choice/continue_target/cancel_target/continue_limit。"""
     assert list(enums.QuestionKind) == [
         "slot",
         "intent",
@@ -31,17 +31,30 @@ def test_question_kind_enum_has_new_values() -> None:
         "cancel",
         "select_task",
         "attachment_role",
+        "target_choice",
+        "continue_target",
+        "cancel_target",
+        "continue_limit",
     ]
-    assert _SOURCE["QuestionKind"][-2:] == ["select_task", "attachment_role"]
+    assert _SOURCE["QuestionKind"][-4:] == [
+        "target_choice", "continue_target", "cancel_target", "continue_limit",
+    ]
 
 
 def test_trace_node_type_enum_complete() -> None:
-    """node_type 统一枚举（ADR-028 决策11）：12 节点全覆盖。"""
+    """node_type 统一枚举（ADR-028 决策11 + ADR-032 解析管线 7 节点）。"""
     expected = [
         "HTTP_ENTRY",
         "INTERPRET",
-        "PREPARE",
+        "COMPLEXITY_ROUTE",
+        "KEYWORD_PARSE",
+        "DB_ENRICH",
         "CLARIFY",
+        "LOCAL_PARSE",
+        "LOCAL_JUDGE",
+        "RETRY",
+        "MAIN_LLM_FALLBACK",
+        "PREPARE",
         "RESOLVE_TARGET",
         "DISPATCH",
         "CALL_MODEL",

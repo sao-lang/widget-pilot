@@ -95,6 +95,7 @@ export function generateZodSchemas(schemaDir: string, outPath: string): void {
     ["WidgetSpec", "widget_spec.schema.json"],
     ["WidgetBundle", "widget_bundle.schema.json"],
     ["WidgetRuntime", "widget_runtime.schema.json"],
+    ["IntentIR", "intent_ir.schema.json"],
   ] as const;
   const chunks: string[] = [
     "// M02 生成物：事件/三协议 Zod 运行时校验 schema（禁止手改）",

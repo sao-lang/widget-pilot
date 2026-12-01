@@ -208,7 +208,7 @@ def test_suggest_grid_deprioritizes_complex_panel_soft_caution() -> None:
 
 def test_s2_pii_adjacent_to_chinese_detected() -> None:
     """S2：手机号/身份证紧邻中文时不被 \\b 漏检。"""
-    from services.guardrails.input_guard import check_input
+    from services.guardrails.input_guard import check_safety
     from services.guardrails.types import BudgetView
 
     for text in (
@@ -216,7 +216,7 @@ def test_s2_pii_adjacent_to_chinese_detected() -> None:
         # 成熟库真值校验：身份证必须是校验位合法的号码（旧夹具校验位错误）
         "身份证11010519491231002X帮我做控件",
     ):
-        result = check_input(text, [], "WIDGET_GENERATION", BudgetView(left=100.0))
+        result = check_safety(text, [], BudgetView(left=100.0))
         assert result.passed is False, text
         assert result.hits[0].rule_id.startswith("PII_")
 

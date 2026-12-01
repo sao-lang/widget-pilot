@@ -106,13 +106,41 @@
   "session_query",
   "cancel",
   "select_task",
-  "attachment_role"
+  "attachment_role",
+  "target_choice",
+  "continue_target",
+  "cancel_target",
+  "continue_limit"
+ ],
+ "IntentFamily": [
+  "GENERATE_SINGLE",
+  "GENERATE_MULTI",
+  "MODIFY_SINGLE",
+  "MODIFY_MULTI",
+  "CONTINUE_SINGLE",
+  "CONTINUE_MULTI",
+  "CANCEL_TASK",
+  "SESSION_QUERY",
+  "OUT_OF_SCOPE",
+  "CLARIFY"
+ ],
+ "ParseLayer": [
+  "KEYWORD",
+  "LOCAL_SLM",
+  "MAIN_LLM"
  ],
  "TraceNodeType": [
   "HTTP_ENTRY",
   "INTERPRET",
-  "PREPARE",
+  "COMPLEXITY_ROUTE",
+  "KEYWORD_PARSE",
+  "DB_ENRICH",
   "CLARIFY",
+  "LOCAL_PARSE",
+  "LOCAL_JUDGE",
+  "RETRY",
+  "MAIN_LLM_FALLBACK",
+  "PREPARE",
   "RESOLVE_TARGET",
   "DISPATCH",
   "CALL_MODEL",

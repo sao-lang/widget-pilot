@@ -3,16 +3,15 @@
 把 M04 dispatcher 的轻量 ``ValidatorFn(str, dict) -> ValidationResult`` 接到
 M06 ``validate_chain`` 的完整入参上：装配层负责把任务字段里的附件 id 解析成
 ``AttachmentView``、把事件 payload 桥接到 Redis 事件总线，dispatcher 不感知
-embedder/store 等重依赖（默认零依赖实现由 validate_chain 内部兜底）。
+store 等重依赖。
 
-L2/L3/L4 真实模型端口（embedder/classifier/gateway）由 M20/M07 提供，属
-「需真实模型」排除项：本装配显式不注入，走 validate_chain 的默认结构化兜底，
-并在降级时经 ``on_fallback`` 告警（接 M11 属范围外，本模块仅日志）。
+ADR-020 D2 + ADR-032：四级意图级联（L1→L2→L3→L4）整体退役——validate_chain
+不接收模型端口，意图解析统一走三层分流管线（关键词 → 本地 SLM+judge →
+主 LLM 兜底）；本装配只保留 L1 词表判定留证（route_log / routing 事件）。
 """
 
 from __future__ import annotations
 
-import json
 import logging
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -20,25 +19,20 @@ from enum import Enum
 from time import monotonic
 from typing import Final
 
-import redis
 from sqlalchemy.exc import SQLAlchemyError
 
+from packages.agent_core.injection import EventBus
 from packages.agent_core.loop.run import run_trace_context
 from packages.agent_core.types import AgentEvent
 from packages.contracts.enums import GridSpec, ReasonCode
 from packages.contracts.types import TaskFields
 from services.control_plane.attachments.stores import AttachmentRow
-from services.control_plane.sessions.history import (
-    AgentEventHistory,
-    AgentEventHistoryPort,
-)
-from services.guardrails.ports import Embedder, IntentClassifier, IntentGateway
+from services.control_plane.sessions.history import AgentEventHistoryPort
 from services.guardrails.types import AttachmentView, EventPayload, ValidationResult
-from services.orchestrator.op_timing import slow_redis_op
-from services.orchestrator.tasks.events import RedisSeqAllocator
+from services.orchestrator.adapters import RedisEventBus, make_event_decoder
+from services.orchestrator.tasks.events import HistorySeqWatermark, RedisSeqAllocator
 from services.orchestrator.validate_chain import validate_chain
 
-_KEY_CHECKPOINT: Final[str] = "checkpoint"
 _DEFAULT_BUDGET_LEFT: Final[float] = float("inf")
 
 logger = logging.getLogger(__name__)
@@ -94,12 +88,11 @@ def reresolve_role_with_message(
 
 
 def _make_event_sink(
-    client: redis.Redis,
+    bus: EventBus,
     session_id: str,
     allocator: RedisSeqAllocator,
-    history: AgentEventHistoryPort | None = None,
 ) -> Callable[[EventPayload], None]:
-    """构造事件桥接：把 M06 EventPayload 写入 M04 事件流（XADD + 历史双写）。
+    """构造事件桥接：把 M06 EventPayload 经事件总线写入 M04 事件流。
 
     session_id 由装配闭包按当前校验任务的会话绑定——M06 的 EventPayload 本身
     不含 session_id（判定逻辑与归属解耦），若从 payload 取会落到空 key 丢事件。
@@ -109,24 +102,25 @@ def _make_event_sink(
     会静默丢弃 guard 事件、SSE Last-Event-ID 续传丢/重）；
     kind 直接透传（guard/routing/plan/notice/error 均属 AgentEventKind；skill 事件已删除）。
 
+    ADR-031：不再裸 ``client.xadd``——统一走 ``bus.emit``（XADD + XTRIM
+    MAXLEN~500 + EXPIRE + PG 历史双写 fail-closed），护栏高频会话的 Stream
+    条目数才真正有界；历史双写由 bus 唯一承担，本 sink 不再重复写 PG。
+
     M17-M20 拷问修复（2026-11-26，"链路追踪必须覆盖意图识别"）：
-    - run() 内执行的校验经 ``run_trace_context`` 取 (session, run, trace)——
-      guard/routing 事件挂上真实 trace_id，否则 trace 平台聚合不到意图阶段；
-    - 经 ``history`` 端口双写 agent_event_history（与 RedisEventBus.emit 同语义，
-      on_conflict 幂等）——否则历史分页/trace 聚合永远看不到 guard/routing。
+    run() 内执行的校验经 ``run_trace_context`` 取 (session, run, trace)——
+    guard/routing 事件挂上真实 trace_id，否则 trace 平台聚合不到意图阶段。
 
     Args:
-        client: 复用的 Redis 客户端（m3：build_validator 外层建一次，避免每任务新建连接池）。
+        bus: 事件总线端口（生产为带 history 的 RedisEventBus，复用同一实例）。
         session_id: 当前校验任务的会话标识（事件归属）。
         allocator: 共享 seq 分配器（build_validator 构造一次，与主链同域）。
-        history: 历史双写端口（生产 PgEventHistoryStore；None 为未启用形态）。
 
     Returns:
         接收 EventPayload 的 sink 闭包。
     """
 
     def sink(payload: EventPayload) -> None:
-        """把一条 M06 payload 转换为 AgentEvent 写入事件流 + 历史表。"""
+        """把一条 M06 payload 转换为 AgentEvent 交付事件总线。"""
         seq = allocator.next(session_id)
         # run() 内执行时归属真实 trace（意图/护栏阶段进全链路 trace）；run 外留空
         ctx = run_trace_context.get()
@@ -138,44 +132,18 @@ def _make_event_sink(
                 eff_run, eff_trace = "", ""
         else:
             eff_run, eff_trace = "", ""
-        event = AgentEvent(
-            seq=seq,
-            session_id=session_id,
-            run_id=eff_run,
-            ts=datetime.now(UTC).isoformat(),
-            kind=payload.kind,
-            phase="",
-            payload=payload.payload,
-            trace_id=eff_trace,
+        bus.emit(
+            AgentEvent(
+                seq=seq,
+                session_id=session_id,
+                run_id=eff_run,
+                ts=datetime.now(UTC).isoformat(),
+                kind=payload.kind,
+                phase="",
+                payload=payload.payload,
+                trace_id=eff_trace,
+            )
         )
-        if history is not None:
-            history.append(
-                AgentEventHistory(
-                    seq=event.seq,
-                    session_id=event.session_id,
-                    run_id=event.run_id,
-                    kind=event.kind,
-                    phase=event.phase,
-                    payload=event.payload,
-                    trace_id=event.trace_id,
-                    created_at=event.ts,
-                )
-            )
-        key = f"{_KEY_CHECKPOINT}:events:{session_id}"
-        with slow_redis_op("guardrail.emit", session_id=session_id, kind=payload.kind):
-            client.xadd(
-                key,
-                {
-                    "data": json.dumps(
-                        {
-                            "seq": event.seq,
-                            "kind": event.kind,
-                            "payload": event.payload,
-                        },
-                        default=str,
-                    )
-                },
-            )
 
     return sink
 
@@ -184,9 +152,6 @@ def build_validator(
     attachment_get: Callable[[str], AttachmentRow | None],
     redis_url: str,
     dsn: str,
-    embedder: Embedder | None = None,
-    classifier: IntentClassifier | None = None,
-    gateway: IntentGateway | None = None,
     preferred_grids_get: Callable[[str], list[str]] | None = None,
     history: AgentEventHistoryPort | None = None,
     role_patch_port: Callable[[str, str, str, str], object] | None = None,
@@ -199,9 +164,6 @@ def build_validator(
         dsn: PG 连接串（A3）；注入五处生产留证（guard_hit + 三张日志表 +
             输入快照审计，复用 M04 AuditEvent 表），进程重启可复算。
             guard_hit PG 不可用时保守拒绝放行（M06 §2.3）。
-        embedder: L2 端口（M20 提供；None 走默认零依赖实现）。
-        classifier: L3 端口（M20/M07 提供；None 走默认兜底）。
-        gateway: L4 端口（M07 提供；None 走默认结构化兜底）。
         preferred_grids_get: M07 偏好读取回调（B1）：按 user_id 返回高置信
             ``preferred_grids``；None 时不注入偏好（部署形态，无内存降级）。
         role_patch_port: 消息描述重解析命中后的 role 纠偏端口（A8/A9）：
@@ -213,12 +175,19 @@ def build_validator(
     Returns:
         符合 ValidatorFn 签名的闭包：``(description, fields) -> ValidationResult``。
     """
-    # m3（v1.8）：Redis 客户端建一次，所有校验任务复用（长驻 worker 避免每任务
-    # 新建连接池导致 FD 堆积）。
-    redis_client = redis.from_url(redis_url)
-    # 统一 seq 域（Bug2 修复）：护栏事件与主链共用 RedisSeqAllocator（wp:eventseq:），
-    # 构造一次复用（惰性连接，与 redis_client 同纪律）。
-    seq_allocator = RedisSeqAllocator(redis_url)
+    # ADR-031：护栏事件统一走事件总线（XADD + XTRIM + EXPIRE + PG 历史双写），
+    # bus 构造一次复用（惰性连接，长驻 worker 不每任务新建连接池）。
+    from services.orchestrator.deps import _DEFAULT_SSE_WINDOW
+
+    event_bus = RedisEventBus(
+        redis_url, _DEFAULT_SSE_WINDOW, make_event_decoder(), history=history
+    )
+    # 统一 seq 域（Bug2 修复）+ 水位自愈（ADR-031）：护栏事件与主链共用
+    # RedisSeqAllocator（wp:eventseq:），有 history 时注入 PG 水位端口。
+    seq_allocator = RedisSeqAllocator(
+        redis_url,
+        watermark=HistorySeqWatermark(history) if history is not None else None,
+    )
     # A3（v1.8）：生产留证统一由 PG 注入，源码不再保留内存兜底。
     # 能力请求审计走 capability_audit_adapter（loop 内），不在此链。
     from services.guardrails.audit_pg import PgGuardrailAuditStore
@@ -234,7 +203,7 @@ def build_validator(
         session_id = str(fields.get("session_id", ""))
         run_id = str(fields.get("run_id", ""))
         # 事件 sink 按当前会话绑定（M06 payload 不含 session_id，避免落到空 key）。
-        event_sink = _make_event_sink(redis_client, session_id, seq_allocator, history)
+        event_sink = _make_event_sink(event_bus, session_id, seq_allocator)
         # grid 保持原始字符串交给 validate_chain 强制转换：它内部对非法枚举返回
         # INPUT_INVALID 确定性拒绝；装配层若先行 GridSpec() 抛 ValueError 会绕过该
         # 守卫，导致 dispatcher 走 except 不 ACK 无限重试（ conduct 铁律：确定性失败
@@ -331,14 +300,8 @@ def build_validator(
                 child_task=child_task,
                 preferred_grids=preferred_grids,
                 event_sink=event_sink,
-                on_fallback=lambda reason: logger.warning(
-                    "guardrail fallback: %s", reason
-                ),
                 hit_store=hit_store,
                 audit_store=audit_store,
-                embedder=embedder,
-                classifier=classifier,
-                gateway=gateway,
                 route_log=route_log,
             )
         except SQLAlchemyError:

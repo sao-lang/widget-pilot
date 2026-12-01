@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from packages.contracts.enums import GridSpec, WidgetType
-from services.guardrails.input_guard import check_input
+from services.guardrails.input_guard import check_safety
 from services.guardrails.sensitive import (
     SensitiveWordDetector,
     default_sensitive_detector,
@@ -21,10 +21,9 @@ BUDGET = BudgetView(left=100.0, user_id="")
 
 
 def _guard(text: str, detector: SensitiveWordDetector | None = None) -> set[str]:
-    result = check_input(
+    result = check_safety(
         text,
         [],
-        "WIDGET_GENERATION",
         BUDGET,
         sensitive_detector=detector,
     )
@@ -85,7 +84,7 @@ def test_legitimate_token_widget_is_not_injection() -> None:
 
 def test_sensitive_words_are_detected_by_category() -> None:
     """涉黄/涉暴词库命中独立 SENSITIVE 类型，不影响正常 widget 请求。"""
-    result = check_input("这个控件里放色情和暴力内容", [], "WIDGET_GENERATION", BUDGET)
+    result = check_safety("这个控件里放色情和暴力内容", [], BUDGET)
     assert any(h.hit_type is GuardHitType.SENSITIVE for h in result.hits)
     assert not _guard("做一个桌面天气卡片")
 
@@ -95,10 +94,9 @@ def test_sensitive_detector_supports_external_political_lexicon() -> None:
     detector = SensitiveWordDetector(
         {"PORN": (), "VIOLENCE": (), "POLITICAL": ("COMPLIANCE_TOKEN",)}
     )
-    result = check_input(
+    result = check_safety(
         "控件文案包含 COMPLIANCE_TOKEN",
         [],
-        "WIDGET_GENERATION",
         BUDGET,
         sensitive_detector=detector,
     )

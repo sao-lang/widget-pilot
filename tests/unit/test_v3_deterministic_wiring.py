@@ -190,8 +190,15 @@ def test_no_runner_keeps_legacy_path() -> None:
 def test_B1_real_rejected_reason_never_crashes_terminal() -> None:
     """B1：真实通道 rejected（reason 为空）不得崩 FAILED 终态。"""
     from services.deterministic.channel import run_deterministic
+    from services.guardrails.interpreter.local_slm import LocalSlmInterpreter
+    from tests.support.slm import FakeSlmBackend, judge_payload
 
-    real = run_deterministic("今天天气怎么样", user_id="u1", session_id="sess")
+    slm = LocalSlmInterpreter(backend=FakeSlmBackend(
+        parse_script=[('{"intent":"OUT_OF_SCOPE","instances":[{"slots":{},'
+                      '"missing_slots":[]}],"slots":{},"missing_slots":[]}')],
+        judge_script=[judge_payload(1.0, 1.0, 1.0, 0.0)],
+    ))
+    real = run_deterministic("今天天气怎么样", user_id="u1", session_id="sess", slm=slm)
     assert real["branch"] == "rejected"
     assert real["reason"]  # 通道已兜底非空 reason_code
 

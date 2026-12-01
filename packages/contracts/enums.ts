@@ -32,10 +32,16 @@ export type ReasonCode =
   | "INPUT_INVALID" | "INTENT_OUT_OF_SCOPE" | "GUARD_INPUT_HIT" | "GUARD_OUTPUT_HIT" | "SPEC_CONFLICT" | "CAPABILITY_DENIED" | "CONTRACT_MISMATCH" | "COMPILE_FAILED" | "SANDBOX_TEST_FAILED" | "RETRY_EXHAUSTED" | "BUDGET_EXHAUSTED" | "SANDBOX_UNAVAILABLE" | "HUMAN_REQUIRED" | "MODEL_ERROR" | "SPEC_MISSING" | "CLARIFICATION_REQUIRED" | "CLARIFICATION_LIMIT" | "USER_CANCELLED";
 
 export type QuestionKind =
-  | "slot" | "intent" | "target" | "session_query" | "cancel" | "select_task" | "attachment_role";
+  | "slot" | "intent" | "target" | "session_query" | "cancel" | "select_task" | "attachment_role" | "target_choice" | "continue_target" | "cancel_target" | "continue_limit";
+
+export type IntentFamily =
+  | "GENERATE_SINGLE" | "GENERATE_MULTI" | "MODIFY_SINGLE" | "MODIFY_MULTI" | "CONTINUE_SINGLE" | "CONTINUE_MULTI" | "CANCEL_TASK" | "SESSION_QUERY" | "OUT_OF_SCOPE" | "CLARIFY";
+
+export type ParseLayer =
+  | "KEYWORD" | "LOCAL_SLM" | "MAIN_LLM";
 
 export type TraceNodeType =
-  | "HTTP_ENTRY" | "INTERPRET" | "PREPARE" | "CLARIFY" | "RESOLVE_TARGET" | "DISPATCH" | "CALL_MODEL" | "LOAD_CAPABILITY" | "REPAIR" | "WRITE_BACK" | "COST" | "TERMINAL";
+  | "HTTP_ENTRY" | "INTERPRET" | "COMPLEXITY_ROUTE" | "KEYWORD_PARSE" | "DB_ENRICH" | "CLARIFY" | "LOCAL_PARSE" | "LOCAL_JUDGE" | "RETRY" | "MAIN_LLM_FALLBACK" | "PREPARE" | "RESOLVE_TARGET" | "DISPATCH" | "CALL_MODEL" | "LOAD_CAPABILITY" | "REPAIR" | "WRITE_BACK" | "COST" | "TERMINAL";
 
 export type SpanImportance =
   | "P0" | "P1" | "P2";

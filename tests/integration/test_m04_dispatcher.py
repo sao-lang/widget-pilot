@@ -20,10 +20,12 @@ from packages.agent_core.types import ModelOutput, Usage
 from services.control_plane.accounts.pg_stores import PgUserStore
 from services.control_plane.accounts.stores import UserRow
 from services.control_plane.audit.pg_ledger import PgAuditLedger
+from services.control_plane.sessions.pg_history import PgEventHistoryStore
 from services.control_plane.sessions.pg_stores import PgSessionStore
 from services.control_plane.sessions.service import SessionService
 from services.orchestrator.deps import build_checkpoint_store
 from services.orchestrator.dispatcher import Dispatcher, RedisTaskQueue
+from services.orchestrator.tasks.events import HistorySeqWatermark, RedisSeqAllocator
 from tests.support import pass_through_validator
 from tests.support.pg import pg_available, pg_connection, pg_execute
 
@@ -84,6 +86,7 @@ class TestRedisTaskQueue:
                 "session_id": "s1",
                 "user_id": "u1",
                 "run_id": "r1",
+                "trace_id": "trace-integ",
                 "description": "desc",
                 "retries": "2",  # 已重试 2 次
             }
@@ -134,6 +137,7 @@ class TestDispatcherE2E:
                 "session_id": sid,
                 "user_id": "u1",
                 "run_id": run_id,
+                "trace_id": "trace-integ",
                 "description": "做一个日历",
                 "grid": "4x4",
             }
@@ -160,6 +164,10 @@ class TestDispatcherE2E:
             clock=FakeClock(),
             lease_provider=PgLeaseProvider(PG_DSN),
             owner="test-worker",
+        seq_allocator=RedisSeqAllocator(
+            REDIS_URL,
+            watermark=HistorySeqWatermark(PgEventHistoryStore(PG_DSN)),
+        ),
         )
         dispatcher = Dispatcher(
             queue=queue,
@@ -199,6 +207,7 @@ class TestDispatcherE2E:
                 "session_id": sid,
                 "user_id": "u1",
                 "run_id": row.run_id,
+                "trace_id": "trace-integ",
                 "description": "做一个日历",
                 "grid": "4x4",
             }
@@ -220,6 +229,10 @@ class TestDispatcherE2E:
             clock=FakeClock(),
             lease_provider=PgLeaseProvider(PG_DSN),
             owner="test-worker",
+        seq_allocator=RedisSeqAllocator(
+            REDIS_URL,
+            watermark=HistorySeqWatermark(PgEventHistoryStore(PG_DSN)),
+        ),
         )
         dispatcher = Dispatcher(
             queue=queue,
@@ -260,6 +273,7 @@ class TestDispatcherE2E:
                 "session_id": sid,
                 "user_id": "u1",
                 "run_id": row.run_id,
+                "trace_id": "trace-integ",
                 "description": "做一个日历",
             }
         )
@@ -273,6 +287,10 @@ class TestDispatcherE2E:
             clock=FakeClock(),
             lease_provider=PgLeaseProvider(PG_DSN),
             owner="test-worker",
+        seq_allocator=RedisSeqAllocator(
+            REDIS_URL,
+            watermark=HistorySeqWatermark(PgEventHistoryStore(PG_DSN)),
+        ),
         )
         dispatcher = Dispatcher(
             queue=queue,

@@ -70,6 +70,22 @@ class WidgetRuntime(BaseModel):
     limits: JsonObject
 
 
+class IntentIR(BaseModel):
+    """自动生成（禁止手改）；源: schema"""
+    version: str
+    intent: str
+    instances: list[JsonValue]
+    target_ref: JsonObject | None = None
+    attachment_refs: list[JsonValue] | None = None
+    slots: JsonObject
+    missing_slots: list[JsonValue]
+    evidence: list[JsonValue]
+    score: float | None = None
+    layer_used: str
+    retries: int
+    clarification_needed: JsonObject | None = None
+
+
 class ApiResponse(BaseModel):
     """统一响应（源: openapi.yaml components.schemas.ApiResponse）"""
     code: str

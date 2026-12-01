@@ -66,6 +66,7 @@ def validate_semantic(
     preferred_grids: list[str] | None = None,
     grid_confirmed: bool = False,
     grid_optional: bool = False,
+    skip_sufficiency: bool = False,
 ) -> SemanticResult:
     """语义层四步校验，返回首个失败原因。
 
@@ -80,6 +81,10 @@ def validate_semantic(
             仅跳过描述充分性，role 明确性/规格冲突等其余判定照常执行。
         grid_optional: 修改/继续类意图标记（2026-11-27 场景化测试 S13）——
             规格由目标 spec 继承，用户描述无 grid 属合法形态，不判 SPEC_MISSING。
+        skip_sufficiency: 只跳过 step2 描述充分性（ADR-006 v2）——扇出子任务的
+            description 是规划切片，不满足生成级锚点/特征词门禁；与
+            grid_confirmed（澄清回答）语义独立，不得互相顶替。role 明确性、
+            规格缺失/冲突与 grid 解析仍照常执行。
 
     Returns:
         SemanticResult；ok=False 时 reason_code 与具体建议非空。
@@ -90,7 +95,9 @@ def validate_semantic(
     # ADR-024 v2 N4：修改/继续类意图（grid_optional=True）同样跳过充分性复检——
     # 修改的规格继承自目标 bundle，用户的增量描述（"把时钟改成 24 小时制"）
     # 不必满足「生成级关键特征」检查；实测 S42/S43 prelude 曾被 INPUT_INVALID 拒。
-    if not grid_confirmed and not grid_optional:
+    # ADR-006 v2：扇出子任务（skip_sufficiency=True）同理——规划切片不是生成级
+    # 描述；三开关只作用于 step2，后续 role/规格门禁一律照常。
+    if not (grid_confirmed or grid_optional or skip_sufficiency):
         if len(description.strip()) < MIN_DESCRIPTION_LEN:
             return SemanticResult(
                 ok=False,

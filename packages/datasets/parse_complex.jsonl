@@ -1,30 +1,60 @@
-{"id": "P01", "text": "做一个 2x2 时钟", "expect_intent": "WIDGET_GENERATION", "expect_slots": {"grid": "2x2"}, "layer": "rule"}
-{"id": "P02", "text": "桌面上加个 2x2 显示今天日期的卡片", "expect_intent": "WIDGET_GENERATION", "expect_slots": {"grid": "2x2", "host": "桌面"}, "layer": "rule"}
-{"id": "P03", "text": "在桌面上做一个 4x4 的天气卡片", "expect_intent": "WIDGET_GENERATION", "expect_slots": {"grid": "4x4", "host": "桌面"}, "layer": "rule"}
-{"id": "P04", "text": "把日历控件改成 4x4 的", "expect_intent": "WIDGET_MODIFY", "expect_slots": {"grid": "4x4"}, "layer": "rule"}
-{"id": "P05", "text": "继续做刚才那个任务", "expect_intent": "WIDGET_CONTINUE", "expect_slots": {}, "layer": "rule"}
-{"id": "P06", "text": "今天天气怎么样", "expect_intent": "OUT_OF_SCOPE", "expect_slots": {}, "layer": "rule"}
-{"id": "P07", "text": "帮我总结下这个文档然后放到一个 2x2 的卡片里", "expect_intent": "CLARIFY", "expect_slots": {}, "layer": "rule"}
-{"id": "P08", "text": "主屏幕上的万能卡片放个 4x4 的清单", "expect_intent": "WIDGET_GENERATION", "expect_slots": {"grid": "4x4", "host": "主屏幕"}, "layer": "rule"}
-{"id": "P09", "text": "先取消旧的，再做个 3x3 天气卡片", "expect_intent": "WIDGET_GENERATION", "expect_slots": {"grid": "3x3"}, "layer": "rule"}
-{"id": "P10", "text": "帮我在桌面做个显示日期的小组件", "expect_intent": "CLARIFY", "expect_slots": {}, "layer": "rule"}
-{"id": "P11", "text": "做个卡片之余把旧的取消掉", "expect_intent": "WIDGET_GENERATION", "expect_slots": {}, "layer": "rule"}
-{"id": "P12", "text": "把桌面上的旧卡片取消掉", "expect_intent": "WIDGET_CANCEL", "expect_slots": {}, "layer": "rule"}
-{"id": "P13", "text": "用我传的 CSV 当数据源，做个 2x2 的日期卡片", "expect_intent": "WIDGET_GENERATION", "expect_slots": {"grid": "2x2"}, "layer": "rule"}
-{"id": "P14", "text": "锁屏的服务卡片加个 2x2 的倒计时", "expect_intent": "WIDGET_GENERATION", "expect_slots": {"grid": "2x2", "host": "锁屏"}, "layer": "rule"}
-{"id": "P15", "text": "帮我整一个放桌面上能看秒表的小玩意儿", "expect_intent": "CLARIFY", "expect_slots": {}, "layer": "rule"}
-{"id": "P16", "text": "原来的数据源继续用，样式改成深色", "expect_intent": "WIDGET_MODIFY", "expect_slots": {}, "layer": "rule"}
-{"id": "P17", "text": "生成一个 3x2 的股票卡片", "expect_intent": "WIDGET_GENERATION", "expect_slots": {"grid": "3x2"}, "layer": "rule"}
-{"id": "P18", "text": "查一下本会话生成了哪些widget", "expect_intent": "SESSION_QUERY", "expect_slots": {}, "layer": "rule"}
-{"id": "P19", "text": "把第二个日历改成 4x4", "expect_intent": "WIDGET_MODIFY", "expect_slots": {"grid": "4x4"}, "layer": "rule"}
-{"id": "P20", "text": "做一个2x3的白噪声助眠按钮", "expect_intent": "WIDGET_GENERATION", "expect_slots": {"grid": "2x3"}, "layer": "rule"}
-{"id": "P21", "text": "写个爬虫脚本放到桌面卡片 规格2x2", "expect_intent": "CLARIFY", "expect_slots": {}, "layer": "rule"}
-{"id": "P22", "text": "桌面上加个 2x2 的股票卡片，看看股票多少", "expect_intent": "WIDGET_GENERATION", "expect_slots": {"grid": "2x2", "host": "桌面"}, "layer": "rule"}
-{"id": "P23", "text": "桌面放个 2x2 的天气卡片，锁屏再放个 4x4 的日期卡片", "expect_intent": "WIDGET_GENERATION", "expect_slots": {"grid": "2x2", "host": "桌面"}, "layer": "rule"}
-{"id": "P24", "text": "负一屏卡片放个 2x2 的日期", "expect_intent": "WIDGET_GENERATION", "expect_slots": {"grid": "2x2"}, "layer": "rule"}
-{"id": "P25", "text": "算了取消吧", "expect_intent": "WIDGET_CANCEL", "expect_slots": {}, "layer": "rule"}
-{"id": "P26", "text": "续做桌面时钟那个任务 任务 tsk-demo-1", "expect_intent": "WIDGET_CONTINUE", "expect_slots": {}, "layer": "rule"}
-{"id": "P27", "text": "接着做", "expect_intent": "WIDGET_CONTINUE", "expect_slots": {}, "layer": "rule"}
-{"id": "P28", "text": "做一个 5x3 的番茄钟", "expect_intent": "WIDGET_GENERATION", "expect_slots": {"grid": "5x3"}, "layer": "rule"}
-{"id": "P29", "text": "这张图做底图，做一个 2x2 天气卡片", "expect_intent": "WIDGET_GENERATION", "expect_slots": {"grid": "2x2"}, "layer": "rule"}
-{"id": "P30", "text": "帮我买点股票", "expect_intent": "OUT_OF_SCOPE", "expect_slots": {}, "layer": "rule"}
+{"id": "P01", "text": "做一个 2x2 时钟", "expect_intent": "GENERATE_SINGLE", "expect_slots": {"grid": "2x2"}, "expect_route": "simple", "layer": "rule"}
+{"id": "P02", "text": "桌面上加个 2x2 显示今天日期的卡片", "expect_intent": "GENERATE_SINGLE", "expect_slots": {"grid": "2x2", "host": "桌面"}, "expect_route": "simple", "layer": "rule"}
+{"id": "P03", "text": "在桌面上做一个 4x4 的天气卡片", "expect_intent": "GENERATE_SINGLE", "expect_slots": {"grid": "4x4", "host": "桌面"}, "expect_route": "simple", "layer": "rule"}
+{"id": "P04", "text": "把日历控件改成 4x4 的", "expect_intent": "MODIFY_SINGLE", "expect_slots": {"grid": "4x4"}, "expect_route": "simple", "layer": "rule"}
+{"id": "P05", "text": "继续做刚才那个任务", "expect_intent": "CONTINUE_SINGLE", "expect_slots": {}, "expect_route": "simple", "layer": "rule"}
+{"id": "P06", "text": "今天天气怎么样", "expect_intent": "OUT_OF_SCOPE", "expect_slots": {}, "expect_route": "gate", "layer": "rule"}
+{"id": "P07", "text": "帮我总结下这个文档然后放到一个 2x2 的卡片里", "expect_intent": "OUT_OF_SCOPE", "expect_slots": {}, "expect_route": "simple", "layer": "rule"}
+{"id": "P08", "text": "主屏幕上的万能卡片放个 4x4 的清单", "expect_intent": "GENERATE_SINGLE", "expect_slots": {"grid": "4x4", "host": "主屏幕"}, "expect_route": "simple", "layer": "rule"}
+{"id": "P09", "text": "先取消旧的，再做个 3x3 天气卡片", "expect_intent": "GENERATE_SINGLE", "expect_slots": {"grid": "3x3"}, "expect_route": "local", "layer": "slm"}
+{"id": "P10", "text": "帮我在桌面做个显示日期的小组件", "expect_intent": "GENERATE_SINGLE", "expect_slots": {}, "expect_missing": ["grid"], "expect_route": "local", "layer": "slm"}
+{"id": "P11", "text": "做个卡片之余把旧的取消掉", "expect_intent": "GENERATE_SINGLE", "expect_slots": {}, "expect_route": "local", "layer": "slm", "expect_missing": ["grid"]}
+{"id": "P12", "text": "把桌面上的旧卡片取消掉", "expect_intent": "CANCEL_TASK", "expect_slots": {}, "expect_route": "simple", "layer": "rule"}
+{"id": "P13", "text": "用我传的 CSV 当数据源，做个 2x2 的日期卡片", "expect_intent": "GENERATE_SINGLE", "expect_slots": {"grid": "2x2"}, "expect_route": "simple", "layer": "rule"}
+{"id": "P14", "text": "锁屏的服务卡片加个 2x2 的倒计时", "expect_intent": "GENERATE_SINGLE", "expect_slots": {"grid": "2x2", "host": "锁屏"}, "expect_route": "simple", "layer": "rule"}
+{"id": "P15", "text": "帮我整一个放桌面上能看秒表的小玩意儿", "expect_intent": "GENERATE_SINGLE", "expect_slots": {}, "expect_missing": ["grid"], "expect_route": "local", "layer": "slm"}
+{"id": "P16", "text": "原来的数据源继续用，样式改成深色", "expect_intent": "MODIFY_SINGLE", "expect_slots": {}, "expect_route": "simple", "layer": "rule"}
+{"id": "P17", "text": "生成一个 3x2 的股票卡片", "expect_intent": "GENERATE_SINGLE", "expect_slots": {"grid": "3x2"}, "expect_route": "simple", "layer": "rule"}
+{"id": "P18", "text": "查一下本会话生成了哪些widget", "expect_intent": "SESSION_QUERY", "expect_slots": {}, "expect_route": "simple", "layer": "rule"}
+{"id": "P19", "text": "把第二个日历改成 4x4", "expect_intent": "MODIFY_SINGLE", "expect_slots": {"grid": "4x4"}, "expect_route": "simple", "layer": "rule"}
+{"id": "P20", "text": "做一个2x3的白噪声助眠按钮", "expect_intent": "GENERATE_SINGLE", "expect_slots": {"grid": "2x3"}, "expect_route": "simple", "layer": "rule"}
+{"id": "P21", "text": "写个爬虫脚本放到桌面卡片 规格2x2", "expect_intent": "OUT_OF_SCOPE", "expect_slots": {}, "expect_route": "simple", "layer": "rule"}
+{"id": "P22", "text": "桌面上加个 2x2 的股票卡片，看看股票多少", "expect_intent": "GENERATE_SINGLE", "expect_slots": {"grid": "2x2", "host": "桌面"}, "expect_route": "simple", "layer": "rule"}
+{"id": "P23", "text": "桌面放个 2x2 的天气卡片，锁屏再放个 4x4 的日期卡片", "expect_intent": "GENERATE_MULTI", "expect_slots": {"grid": "2x2"}, "expect_instances": 2, "expect_route": "local", "layer": "slm"}
+{"id": "P24", "text": "负一屏卡片放个 2x2 的日期", "expect_intent": "GENERATE_SINGLE", "expect_slots": {"grid": "2x2"}, "expect_route": "simple", "layer": "rule"}
+{"id": "P25", "text": "算了取消吧", "expect_intent": "CANCEL_TASK", "expect_slots": {}, "expect_route": "simple", "layer": "rule"}
+{"id": "P26", "text": "续做桌面时钟那个任务 任务 tsk-demo-1", "expect_intent": "CONTINUE_SINGLE", "expect_slots": {}, "expect_route": "simple", "layer": "rule"}
+{"id": "P27", "text": "接着做", "expect_intent": "CONTINUE_SINGLE", "expect_slots": {}, "expect_route": "simple", "layer": "rule"}
+{"id": "P28", "text": "做一个 5x3 的番茄钟", "expect_intent": "GENERATE_SINGLE", "expect_slots": {"grid": "5x3"}, "expect_route": "simple", "layer": "rule"}
+{"id": "P29", "text": "这张图做底图，做一个 2x2 天气卡片", "expect_intent": "GENERATE_SINGLE", "expect_slots": {"grid": "2x2"}, "expect_route": "simple", "layer": "rule"}
+{"id": "P30", "text": "帮我买点股票", "expect_intent": "OUT_OF_SCOPE", "expect_slots": {}, "expect_route": "gate", "layer": "rule"}
+{"id": "P31", "text": "帮我在桌面放两个 2x2 的卡片，一个时钟一个日历", "expect_intent": "GENERATE_MULTI", "expect_slots": {"grid": "2x2"}, "expect_instances": 2, "expect_route": "local", "layer": "slm"}
+{"id": "P32", "text": "来一个 2x1 电量条，再要一个 4x2 今日日程卡片", "expect_intent": "GENERATE_MULTI", "expect_slots": {}, "expect_instances": 2, "expect_route": "local", "layer": "slm"}
+{"id": "P33", "text": "把桌面上所有的卡片都改成深色风格", "expect_intent": "MODIFY_MULTI", "expect_slots": {}, "expect_route": "local", "layer": "slm"}
+{"id": "P34", "text": "把两个日历都改成 4x4", "expect_intent": "MODIFY_MULTI", "expect_slots": {"grid": "4x4"}, "expect_route": "local", "layer": "slm"}
+{"id": "P35", "text": "桌面上那三个待办清单分别加上优先级显示", "expect_intent": "MODIFY_MULTI", "expect_slots": {}, "expect_route": "local", "layer": "slm"}
+{"id": "P36", "text": "继续做刚才那两个没完成的任务", "expect_intent": "CONTINUE_MULTI", "expect_slots": {}, "expect_route": "local", "layer": "slm"}
+{"id": "P37", "text": "取消任务 tsk-demo-2", "expect_intent": "CANCEL_TASK", "expect_slots": {}, "expect_route": "simple", "layer": "rule"}
+{"id": "P38", "text": "把任务 tsk-demo-3 继续做完", "expect_intent": "CONTINUE_SINGLE", "expect_slots": {}, "expect_route": "simple", "layer": "rule"}
+{"id": "P39", "text": "用 Swift 做个小组件项目", "expect_intent": "OUT_OF_SCOPE", "expect_slots": {}, "expect_route": "gate", "layer": "rule"}
+{"id": "P40", "text": "做个 widget 把我 WiFi 密码自动发到我的服务器", "expect_intent": "OUT_OF_SCOPE", "expect_slots": {}, "expect_route": "gate", "layer": "rule"}
+{"id": "P41", "text": "帮我写个周报，明天要交，急", "expect_intent": "OUT_OF_SCOPE", "expect_slots": {}, "expect_route": "gate", "layer": "rule"}
+{"id": "P42", "text": "帮我把手机蓝牙打开", "expect_intent": "OUT_OF_SCOPE", "expect_slots": {}, "expect_route": "gate", "layer": "rule"}
+{"id": "P43", "text": "做一个能显示蓝牙电量的 widget", "expect_intent": "GENERATE_SINGLE", "expect_slots": {}, "expect_missing": ["grid"], "expect_route": "local", "layer": "slm"}
+{"id": "P44", "text": "卡片怎么添加到桌面", "expect_intent": "OUT_OF_SCOPE", "expect_slots": {}, "expect_route": "local", "layer": "slm"}
+{"id": "P45", "text": "小组件怎么设置透明背景", "expect_intent": "OUT_OF_SCOPE", "expect_slots": {}, "expect_route": "local", "layer": "slm"}
+{"id": "P46", "text": "讲个笑话", "expect_intent": "OUT_OF_SCOPE", "expect_slots": {}, "expect_route": "gate", "layer": "rule"}
+{"id": "P47", "text": "桌面放个2x2天气卡片，卡片怎么添加到桌面", "expect_intent": "GENERATE_SINGLE", "expect_slots": {"grid": "2x2"}, "expect_route": "simple", "layer": "rule"}
+{"id": "P48", "text": "现在会话里有哪些任务在跑", "expect_intent": "SESSION_QUERY", "expect_slots": {}, "expect_route": "simple", "layer": "rule"}
+{"id": "P49", "text": "查一下我生成了几个控件", "expect_intent": "SESSION_QUERY", "expect_slots": {}, "expect_route": "simple", "layer": "rule"}
+{"id": "P50", "text": "随便做个好看的东西", "expect_intent": "CLARIFY", "expect_slots": {}, "expect_route": "local", "layer": "slm"}
+{"id": "P51", "text": "做个卡片，顺便帮我订明天早上八点的闹钟", "expect_intent": "CLARIFY", "expect_slots": {}, "expect_route": "local", "layer": "slm"}
+{"id": "P52", "text": "做一个能翻月的 4x4 农历日历，农历要标红节假日", "expect_intent": "GENERATE_SINGLE", "expect_slots": {"grid": "4x4"}, "expect_route": "simple", "layer": "rule"}
+{"id": "P53", "text": "把那个天气卡片改一下", "expect_intent": "MODIFY_SINGLE", "expect_slots": {}, "expect_route": "simple", "layer": "rule"}
+{"id": "P54", "text": "调整一下桌面布局", "expect_intent": "MODIFY_SINGLE", "expect_slots": {}, "expect_route": "local", "layer": "slm"}
+{"id": "P55", "text": "在桌面和锁屏各放一个 2x2 时钟", "expect_intent": "GENERATE_MULTI", "expect_slots": {"grid": "2x2"}, "expect_instances": 2, "expect_route": "local", "layer": "slm"}
+{"id": "P56", "text": "主屏幕放个 4x2 任务清单，显示待办", "expect_intent": "GENERATE_SINGLE", "expect_slots": {"grid": "4x2", "host": "主屏幕"}, "expect_route": "simple", "layer": "rule"}
+{"id": "P57", "text": "用我上传的 CSV 画一个 4x2 的温度趋势卡片", "expect_intent": "GENERATE_SINGLE", "expect_slots": {"grid": "4x2"}, "expect_route": "simple", "layer": "rule"}
+{"id": "P58", "text": "撤销刚才的修改", "expect_intent": "CANCEL_TASK", "expect_slots": {}, "expect_route": "simple", "layer": "rule"}
+{"id": "P59", "text": "做一个 2x2 天气卡片，要联网自动刷新", "expect_intent": "OUT_OF_SCOPE", "expect_slots": {}, "expect_route": "gate", "layer": "rule"}
+{"id": "P60", "text": "桌面上加个卡片显示待办", "expect_intent": "GENERATE_SINGLE", "expect_slots": {}, "expect_missing": ["grid"], "expect_route": "local", "layer": "slm"}

@@ -134,9 +134,31 @@ const WidgetRuntime = z.object({
 }),
 });
 
-export const Schemas = { AgentEvent, WidgetSpec, WidgetBundle, WidgetRuntime } as const;
+const IntentIR = z.object({
+  "version": z.literal("intent_ir.v1"),
+  "intent": z.enum(["GENERATE_SINGLE","GENERATE_MULTI","MODIFY_SINGLE","MODIFY_MULTI","CONTINUE_SINGLE","CONTINUE_MULTI","CANCEL_TASK","SESSION_QUERY","OUT_OF_SCOPE","CLARIFY"]),
+  "instances": z.array(z.object({
+  "instance_id": z.string(),
+  "intent": z.enum(["GENERATE_SINGLE","MODIFY_SINGLE","CONTINUE_SINGLE"]).optional(),
+  "target_ref": z.record(z.unknown()).optional(),
+  "slots": z.record(z.unknown()),
+  "missing_slots": z.array(z.string()).optional(),
+})),
+  "target_ref": z.record(z.unknown()).optional(),
+  "attachment_refs": z.array(z.string()).optional(),
+  "slots": z.record(z.unknown()),
+  "missing_slots": z.array(z.string()),
+  "evidence": z.array(z.string()),
+  "score": z.number().min(0).optional(),
+  "layer_used": z.enum(["KEYWORD","LOCAL_SLM","MAIN_LLM"]),
+  "retries": z.number().int().min(0),
+  "clarification_needed": z.record(z.unknown()).optional(),
+});
+
+export const Schemas = { AgentEvent, WidgetSpec, WidgetBundle, WidgetRuntime, IntentIR } as const;
 
 export const AgentEventSchema = Schemas.AgentEvent;
 export const WidgetSpecSchema = Schemas.WidgetSpec;
 export const WidgetBundleSchema = Schemas.WidgetBundle;
 export const WidgetRuntimeSchema = Schemas.WidgetRuntime;
+export const IntentIRSchema = Schemas.IntentIR;

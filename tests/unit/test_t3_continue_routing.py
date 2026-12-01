@@ -146,7 +146,7 @@ def test_continue_no_task_rows_falls_back_to_target_clarification() -> None:
     result = _run_continue("继续做刚才那个任务", locator=locator, reader=reader)
 
     assert result["branch"] == "clarification"
-    assert result["question_kind"] == "target"
+    assert result["question_kind"] == "continue_target"  # ADR-032：跨会话/无候选 → continue_target
 
 
 def test_failure_reason_text_mapping() -> None:

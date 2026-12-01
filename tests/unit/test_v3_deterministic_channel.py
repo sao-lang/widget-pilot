@@ -17,6 +17,7 @@ from services.deterministic.channel import (
     render_interp_context,
     run_deterministic,
 )
+from services.guardrails.interpreter.local_slm import LocalSlmInterpreter
 from services.orchestrator.capabilities import DerivedWriter
 
 
@@ -94,18 +95,44 @@ def test_rendered_interp_context_is_data_marked_and_deterministic() -> None:
 # ---------- 2. clarification / rejected / fallback ----------
 
 def test_missing_grid_still_clarifies() -> None:
-    """缺 grid → AWAITING_INPUT 追问，不产 interp_context（保持既有 UX）。"""
+    """缺 grid → LOCAL 路径 SLM 解析 → 缺槽澄清追问（D-6 不推断，保持既有 UX）。"""
+    from tests.support.slm import FakeSlmBackend, judge_payload
+
+    slm = LocalSlmInterpreter(
+        backend=FakeSlmBackend(
+            parse_script=[('{"intent":"GENERATE_SINGLE","instances":[{"slots":{"content":"待办"},'
+                          '"missing_slots":["grid"]}],"slots":{"content":"待办"},'
+                          '"missing_slots":["grid"]}')],
+            judge_script=[judge_payload(1.0, 0.9, 1.0, 0.0)],
+        ),
+    )
     result = run_deterministic(
-        "桌面上加个卡片显示待办", user_id="u1", session_id="sess",
+        "桌面上加个卡片显示待办", user_id="u1", session_id="sess", slm=slm,
     )
     assert result["branch"] == "clarification"
     assert "grid" in result["missing_slots"]
+    assert result["intent_ir"] is not None
+    assert result["intent_ir"]["layer_used"] == "LOCAL_SLM"
     assert result["interp_context"] is None
 
 
 def test_rejected_out_of_scope() -> None:
-    """越界 → rejected，零模型。"""
+    """越界（无 SLM 权重时本地层不可用）→ 诚实降级主 LLM 兜底（ADR-032）。"""
     result = run_deterministic("今天天气怎么样", user_id="u1", session_id="sess")
+    assert result["branch"] == "llm_fallback"
+    assert result["reason"].startswith("LOCAL_LAYER_UN")  # UNCONFIGURED/UNAVAILABLE
+
+    # 有 SLM：通用解析自然产出 OUT_OF_SCOPE → rejected
+    from tests.support.slm import FakeSlmBackend, judge_payload
+
+    slm = LocalSlmInterpreter(
+        backend=FakeSlmBackend(
+            parse_script=[('{"intent":"OUT_OF_SCOPE","instances":[{"slots":{},'
+                          '"missing_slots":[]}],"slots":{},"missing_slots":[]}')],
+            judge_script=[judge_payload(1.0, 1.0, 1.0, 0.0)],
+        ),
+    )
+    result = run_deterministic("今天天气怎么样", user_id="u1", session_id="sess", slm=slm)
     assert result["branch"] == "rejected"
     assert result["interp_context"] is None
 
@@ -194,7 +221,7 @@ def test_modify_intent_ambiguous_returns_choices() -> None:
         "把桌面那个日历改一下", user_id="u1", session_id="sess", target_store=store,
     )
     assert result["branch"] == "clarification"
-    assert result["question_kind"] == "target"
+    assert result["question_kind"] == "target_choice"  # ADR-032：多候选 → target_choice
     assert result["target_choices"] is not None
     assert len(result["target_choices"]) == 2
 
@@ -552,15 +579,26 @@ def test_data_row_grid_literal_does_not_hijack_intent() -> None:
 
 
 def test_modify_all_scope_word_asks_instead_of_silent_single() -> None:
-    """「把两个日历都改成 4x4」→ 多目标诚实反问（不静默只改一个）。"""
+    """「把两个日历都改成 4x4」→ 多目标 SLM 解析 MODIFY_MULTI → 诚实反问（不静默只改一个）。"""
+    from tests.support.slm import FakeSlmBackend, judge_payload
+
+    slm = LocalSlmInterpreter(
+        backend=FakeSlmBackend(
+            parse_script=[('{"intent":"MODIFY_MULTI","instances":[{"slots":{"grid":"4x4"},'
+                          '"missing_slots":[]},{"slots":{"grid":"4x4"},'
+                          '"missing_slots":[]}],"slots":{"grid":"4x4"},'
+                          '"missing_slots":[],"target_ref":{"target":"两个日历"}}')],
+            judge_script=[judge_payload(1.0, 0.9, 1.0, 0.0)],
+        ),
+    )
     bundles = [
         {"bundle_id": "b1", "created_at": "2026-11-28T10:00:00", "spec": {"intent": "日历", "grid": "2x2"}},
         {"bundle_id": "b2", "created_at": "2026-11-28T11:00:00", "spec": {"intent": "日历", "grid": "3x3"}},
     ]
     result = run_deterministic(
         "把两个日历都改成 4x4", user_id="u1", session_id="sess",
-        target_store=_TargetStore(bundles),
+        target_store=_TargetStore(bundles), slm=slm,
     )
     assert result["branch"] == "clarification"
-    assert result["question_kind"] == "target"
+    assert result["question_kind"] == "target_choice"  # ADR-032：多候选 → target_choice
     assert result["target_choices"] and len(result["target_choices"]) == 2
