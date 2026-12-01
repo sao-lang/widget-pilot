@@ -28,7 +28,7 @@ from packages.agent_core.model.providers.protocol import (
     ProviderRequest,
     ResolvedChoice,
 )
-from packages.agent_core.types import Message, ModelOutput
+from packages.agent_core.types import JsonObject, Message, ModelOutput
 from packages.contracts.enums import ReasonCode
 
 logger = logging.getLogger(__name__)
@@ -208,8 +208,19 @@ class ProviderRegistryGateway:
             capability=dict(capability.model_dump()),
         )
 
-    def complete(self, messages: list[Message], tier: str, stream: bool) -> ModelOutput:
-        """按档解析并调用；基础设施故障沿档内链降级（流程 A step7 / 流程 C）。"""
+    def complete(
+        self,
+        messages: list[Message],
+        tier: str,
+        stream: bool,
+        tools: list[JsonObject] | None = None,
+    ) -> ModelOutput:
+        """按档解析并调用；基础设施故障沿档内链降级（流程 A step7 / 流程 C）。
+
+        tools：原生 function calling 工具表（ADR-030）——候选模型无 per-model
+        FC 门禁字段（能力矩阵未登记），原样透传由供应商端裁决；流式+tools 的
+        delta 聚合未实现（M03 诚实限制），调用方须以非流式消费 FC 结果。
+        """
         chain = self._chain_for(tier)
         has_image = any(m.image_ref for m in messages)
         last_error: CoreError | None = None
@@ -232,6 +243,7 @@ class ProviderRegistryGateway:
                 params=self._params_of(entry),
                 tier=tier,
                 stream=stream,
+                tools=tools,
             )
             try:
                 _t0 = time.monotonic()

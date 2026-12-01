@@ -121,7 +121,7 @@ def test_env_gateway_backfills_provider_and_latency(
 
     captured: dict[str, object] = {}
 
-    def _fake_complete(messages, *, tier, stream, endpoint, api_key, model):
+    def _fake_complete(messages, *, tier, stream, endpoint, api_key, model, tools=None):
         captured["model"] = model
         return ModelOutput(content="ok")
 

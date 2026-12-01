@@ -703,6 +703,9 @@ class ModelOutput:
     """实际服务本次调用的供应商名（2026-11-29 可观测收口：网关回填；此前仅降级时可见）。"""
     latency_ms: int = 0
     """本次调用耗时（毫秒，网关实测；缓存命中为 0——未发生模型调用）。"""
+    tool_calls: tuple[JsonObject, ...] = ()
+    """原生 function calling 工具调用（ADR-030：仅非流式解析 message.tool_calls；
+    流式聚合路径不产出——诚实限制，调用方须按空值回落文本信封解析）。"""
 
 
 @dataclass

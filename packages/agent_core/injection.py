@@ -24,6 +24,7 @@ from packages.agent_core.types import (
     AgentEvent,
     Candidate,
     CheckpointNode,
+    JsonObject,
     JsonValue,
     Message,
     ModelOutput,
@@ -66,8 +67,19 @@ class Tracer(Protocol):
 class ModelGateway(Protocol):
     """模型网关：直连 chat-completions 的注入点。"""
 
-    def complete(self, messages: list[Message], tier: str, stream: bool) -> ModelOutput:
-        """同步补全；tier 为模型档位，stream 表示是否流式。"""
+    def complete(
+        self,
+        messages: list[Message],
+        tier: str,
+        stream: bool,
+        tools: list[JsonObject] | None = None,
+    ) -> ModelOutput:
+        """同步补全；tier 为模型档位，stream 表示是否流式。
+
+        tools：原生 function calling 工具表（ADR-030，OpenAI tool 形状；
+        None=不启用）。实现者须同步签名；旧实现/测试替身不接受该参数时，
+        调用方以鸭子探测回落（见 CloudFcInterpreter）。
+        """
         ...
 
 

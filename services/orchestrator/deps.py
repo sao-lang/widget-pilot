@@ -27,7 +27,7 @@ from sqlalchemy import select
 from packages.agent_core.errors import CoreError
 from packages.agent_core.injection import Deps, EventBus, SeqAllocator
 from packages.agent_core.model import provider as model_provider
-from packages.agent_core.types import CheckpointNode, Message, ModelOutput, State
+from packages.agent_core.types import CheckpointNode, JsonObject, Message, ModelOutput, State
 from packages.contracts.types import JsonObject
 from services.control_plane.db import make_session_factory, session_scope
 from services.control_plane.models import Checkpoint
@@ -224,13 +224,20 @@ class _EnvModelGateway:
         self._api_key = api_key
         self._model = model
 
-    def complete(self, messages: list[Message], tier: str, stream: bool) -> ModelOutput:
+    def complete(
+        self,
+        messages: list[Message],
+        tier: str,
+        stream: bool,
+        tools: list[JsonObject] | None = None,
+    ) -> ModelOutput:
         """调用真实模型端点；签名与 ModelGateway Protocol 逐字对齐。
 
         Args:
             messages: 对话消息列表。
             tier: 模型档位（契约字符串）。
             stream: 是否流式（透传 provider）。
+            tools: 原生 function calling 工具表（ADR-030，透传 provider）。
 
         Returns:
             归一化后的 ModelOutput（usage 跨供应商对齐）。
@@ -249,6 +256,7 @@ class _EnvModelGateway:
             endpoint=self._endpoint,
             api_key=self._api_key,
             model=self._model,
+            tools=tools,
         )
         latency_ms = int((_time.monotonic() - started) * 1000)
         return _dc_replace(out, provider=self._model, latency_ms=latency_ms)

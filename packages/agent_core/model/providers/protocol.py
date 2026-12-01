@@ -37,6 +37,8 @@ class ProviderRequest:
         tier: 请求档位（契约字符串）。
         stream: 是否流式。
         trace_id: 贯穿日志与审计的追踪标识。
+        tools: 原生 function calling 工具表（ADR-030，OpenAI tool 形状；
+            None=不启用；adapter 原样透传 chat-completions 请求体）。
     """
 
     messages: list[Message]
@@ -45,6 +47,7 @@ class ProviderRequest:
     tier: str
     stream: bool
     trace_id: str = ""
+    tools: list[JsonObject] | None = None
 
 
 @dataclass(frozen=True, slots=True)

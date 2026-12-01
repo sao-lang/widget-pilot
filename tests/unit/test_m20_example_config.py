@@ -17,7 +17,7 @@ _EXAMPLE = (
 def test_example_config_loads_and_resolves_all_tiers() -> None:
     """真实接入配置（硅基流动 2026-11-27）schema/硬规则全过；三档 resolve 各得唯一 model_id（I3）。"""
     cfg = load_config(str(_EXAMPLE))
-    assert cfg.model_config_version == "v1-sf-2026-11-27"
+    assert cfg.model_config_version == "v2-bailian-2026-12-01"
     expected = {
         "cheap": "Qwen/Qwen3-8B",
         "standard": "Qwen/Qwen3-Coder-30B-A3B-Instruct",
@@ -29,6 +29,10 @@ def test_example_config_loads_and_resolves_all_tiers() -> None:
         assert entry.tier_mapping
         # 档位首选链必须命中预期模型（fallback_chain[0]）
         assert cfg.fallback_chain[tier][0] == model_id
+    # ADR-030：百炼入链中备选位——fallback_chain 首次为真跨供应商链
+    assert "qwen-plus" in cfg.fallback_chain["standard"]
+    assert "qwen-max" in cfg.fallback_chain["frontier"]
+    assert cfg.providers["bailian"].api_key_ref == "env:DASHSCOPE_API_KEY"
     # 真实接入已启用 embedding（Qwen3-Embedding-0.6B，dim 1024）
     from packages.agent_core.model.providers.config import active_embedding
 

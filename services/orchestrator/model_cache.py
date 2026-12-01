@@ -14,7 +14,7 @@ import logging
 from typing import Final, Protocol, cast
 
 from packages.agent_core.injection import ModelGateway
-from packages.agent_core.types import Message, ModelOutput, Usage
+from packages.agent_core.types import JsonObject, Message, ModelOutput, Usage
 from packages.contracts.enums import ModelTier
 from services.orchestrator.op_timing import slow_redis_op
 
@@ -62,12 +62,22 @@ class CachedModelGateway:
         self.hits = 0
         """缓存命中计数（观测：重投/重放省钱面）。"""
 
-    def complete(self, messages: list[Message], tier: str, stream: bool) -> ModelOutput:
-        """带缓存补全：流式直连不缓存；非流式按 (run_id, tier, messages) 查存。"""
+    def complete(
+        self,
+        messages: list[Message],
+        tier: str,
+        stream: bool,
+        tools: list[JsonObject] | None = None,
+    ) -> ModelOutput:
+        """带缓存补全：流式直连不缓存；非流式按 (run_id, tier, messages) 查存。
+
+        tools（ADR-030）：FC 调用不缓存（参数表随请求变化，缓存键未纳入），
+        原样透传内层网关——诚实直连，不做假命中。
+        """
         from packages.agent_core.loop.run import run_trace_context
 
-        if stream:
-            return self._inner.complete(messages, tier, stream=True)
+        if stream or tools is not None:
+            return self._inner.complete(messages, tier, stream=stream, tools=tools)
         run_id = ""
         ctx = run_trace_context.get() if hasattr(run_trace_context, "get") else None
         if isinstance(ctx, tuple) and len(ctx) >= 2:
@@ -93,7 +103,7 @@ class CachedModelGateway:
                 )
             except (ValueError, TypeError, KeyError) as exc:
                 logger.warning("response cache decode failed; bypass: %s", exc)
-        out = self._inner.complete(messages, tier, stream=False)
+        out = self._inner.complete(messages, tier, stream=False, tools=tools)
         try:
             with slow_redis_op("model_cache.set", run_id=run_id, tier=tier):
                 self._store.setex(key, self._ttl_s, json.dumps({

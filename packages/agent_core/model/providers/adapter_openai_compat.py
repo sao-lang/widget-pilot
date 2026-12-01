@@ -59,6 +59,7 @@ class OpenAICompatAdapter:
             api_key=self._api_key(),
             model=req.model_id,
             params=dict(req.params),
+            tools=req.tools,
         )
 
     def stream(self, req: ProviderRequest) -> Iterator[Delta]:

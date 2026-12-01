@@ -111,7 +111,7 @@ def test_cached_gateway_replay_hits_and_new_run_misses(monkeypatch) -> None:
     calls: list[int] = []
 
     class _Inner:
-        def complete(self, messages, tier, stream):
+        def complete(self, messages, tier, stream, tools=None):
             calls.append(1)
             return ModelOutput(content='{"signal":"DONE"}')
 

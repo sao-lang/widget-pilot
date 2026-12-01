@@ -138,6 +138,7 @@ def complete(
     api_key: str = "",
     model: str = "",
     params: JsonObject | None = None,
+    tools: list[JsonObject] | None = None,
 ) -> ModelOutput:
     """§11.3 调用形态：httpx 直连 chat-completions 兼容端点。
 
@@ -147,6 +148,11 @@ def complete(
     M20 增补（2026-11-26）：``params``（temperature/max_tokens/timeout_s）由
     ProviderRegistry 从 model_providers.yaml 解析后透传，入复现指纹的采样参数
     得以下发；分帧与 usage 归一内核零改动。
+
+    ADR-030（原生 function calling）：``tools`` 非 None 时进请求体
+    （OpenAI tool 形状）；``message.tool_calls`` 仅在**非流式**分支解析
+    （SSE delta.tool_calls 分帧聚合未实现，诚实限制——流式+tools 调用方
+    自行回落文本信封）。
     """
 
     def call() -> JsonObject:
@@ -162,6 +168,8 @@ def complete(
             body["temperature"] = extra["temperature"]
         if "max_tokens" in extra:
             body["max_tokens"] = extra["max_tokens"]
+        if tools is not None:
+            body["tools"] = tools
         resp = httpx.post(
             endpoint,
             headers={"Authorization": f"Bearer {api_key}"},
@@ -183,6 +191,7 @@ def complete(
 
     data = with_retry(call)
     content = ""
+    tool_calls: tuple[JsonObject, ...] = ()
     choices = data.get("choices") or []
     # 只取第一个候选：chat-completions 兼容端点默认单候选，多候选由供应商配置
     if isinstance(choices, list) and choices:
@@ -194,6 +203,13 @@ def complete(
             if isinstance(message, dict):
                 raw_content: JsonValue = message.get("content", "")
                 content = raw_content if isinstance(raw_content, str) else ""
+                # ADR-030：原生 function calling 仅非流式解析（流式 delta 聚合未实现）
+                if not stream:
+                    raw_calls = message.get("tool_calls")
+                    if isinstance(raw_calls, list):
+                        tool_calls = tuple(
+                            cast(JsonObject, c) for c in raw_calls if isinstance(c, dict)
+                        )
     # 先取 usage 再判型：isinstance 收窄作用于局部变量，避免对 get() 二次调用失效
     raw_usage = data.get("usage")
     usage = raw_usage if isinstance(raw_usage, dict) else None
@@ -202,4 +218,5 @@ def complete(
         usage=normalize_usage(usage),
         tier=cast(ModelTier, tier),  # tier 由服务层配置为契约档位字符串
         raw=data,
+        tool_calls=tool_calls,
     )
