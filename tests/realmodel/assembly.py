@@ -175,10 +175,12 @@ def build_e2e() -> dict:
 
     # ADR-028 目标9：gateway 注入启用云端 FC 兜底第三层（与 worker 同款）。
     # 2026-12-01 审计修复：对话取消执行器同款接线（缺 JWT → None，诚实降级）。
+    # ADR-032：cloud_fc 中间层已物理删除，build_deterministic_runner 不再收
+    # gateway（此前调用传 gateway= 会 TypeError，真跑矩阵自改造日起断裂）。
     from services.orchestrator.bundle_pipeline import build_cancel_executor
 
     _prepared_runner = build_deterministic_runner(
-        dsn=PG_DSN, gateway=getattr(deps, "model_gateway", None),
+        dsn=PG_DSN,
         cancel_executor=build_cancel_executor(
             dsn=PG_DSN, redis_url=REDIS_URL, jwt_secret=os.getenv("JWT_SECRET"),
         ),

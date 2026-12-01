@@ -70,8 +70,8 @@ def build_deterministic_runner(
     ``asset_reader``（S3EvidenceStore）；缺 S3 配置时素材准备跳过（占位符不出现在
     prompt，诚实降级为纯文本生成，不阻断任务）。ADR-032：``tracer``/``seq_allocator``
     注入即启用解析管线 span（COMPLEXITY_ROUTE/KEYWORD_PARSE/DB_ENRICH/CLARIFY/
-    LOCAL_PARSE/LOCAL_JUDGE/RETRY/MAIN_LLM_FALLBACK）；``gateway`` 参数保留签名
-    兼容但不再装配 cloud_fc（ADR-032 已物理删除该中间层）。
+    LOCAL_PARSE/LOCAL_JUDGE/RETRY/MAIN_LLM_FALLBACK）；``gateway`` 参数已随
+    cloud_fc 物理删除移除（2026-12-01 修复：同步更新测试装配调用，真跑矩阵恢复）。
     """
     try:
         from services.control_plane.bundles.pg_store import PgBundleStore
