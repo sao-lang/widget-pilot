@@ -1,23 +1,23 @@
 /**
- * M12/M13 路由壳（URL 参数路由，无 react-router 依赖）：
- * - ?traceId=xxx    → M18 链路追踪页
- * - ?view=metrics   → M11 指标趋势页
- * - ?view=cost      → P1 成本报表页（账面四维 + 供应商口径）
- * - ?view=traces    → ADR-028 跨会话 trace 列表页
- * - ?view=widgets   → M16 控件墙
- * - 其余            → 会话壳（未登录 → LoginPage；已登录 → SessionsPage，
- *                      ?sessionId=xxx → M14 生成会话页）
+ * M12/M13 路由壳（URL 参数路由，无 react-router 依赖）。
+ * 页面分两面（ADR-030）：
+ * - 用户面（pages/）：登录/会话列表/生成会话/控件墙；
+ * - 开发面（dev/）：?traceId=xxx → M18 链路追踪页、?view=metrics → M11 指标趋势、
+ *   ?view=cost → P1 成本报表、?view=traces → ADR-028 跨会话 trace 列表、
+ *   ?view=widgets → M16 控件墙（预览调试）。
+ * - 其余 → 会话壳（未登录 → LoginPage；已登录 → SessionsPage，
+ *   ?sessionId=xxx → M14 生成会话页）
  */
 import { useEffect, useState } from "react";
 
-import MetricsTrendPage from "./metrics/MetricsTrendPage.tsx";
-import CostReportPage from "./metrics/CostReportPage.tsx";
+import MetricsTrendPage from "./dev/metrics/MetricsTrendPage.tsx";
+import CostReportPage from "./dev/metrics/CostReportPage.tsx";
 import LoginPage from "./pages/LoginPage.tsx";
 import SessionPage from "./pages/SessionPage.tsx";
 import SessionsPage from "./pages/SessionsPage.tsx";
 import WidgetWallPage from "./pages/WidgetWallPage.tsx";
-import TraceListPage from "./trace/TraceListPage.tsx";
-import TracePage from "./trace/TracePage.tsx";
+import TraceListPage from "./dev/trace/TraceListPage.tsx";
+import TracePage from "./dev/trace/TracePage.tsx";
 import { getToken } from "./lib/apiClient.ts";
 
 export default function App() {

@@ -38,6 +38,23 @@ type NoticeSink = Callable[[str, str, str, str], None]
 M04 notice 事件通道，测试注入记录器。None 时不发通知（仅日志）。"""
 
 
+def _primary_provider_names(config: ModelProvidersConfig) -> frozenset[str]:
+    """各档链首模型归属的 provider 集合（ADR-030 密钥策略的"主链路"口径）。
+
+    链首 provider key 缺失 = 主链路不完整 = 拒绝启动；链中备选缺失仅收窄
+    降级面（告警禁用）。纯函数，供启动与热加载共用。
+    """
+    owner_of: dict[str, str] = {}
+    for pname, provider in config.providers.items():
+        for mid in provider.models:
+            owner_of.setdefault(mid, pname)
+    primary: set[str] = set()
+    for chain in config.fallback_chain.values():
+        if chain and chain[0] in owner_of:
+            primary.add(owner_of[chain[0]])
+    return frozenset(primary)
+
+
 class ProviderRegistryGateway:
     """分档模型网关：resolve + adapter 装配 + fallback 链（ModelGateway Protocol 实现）。
 
@@ -57,19 +74,45 @@ class ProviderRegistryGateway:
             notice_sink: 降级提示回调（生产绑定 notice 事件通道）；None 只记日志。
 
         Raises:
-            CoreError: 任一 provider 的 ``api_key_ref`` 解析失败（env 缺失等）——
-                与「缺配置 fail-fast」一致，不带病启动到首个用户请求才报错。
+            CoreError: 链首供应商（主链路）的 ``api_key_ref`` 解析失败（env 缺失
+                等）——与「缺配置 fail-fast」一致，不带病启动到首个用户请求才报错。
         """
-        from packages.agent_core.model.providers.config import resolve_api_key
-
-        for provider in config.providers.values():
-            resolve_api_key(provider.api_key_ref)  # 启动期 fail-fast（值仍由 adapter 请求时再取）
+        self._disabled_providers = self._preresolve_keys(config)
         self._config = config
         self._notice_sink = notice_sink
         self._adapters: dict[str, OpenAICompatAdapter] = {
             name: OpenAICompatAdapter(provider)
             for name, provider in config.providers.items()
+            if name not in self._disabled_providers
         }
+
+    def _preresolve_keys(self, config: ModelProvidersConfig) -> set[str]:
+        """启动/热加载前逐 provider 预解析密钥（ADR-030 策略）。
+
+        链首供应商（任一档 fallback_chain[0] 归属）key 缺失 → 抛错拒绝启动
+        （复审 M2 fail-fast 保留）；链中备选 key 缺失 → 告警 + 该 provider
+        整体禁用（降级面收窄留证，不静默、不拒启）。
+
+        Returns:
+            被禁用的 provider 名集合（进入者从运行链剔除）。
+        """
+        from packages.agent_core.model.providers.config import resolve_api_key
+
+        disabled: set[str] = set()
+        primary = _primary_provider_names(config)
+        for pname, provider in config.providers.items():
+            try:
+                resolve_api_key(provider.api_key_ref)
+            except CoreError as exc:
+                if pname in primary:
+                    raise
+                logger.warning(
+                    "provider %s disabled: api key unavailable (%s); "
+                    "fallback chains narrowed (ADR-030)",
+                    pname, exc,
+                )
+                disabled.add(pname)
+        return disabled
 
     @property
     def config_version(self) -> str:
@@ -93,19 +136,40 @@ class ProviderRegistryGateway:
         except CoreError:
             logger.exception("providers config reload failed; freeze current version")
             raise
+        # ADR-030：热加载同样走密钥预解析策略（链首缺失拒载冻结旧版本）。
+        disabled = self._preresolve_keys(fresh)
         self._config = fresh
+        self._disabled_providers = disabled
         self._adapters = {
             name: OpenAICompatAdapter(provider)
             for name, provider in fresh.providers.items()
+            if name not in disabled
         }
         return fresh.model_config_version
 
     def _chain_for(self, tier: str) -> list[str]:
-        """档内有序备选链（缺失档位 fail-fast，CONTRACT_MISMATCH）。"""
+        """档内有序备选链（缺失档位 fail-fast，CONTRACT_MISMATCH）。
+
+        ADR-030：被禁用供应商（key 缺失）的候选在运行链中剔除——配置层链
+        保持完整（单一事实来源），运行层如实收窄。
+        """
         chain = self._config.fallback_chain.get(tier)  # type: ignore[call-overload]
         if not chain:
             raise CoreError.business("CONTRACT_MISMATCH", "empty fallback chain", tier)
-        return list(chain)
+        usable = [
+            mid for mid in chain
+            if self._provider_of(mid) not in self._disabled_providers
+        ]
+        if not usable:
+            raise CoreError.business("CONTRACT_MISMATCH", "empty fallback chain", tier)
+        return usable
+
+    def _provider_of(self, model_id: str) -> str | None:
+        """按 model_id 返回归属 provider 名（未登记返回 None，由调用方兜底）。"""
+        for pname, provider in self._config.providers.items():
+            if model_id in provider.models:
+                return pname
+        return None
 
     def _locate(self, model_id: str) -> tuple[str, ModelEntry]:
         """按 model_id 定位 (provider_name, 条目)（启动已校验，此处防御再查）。"""

@@ -255,6 +255,34 @@ def test_gateway_startup_resolves_keys_fail_fast(
         ProviderRegistryGateway(load_config(path))
 
 
+def test_secondary_provider_key_missing_disabled_not_fatal(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """ADR-030 密钥策略：链中备选供应商 key 缺失 → 告警禁用不拒启，运行链剔除。"""
+    monkeypatch.setenv("PROVIDER_A_API_KEY", "k-a")
+    monkeypatch.delenv("PROVIDER_B_API_KEY", raising=False)
+    path = _write_config(tmp_path, _VALID_YAML)
+    gateway = ProviderRegistryGateway(load_config(path))
+    assert gateway._disabled_providers == {"provider_b"}
+    # 运行链收窄：standard 只剩链首 pa-mini（pb-sonnet 剔除）
+    assert gateway._chain_for("standard") == ["pa-mini"]
+    scripted = _ScriptedAdapter([_OK])
+    monkeypatch.setattr(gateway, "_adapters", {"provider_a": scripted})
+    out = gateway.complete([Message("user", "hi")], "standard", False)
+    assert out.content == "fine" and scripted.calls == 1
+
+
+def test_primary_provider_key_missing_rejects_startup(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """ADR-030 密钥策略：链首供应商 key 缺失 → 拒绝启动（fail-fast 保留）。"""
+    monkeypatch.delenv("PROVIDER_A_API_KEY", raising=False)
+    monkeypatch.setenv("PROVIDER_B_API_KEY", "k-b")
+    path = _write_config(tmp_path, _VALID_YAML)
+    with pytest.raises(CoreError):
+        ProviderRegistryGateway(load_config(path))
+
+
 # ---- prompt caching 接线（2026-11-29）：能力声明随 provider 配置，命中可观测 ----
 def test_adapter_capabilities_prompt_caching_config_driven(tmp_path: Path) -> None:
     """capabilities().prompt_caching 随 provider 配置声明（不再硬编码 none）。"""

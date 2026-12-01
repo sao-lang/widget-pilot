@@ -8,7 +8,6 @@
     "dev": "tsx server.ts"
   },
   "dependencies": {
-    "@widgetpilot/sdk": "workspace:*",
     "zod": "^3.24.0"
   },
   "devDependencies": {

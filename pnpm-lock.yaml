@@ -14,9 +14,6 @@ importers:
 
   apps/bff:
     dependencies:
-      '@widgetpilot/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       zod:
         specifier: ^3.24.0
         version: 3.25.76
@@ -42,9 +39,6 @@ importers:
       '@widgetpilot/device-sim':
         specifier: workspace:*
         version: link:../../packages/device_sim
-      '@widgetpilot/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       '@widgetpilot/widget-bridge':
         specifier: workspace:*
         version: link:../../packages/widget_bridge

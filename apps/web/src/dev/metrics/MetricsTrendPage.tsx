@@ -6,7 +6,7 @@
  */
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import MetricChart, { type MetricCi, type MetricSeries } from "../state/metrics/MetricChart";
+import MetricChart, { type MetricCi, type MetricSeries } from "../../state/metrics/MetricChart";
 
 const ACCESS_TOKEN_KEY = "wp_access_token";
 

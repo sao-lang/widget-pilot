@@ -7,7 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { fmtFloat, fmtInt, normalizeDaily, toBarHeights } from "./cost-report-utils.ts";
-import { apiFetch } from "../lib/apiClient.ts";
+import { apiFetch } from "../../lib/apiClient.ts";
 
 export interface DimRow {
   key: string;

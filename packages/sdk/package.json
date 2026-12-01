@@ -3,9 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "M02 生成的 TS 客户端（types.ts / schemas.ts / client.ts 均为生成物，禁止手改）",
-  "main": "ts/client.ts",
-  "types": "ts/types.ts",
+  "description": "M02 契约生成物承载包：ts/types.ts（openapi 生成）与 ts/schemas.ts（Zod 运行时校验）由 pnpm gen:all 生成、contracts:check 比对（禁止手改）。原 client.ts 占位已删（ADR-030：全仓零消费）。",
   "scripts": {
     "build": "tsc --noEmit"
   },

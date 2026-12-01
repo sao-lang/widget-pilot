@@ -1,20 +1,23 @@
-# M20 供应商配置（2026-11-27 真实接入：硅基流动 SiliconFlow，测试预算 ¥20）。
+# M20 供应商配置（2026-11-27 真实接入：硅基流动 SiliconFlow，测试预算 ¥20；
+# 2026-12-01 增补第二供应商：阿里云百炼 DashScope，ADR-030 跨供应商降级链）。
 #
 # 用法：设置 env `WIDGETPILOT_MODEL_PROVIDERS=<本文件路径>` 与
-# `SILICONFLOW_API_KEY` 后，orchestrator build_deps 构造真实分档网关。
-# 密钥永不落本文件（R9）：api_key_ref 只引用 env:* / secret://*。
-# 本机代理会断流 api.siliconflow.cn：进程须 NO_PROXY=api.siliconflow.cn。
+# `SILICONFLOW_API_KEY`（链首，缺失拒绝启动）、`DASHSCOPE_API_KEY`
+# （链中备选，缺失=告警剔除该供应商降级面，不拒启）后，orchestrator
+# build_deps 构造真实分档网关。密钥永不落本文件（R9）：api_key_ref 只引用
+# env:* / secret://*。本机代理会断流 api.siliconflow.cn：进程须 NO_PROXY=api.siliconflow.cn。
 # 任何变更必须升版 model_config_version（触发 M10 回归门禁）。
 #
-# 选型（2026-11-27 /v1/models 实测清单 92 个）：
+# 选型（2026-11-27 /v1/models 实测清单 92 个；百炼为 openai 兼容官方价目）：
 #   cheap    = Qwen/Qwen3-8B            意图 L3/L4、轻量分类（最便宜档）
 #   standard = Qwen/Qwen3-Coder-30B-A3B-Instruct   主力生成（MoE 3B 激活，TSX 对口）
 #   frontier = deepseek-ai/DeepSeek-V4.1-Flash     复杂生成（国内编程第一梯队）
 #   兜底     = zai-org/GLM-5.3-Flash / deepseek-ai/DeepSeek-V4-Pro
+#   百炼备选 = qwen-turbo / qwen-plus / qwen-max（跨供应商降级，ADR-030）
 # cost_per_1m 为人民币估算占位（M07 计价消费登记缺口），以官方页为准。
 
 schema_version: "1.0"
-model_config_version: "v1-sf-2026-11-27"
+model_config_version: "v2-bailian-2026-12-01"
 
 providers:
   siliconflow:
@@ -43,6 +46,25 @@ providers:
       deepseek-ai/DeepSeek-V4-Pro:
         tier_mapping: ["frontier"]
         model_version: "2026-11"
+        params: { temperature: 0, max_tokens: 8192, timeout_s: 120 }
+  bailian:
+    name: bailian
+    wire_api: "chat_completions"
+    base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    api_key_ref: "env:DASHSCOPE_API_KEY"
+    max_concurrency: 8
+    models:
+      qwen-turbo:
+        tier_mapping: ["cheap"]
+        model_version: "2026-12"
+        params: { temperature: 0, max_tokens: 2048, timeout_s: 45 }
+      qwen-plus:
+        tier_mapping: ["standard"]
+        model_version: "2026-12"
+        params: { temperature: 0, max_tokens: 4096, timeout_s: 90 }
+      qwen-max:
+        tier_mapping: ["frontier"]
+        model_version: "2026-12"
         params: { temperature: 0, max_tokens: 8192, timeout_s: 120 }
 
 capability_matrix:                    # 矩阵缺失即拒绝启动（I2）
@@ -101,11 +123,46 @@ capability_matrix:                    # 矩阵缺失即拒绝启动（I2）
     sse_quirks: []
     usage_fields_extra: []
     data_residency: "cn"
+  qwen-turbo:
+    context_window: 1000000
+    max_output_tokens: 8192
+    json_mode: "prompt_only"
+    vision: false
+    prompt_caching: "none"
+    cost_per_1m: { input: 0.3, output: 0.6 }
+    latency_class: "fast"
+    sse_quirks: []
+    usage_fields_extra: []
+    data_residency: "cn"
+  qwen-plus:
+    context_window: 131072
+    max_output_tokens: 16384
+    json_mode: "prompt_only"
+    vision: false
+    prompt_caching: "none"
+    cost_per_1m: { input: 0.8, output: 2.0 }
+    latency_class: "fast"
+    sse_quirks: []
+    usage_fields_extra: []
+    data_residency: "cn"
+  qwen-max:
+    context_window: 32768
+    max_output_tokens: 8192
+    json_mode: "prompt_only"
+    vision: false
+    prompt_caching: "none"
+    cost_per_1m: { input: 2.4, output: 9.6 }
+    latency_class: "normal"
+    sse_quirks: []
+    usage_fields_extra: []
+    data_residency: "cn"
 
 fallback_chain:                       # 档内有序备选；仅基础设施故障生效（§3.4 C）
-  cheap: ["Qwen/Qwen3-8B", "zai-org/GLM-5.3-Flash"]
-  standard: ["Qwen/Qwen3-Coder-30B-A3B-Instruct", "zai-org/GLM-5.3-Flash", "deepseek-ai/DeepSeek-V4.1-Flash"]
-  frontier: ["deepseek-ai/DeepSeek-V4.1-Flash", "deepseek-ai/DeepSeek-V4-Pro"]
+  # ADR-030：百炼模型入链中备选位——fallback_chain 首次成为真跨供应商链；
+  # 链首（siliconflow）key 缺失拒绝启动，链中 bailian key 缺失=告警剔除。
+  cheap: ["Qwen/Qwen3-8B", "qwen-turbo", "zai-org/GLM-5.3-Flash"]
+  standard: ["Qwen/Qwen3-Coder-30B-A3B-Instruct", "qwen-plus", "zai-org/GLM-5.3-Flash", "deepseek-ai/DeepSeek-V4.1-Flash"]
+  frontier: ["deepseek-ai/DeepSeek-V4.1-Flash", "qwen-max", "deepseek-ai/DeepSeek-V4-Pro"]
 
 embedding_providers:
   sf_emb:

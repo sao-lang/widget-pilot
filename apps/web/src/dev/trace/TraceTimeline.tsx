@@ -8,8 +8,8 @@
  */
 import { useState } from "react";
 
-import { KNOWN_KINDS } from "../state/session-view.ts";
-import { useUiStore } from "../state/ui-store.ts";
+import { KNOWN_KINDS } from "../../state/session-view.ts";
+import { useUiStore } from "../../state/ui-store.ts";
 import type { AgentEventSummary, AlignEntry } from "./types.ts";
 
 interface Props {
