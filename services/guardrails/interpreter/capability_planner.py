@@ -195,6 +195,10 @@ def plan_attachment(description: str, attachments) -> AttachmentPlan:
             re.search(pat, description) for pat, _ in _OP_PATTERNS
         ):
             matched = [cid for cid in matched if cid != "tool.csv.filter"]
+        # csv.sort 必填 field（2026-12-01 矩阵审计：「按周一到周五排列」命中
+        # 排序信号但解析不出列名 → 必然 pydantic ValidationError 降级噪声）。
+        if "tool.csv.sort" in matched and not _FIELD.search(description):
+            matched = [cid for cid in matched if cid != "tool.csv.sort"]
         # 默认基础解析兜底：信号没命中（描述没明说用途）也要把附件的基本信息
         # 解析出来交给主 LLM（列名/行/主色/时长），信息完整性优先。
         default_step = _DEFAULT_STEP_BY_KIND.get(kind, "")

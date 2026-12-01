@@ -41,9 +41,18 @@ def _is_text(head: bytes) -> bool:
     """判定前 N 字节是否为可打印 UTF-8 且无二进制控制字符（S2 定稿口径）。
 
     正文级判定交后续文本处理器；此处只做文件头门控，不解析全文（§3.4 A）。
+    BOM 容错（2026-12-01 矩阵审计修复）：UTF-8/UTF-16 BOM 开头的文件
+    （Excel 导出 CSV 的标配）解码前先剥离 BOM——否则整类真实世界的
+    CSV/JSON/TXT 全部落 octet-stream，角色嗅探随之失败触发反问循环
+    （S01 实测：schedule.csv 带 BOM → octet-stream → attachment_role 反问）。
     """
+    stripped = head
+    if stripped.startswith(b"\xef\xbb\xbf"):
+        stripped = stripped[3:]  # UTF-8 BOM
+    elif stripped.startswith((b"\xff\xfe", b"\xfe\xff")):
+        stripped = stripped[2:]  # UTF-16 LE/BE BOM → 后续 utf-8 解码失败自然回落
     try:
-        decoded = head.decode("utf-8")
+        decoded = stripped.decode("utf-8")
     except UnicodeDecodeError:
         return False
     # 允许常见空白（换行/制表），其余控制字符视为二进制。

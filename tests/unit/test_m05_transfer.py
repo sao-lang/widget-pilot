@@ -29,6 +29,17 @@ def test_a3_forged_extension_rejected() -> None:
     assert result.detail == "ATTACHMENT_TYPE_FORGED"
 
 
+def test_bom_prefixed_text_sniffed_as_text() -> None:
+    """BOM 容错（2026-12-01 矩阵审计）：UTF-8 BOM 开头的 CSV/文本 → text/plain。
+
+    Excel 导出 CSV 必带 BOM——此前整类真实文件落 octet-stream，角色嗅探随之
+    失败触发 attachment_role 反问循环（S01-S24 全挂的实测根因）。
+    """
+    bom_csv = b"\xef\xbb\xbf" + _TEXT
+    assert sniff_mime(bom_csv) == "text/plain"
+    assert sniff_mime(_TEXT) == "text/plain"
+
+
 def test_a4_oversize_rejected_with_reason() -> None:
     """A4：size 超过上限 → 拒绝且给具体判据，不进嗅探。"""
     result = validate_transfer("image", "image/png", MAX_ATTACHMENT_BYTES + 1, _PNG, 0)

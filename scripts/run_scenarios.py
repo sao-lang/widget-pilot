@@ -75,7 +75,8 @@ def main() -> None:
             attachments=PgAttachmentStore(PG_DSN),
             tenant=SessionTenantGuard(PgSessionStore(PG_DSN)),
             processor=RealProcessor(),
-            event_sink=RedisEventSink(env["deps"].event_bus, REDIS_URL),
+            event_sink=RedisEventSink(env["deps"].event_bus, REDIS_URL,
+                                      dsn=PG_DSN),
         )
 
     svc = make_att_svc()
@@ -107,19 +108,65 @@ def main() -> None:
                 question = str(pl.get("question") or "")
         return seqs, kinds, question
 
+    _ROLE_BY_MIME = {
+        "text/css": "style_reference",
+        "application/json": "config",
+        "text/csv": "data_source",
+        "text/plain": "data_source",
+    }
+
+    def _auto_answer(row) -> str:
+        """按澄清类型生成真实用户会点的答案（2026-12-01 矩阵审计修复）。
+
+        ADR-028 目标8 落地后附件角色必澄清——此前自愈盲答「按推荐方案继续」
+        答不了角色反问 → 反问循环 → clarification limit（S01-S24 全军覆没的
+        实测根因）。驱动器按 mime 语义点选角色：CSS→样式参考、JSON→配置、
+        CSV/文本→数据源，与真实用户意图一致；其余类型维持原回答。
+        """
+        import json as _json
+
+        raw = getattr(row, "evidence_ref", "") or ""
+        try:
+            payload = _json.loads(raw) if raw.startswith("{") else {}
+        except Exception:  # noqa: BLE001 - 无 payload 回落默认答案
+            payload = {}
+        qk = str(payload.get("question_kind") or "")
+        choices = payload.get("choices") or []
+        if qk == "attachment_role" and choices:
+            parts = []
+            for c in choices:
+                if not isinstance(c, dict):
+                    continue
+                mime = str(c.get("mime") or "").lower()
+                role = _ROLE_BY_MIME.get(mime, "data_source")
+                parts.append(f"{c.get('attachment_id')}:{role}")
+            if parts:
+                return ",".join(parts)
+        if qk in ("target_choice", "select_task", "continue_target", "target"):
+            return "第一个"
+        if qk == "cancel":
+            return "第一个"
+        return "按推荐方案继续"
+
     def drive(sid: str, text: str, grid: str | None, att_ids: list[str],
               clarify_answer: str | None = None,
-              interrupt_first: bool = False) -> dict:
+              interrupt_first: bool = False,
+              allow_auto: bool = False) -> dict:
         # 复用会话自愈（2026-11-28 S15/S28 根因）：上一场景若 AWAITING_INPUT
-        # 挂起（模型反问），本场景提交会撞状态机。先以「按推荐方案继续」回答
-        # 收口到终态，再驱动本场景消息。
+        # 挂起（模型反问），本场景提交会撞状态机。按澄清类型生成答案收口
+        # （附件角色 → mime 语义角色；目标歧义 → 第一个），再驱动本场景消息。
         for _ in range(3):  # 模型可能连续反问，最多自愈 3 轮（S51 实测 2 轮不够）
-            if sessions.get(sid).state != "AWAITING_INPUT":
+            row_now = sessions.get(sid)
+            if row_now.state != "AWAITING_INPUT":
                 break
-            sessions.answer_clarification(sid, "u-real", f"q-auto-{sid[:8]}", "按推荐方案继续")
+            answer = _auto_answer(row_now)
+            sessions.answer_clarification(sid, "u-real", f"q-auto-{sid[:8]}", answer)
+            # 生产口径（server.py:770）：重投任务描述=原始描述，答案只进
+            # SessionRow.clarification_answer——拿答案当描述会被校验链拒。
             task = {"session_id": sid, "user_id": "u-real", "run_id": sessions.get(sid).run_id or "",
                     "trace_id": f"trace-{uuid.uuid4().hex[:12]}",
-                    "description": "按推荐方案继续", "grid": "", "clarification_reply": "1"}
+                    "description": getattr(row_now, "original_description", "") or answer,
+                    "grid": "", "clarification_reply": "1"}
             env["queue"].enqueue(task)
             for _ in range(MAX_CONSUME):
                 if env["dispatcher"].process_one() == 0:
@@ -174,14 +221,23 @@ def main() -> None:
         final = sessions.get(sid)
         seqs, kinds, question = collect_events(sid)
         clarified = False
-        if clarify_answer and final.state == "AWAITING_INPUT":
-            question = question or "（事件流未带 question 文本，仅记录挂起态）"
-            sessions.answer_clarification(sid, "u-real", f"q-{sid[:8]}", clarify_answer)
-            _enqueue(clarify_answer, True)
-            consumed += _consume()
-            final = sessions.get(sid)
-            seqs, kinds, question = collect_events(sid)
-            clarified = True
+        if final.state == "AWAITING_INPUT":
+            # 澄清重入：显式 clarify_answer 优先（S05/S55 口径）；未给时且场景
+            # 期望不是 clarify → 按澄清类型定向自动应答（附件角色 → mime 语义
+            # 角色，2026-12-01 审计修复），expect=clarify 的场景绝不自动应答。
+            answer = clarify_answer
+            if answer is None and allow_auto:
+                answer = _auto_answer(final)
+            if answer:
+                question = question or "（事件流未带 question 文本，仅记录挂起态）"
+                sessions.answer_clarification(sid, "u-real", f"q-{sid[:8]}", answer)
+                # 生产口径（server.py:770）：重投任务描述=原始描述，答案只进
+                # SessionRow.clarification_answer——答案文本过不了校验链。
+                _enqueue(text, True)
+                consumed += _consume()
+                final = sessions.get(sid)
+                seqs, kinds, question = collect_events(sid)
+                clarified = True
         duration = round(time.monotonic() - t0, 1)
         seq_ok = len(seqs) == len(set(seqs)) and (
             not seqs or sorted(seqs) == list(range(min(seqs), min(seqs) + len(seqs))))
@@ -439,14 +495,15 @@ def main() -> None:
         if sc.get("role_confirm") and att_ids:
             # ADR-028 目标8：附件角色确认答复（紧凑格式 att-id:role）
             clarify_answer = f"{att_ids[0]}:{sc['role_confirm']}"
+        expect = sc["expect"]
         try:
             r = drive(sid, sc["desc"], None, att_ids,
                       clarify_answer=clarify_answer,
-                      interrupt_first=bool(sc.get("interrupt_resume")))
+                      interrupt_first=bool(sc.get("interrupt_resume")),
+                      allow_auto=(expect != "clarify"))
         except Exception as exc:  # noqa: BLE001
             record(sid, sc, {"final_state": "ERROR", "error": str(exc)[:300]}, "ERROR", note)
             continue
-        expect = sc["expect"]
         fs = r["final_state"]
         if expect == "completed":
             verdict = "PASS" if fs == "COMPLETED" and r["bundle_ref"] else "FAIL"
