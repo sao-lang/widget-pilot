@@ -11,7 +11,6 @@
 from __future__ import annotations
 
 import logging
-import re
 from dataclasses import dataclass
 
 from packages.contracts.enums import GridSpec
@@ -28,40 +27,30 @@ from services.orchestrator.tasks.ports import PlanLLM, PlanningFacts
 
 logger = logging.getLogger(__name__)
 
-# 多 widget 触发信号：连接词 + 数词 + 复数指代（保守，只决定是否调规划器）。
-# P1（2026-11-27 场景实测扩表）：S10「来一个 2x1 电量条，再要一个 4x2 今日日程卡片」
-# 与 S11「顺便来个 2x1 的步数」均未命中旧词表（缺「再要/顺便」、数词类缺「一」、
-# 连接词缺全角「，」）——扇出链路在真实场景零触发。扩表仍守联合条件防单控件误判：
-# 数词类刻意不含「一」（「做一个 2x2 时钟」是高频单控件说法），多 grid 规格与
-# 对象词联合判定兜住「一」缺失的召回缺口。
-_MULTI_SIGNAL: tuple[re.Pattern[str], ...] = (
-    re.compile(r"(还有|另外|以及|同时|并且|顺便|再(做|来|加|要)|分别|各自)"),
-    re.compile(r"[两三四五六七八九十\d]+\s*(个|款|种|张)"),
-    re.compile(r"(都|各)做一"),
-)
-_GRID_SPEC: re.Pattern[str] = re.compile(r"\d+\s*[x×]\s*\d+")
-"""P1 联合信号：两个及以上不同 grid 规格几乎必是多控件（单控件描述只报一个规格）。"""
-_CONNECTIVE_WORDS: tuple[str, ...] = ("和", "与", "及", "、", ",", "，")
-_WIDGET_OBJECTS: tuple[str, ...] = (
-    "widget", "控件", "组件", "卡片", "小组件", "桌面", "时钟", "日历",
-    "闹钟", "倒计时", "天气", "待办", "清单", "便签", "任务", "计时器",
+# ── ADR-033：扇出触发唯一事实源 = IntentIR（解析产物）──────────────────
+# 旧关键词词表（_MULTI_SIGNAL/_GRID_SPEC/_WIDGET_OBJECTS/_CONNECTIVE_WORDS +
+# needs_planning）已退役：金样本对照旧门 acc=0.8667（漏 P33、误触发 7 条
+# 单控件），IntentIR 门 acc=1.0（详见 ADR-033）。
+# 复杂度判定仍由 Pre-parse 三维路由器承担（两个出口都安全降级，粗判合理）；
+# 任务数量判定消费解析答案——原始描述数任务数是猜，IntentIR.instances 是答案。
+MULTI_FAMILIES: frozenset[str] = frozenset(
+    {"GENERATE_MULTI", "MODIFY_MULTI", "CONTINUE_MULTI"}
 )
 
 
-def needs_planning(description: str) -> bool:
-    """保守判定是否需要约束式规划器（仅触发，不决定 N/描述/附件）。"""
-    if any(p.search(description) for p in _MULTI_SIGNAL):
+def planning_gate(intent_ir: object) -> bool:
+    """IntentIR 扇出门（ADR-033）：MULTI 族或 instances>1 → 调规划器。
+
+    仅触发判定；N 裁定/描述派生/附件分配仍全由真实 PlanLLM 完成。
+    解析失败（fallback/CLARIFY）与单实例请求返回 False——走单任务直路，
+    与旧词表"不命中"等价，不丢能力。
+    """
+    if not isinstance(intent_ir, dict):
+        return False
+    if intent_ir.get("intent") in MULTI_FAMILIES:
         return True
-    # P1 联合信号：≥2 个不同 grid 规格（"2x1 电量条 + 4x2 日程卡片"）——
-    # 确定性正则、零词表歧义，专兜数词类不含「一」的召回缺口。
-    grids = set(_GRID_SPEC.findall(description))
-    if len(grids) >= 2:
-        return True
-    # 连接词 + 两个以上不同控件对象词（"一个时钟和一个日历"）——对象词表仅用于
-    # 触发判定，绝不参与 N 裁定/描述派生/附件分配（那些全由真实 PlanLLM 完成）。
-    has_connective = any(w in description for w in _CONNECTIVE_WORDS)
-    distinct_objects = {kw for kw in _WIDGET_OBJECTS if kw in description}
-    return has_connective and len(distinct_objects) >= 2
+    instances = intent_ir.get("instances")
+    return isinstance(instances, list) and len(instances) > 1
 
 
 @dataclass(frozen=True)
@@ -137,9 +126,10 @@ def run_fanout_planning(
 
 
 __all__ = [
+    "MULTI_FAMILIES",
     "FanoutResult",
     "FanoutTask",
     "fanout_from_plan",
-    "needs_planning",
+    "planning_gate",
     "run_fanout_planning",
 ]

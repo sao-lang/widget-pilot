@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from packages.contracts.enums import GridSpec
 from services.orchestrator.tasks.coordinator import TaskResult, fan_in
-from services.orchestrator.tasks.fanout import fanout_from_plan, needs_planning
+from services.orchestrator.tasks.fanout import fanout_from_plan, planning_gate
 from services.orchestrator.tasks.planner import (
     PlanValidationError,
     extract_facts,
@@ -37,10 +37,14 @@ def _facts(**kw: object) -> PlanningFacts:
     return extract_facts("s1", "parent-1", "做一个时钟和一个日历", **kw)  # type: ignore[arg-type]
 
 
-def test_needs_planning_single_vs_multi():
-    assert needs_planning("做一个时钟") is False
-    assert needs_planning("做一个时钟和一个日历") is True
-    assert needs_planning("天气、日历、倒计时三个") is True
+def test_planning_gate_multi_vs_single():
+    """ADR-033：扇出触发判定改消费 IntentIR（旧 needs_planning 关键词词表退役）。"""
+    assert planning_gate({"intent": "GENERATE_SINGLE", "instances": [{"slots": {}}]}) is False
+    assert planning_gate({"intent": "GENERATE_MULTI", "instances": [{"slots": {}}, {"slots": {}}]}) is True
+    assert planning_gate({"intent": "MODIFY_MULTI", "instances": [{"slots": {}}, {"slots": {}}]}) is True
+    assert planning_gate({"intent": "CONTINUE_MULTI", "instances": [{"slots": {}}, {"slots": {}}]}) is True
+    assert planning_gate(None) is False
+    assert planning_gate({"intent": "CLARIFY", "instances": []}) is False
 
 
 def test_v2_rejects_hallucinated_attachment():

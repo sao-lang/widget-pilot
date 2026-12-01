@@ -18,7 +18,6 @@ from services.orchestrator.dispatch.fields import (
     _FIELD_DESC,
     _FIELD_GRID,
     _FIELD_PARENT_RUN,
-    _FIELD_PLANNING,
     _FIELD_RUN,
     _FIELD_SESSION,
     _FIELD_TASK_ID,
@@ -113,21 +112,23 @@ class FanoutPlanner:
         return result
 
     def plan_and_fanout(
-        self, session_id: str, run_id: str, user_id: str, task: Task
+        self, session_id: str, run_id: str, user_id: str, task: Task,
+        intent_ir: object | None = None,
     ) -> bool:
         """ADR-006 V1→规划→V2→fan-out；返回 True 表示已处理（调用方跳过 run()）。
 
-        N=1 或单 widget 信号 → 走现有 run()（返回 False，零回归）；
-        N>1 → 落 generation_task + 入队子任务；歧义/校验失败 → AWAITING_INPUT；
+        触发门 = ``planning_gate(intent_ir)``（ADR-033：解析前移，消费 IntentIR；
+        旧 needs_planning 关键词词表退役）——单实例/解析失败返回 False 走 run()
+        直路；N>1 → 落 generation_task + 入队子任务；歧义/校验失败 → AWAITING_INPUT；
         规划调用失败 → logger.warning 留证后如实回落 N=1（返回 False，不静默）。
         生产无 plan_llm/task_store 时多任务请求 fail-fast（不静默降级规则规划）。
         """
-        from services.orchestrator.tasks.fanout import needs_planning
+        from services.orchestrator.tasks.fanout import planning_gate
         from services.orchestrator.tasks.planner import extract_facts
 
         description = task_str(task.get(_FIELD_DESC))
-        if not needs_planning(description):
-            return False  # 单 widget 信号：走现有 run() 直路（§6.7 零回归）
+        if not planning_gate(intent_ir):
+            return False  # 单实例/解析失败：走现有 run() 直路（§6.7 零回归）
 
         if self._plan_llm is None or self._task_store is None:
             raise RuntimeError(
@@ -221,7 +222,6 @@ class FanoutPlanner:
                     _FIELD_DESC: t.description,
                     _FIELD_GRID: t.grid.value if t.grid else "",
                     _FIELD_ATTACHMENTS: list(t.attachment_ids),
-                    _FIELD_PLANNING: "0",
                 }
             )
         return True

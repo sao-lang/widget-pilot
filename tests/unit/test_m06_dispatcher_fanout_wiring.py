@@ -1,15 +1,14 @@
-"""ADR-006/007 Dispatcher fan-out/fan-in 接线单测（模型端口用 mock，生产真实端口）。
+"""ADR-006/007/033 Dispatcher fan-out/fan-in 接线单测（模型端口用 mock，生产真实端口）。
 
-证明三件事（review B2/B3）：
-1. API 入队给多 widget 描述打 planning=1；
+证明（review B2/B3 + ADR-033 扇出门改吃 IntentIR）：
+1. planning_gate(IntentIR)：MULTI 族或 instances>1 触发，单实例/解析失败不触发；
 2. Dispatcher 消费规划任务 → 落 generation_task + 入队 N 条带 task_id 的子任务；
-3. 每条子任务带 task_id 供 fan-in 归因（ADR-011：子任务直接走 run() 单 agent 内核）。
-
-P1（2026-11-27 真实链路修复回归）：
-4. needs_planning 词表扩展后 S10/S11 真实描述命中、单控件不误判；
-5. 入队不带 planning 字段（装配层/场景驱动）时 dispatcher 补判定仍触发扇出；
-6. plan LLM 失败 → logger.warning 留证后如实回落 N=1 run()，不静默不假绿；
-7. 规划调用落 generation_path="plan" 成本账行（run_id={parent}-plan）。
+3. 每条子任务带 task_id/task_index 供 fan-in 归因与递归防护（ADR-011：子任务
+   直接走 run() 单 agent 内核）；
+4. 入队不带 planning 字段（字段已随 ADR-033 退役）→ 通道解析出 MULTI IntentIR
+   后扇出门照常触发（通道以 tests/support 脚本化 runner 显式注入）；
+5. plan LLM 失败 → logger.warning 留证后如实回落 N=1 run()，不静默不假绿；
+6. 规划调用落 generation_path="plan" 成本账行（run_id={parent}-plan）。
 """
 from __future__ import annotations
 
@@ -21,7 +20,6 @@ from packages.agent_core.injection import Deps, ModelGateway, SeqAllocator
 from packages.agent_core.types import JsonObject, ModelOutput, Usage
 from packages.contracts.enums import GridSpec
 from services.control_plane.sessions.service import SessionService
-from services.orchestrator.tasks.fanout import needs_planning
 from services.orchestrator.tasks.ports import (
     PlanningFacts,
     PlanValidationError,
@@ -29,6 +27,7 @@ from services.orchestrator.tasks.ports import (
     TaskPlanDraft,
     TaskStorePort,
 )
+from tests.support.dispatch import multi_ir, scripted_channel_runner, single_ir
 
 if TYPE_CHECKING:
     # cast() 第一参数在运行时求值，其目标类型已在上方运行块导入；这里只留纯类型引用。
@@ -89,9 +88,32 @@ class FakeQueue:
         return str(len(self.items))
 
 
-def test_api_planning_flag_only_for_multi_widget():
-    assert needs_planning("做一个时钟") is False
-    assert needs_planning("做一个时钟和一个日历") is True
+def test_planning_gate_multi_family_triggers():
+    """MULTI 族 IntentIR → 触发规划器（门只决定调不调，N 由 PlanLLM 裁定）。"""
+    from services.orchestrator.tasks.fanout import planning_gate
+
+    assert planning_gate(multi_ir("GENERATE_MULTI", 2)) is True
+    assert planning_gate(multi_ir("MODIFY_MULTI", 3)) is True
+    assert planning_gate(multi_ir("CONTINUE_MULTI", 2)) is True
+
+
+def test_planning_gate_instances_count_triggers():
+    """单实例族但 instances>1（模型修正族别）→ 仍触发。"""
+    from services.orchestrator.tasks.fanout import planning_gate
+
+    assert planning_gate(single_ir("GENERATE_SINGLE")) is False
+    assert planning_gate(multi_ir("GENERATE_SINGLE", 2)) is True
+
+
+def test_planning_gate_single_and_degraded_do_not_trigger():
+    """单实例 / 解析失败（fallback=CLARIFY）/ 非法形态 → 不触发（走单任务直路）。"""
+    from services.orchestrator.tasks.fanout import planning_gate
+
+    assert planning_gate(None) is False
+    assert planning_gate({}) is False
+    assert planning_gate({"intent": "CLARIFY", "instances": []}) is False  # fallback
+    assert planning_gate({"intent": "OUT_OF_SCOPE", "instances": []}) is False
+    assert planning_gate({"intent": "GENERATE_SINGLE"}) is False  # 无 instances 字段
 
 
 def test_fanout_creates_two_tasks_with_stable_ids():
@@ -118,26 +140,13 @@ def test_single_widget_does_not_fanout():
     assert len(result.tasks) == 2  # 规划器输出，触发由上层控制
 
 
-def test_needs_planning_wordlist_real_scenarios():
-    """P1：S10/S11 真实场景描述必须命中规划触发（此前零触发是 P1 缺口）。"""
-    assert needs_planning("来一个 2x1 电量条，再要一个 4x2 今日日程卡片") is True
-    assert needs_planning(
-        "最近工作好忙啊，帮我把桌面整理一下：一个 2x2 显示倒计时到周末，"
-        "顺便来个 2x1 的步数，天气如果方便也来一个 4x2 的"
-    ) is True
+def test_planning_gate_multi_grid_intent_ir():
+    """ADR-033：多 grid 多实例的判定改由 IntentIR 承载（旧双 grid 词表退役）。"""
+    from services.orchestrator.tasks.fanout import planning_gate
 
-
-def test_needs_planning_single_widget_not_misjudged():
-    """词表扩展不得误伤单控件描述（联合条件防误判）。"""
-    assert needs_planning("做一个时钟") is False
-    assert needs_planning("做一个 2x2 数字时钟，显示时和分") is False
-    assert needs_planning("用我上传的课程表数据做一个 2x3 课程表控件，按周一到周五排列") is False
-    assert needs_planning("深色主题，要能翻月的，4x4，来一个月视图日历，假期要标红") is False
-
-
-def test_needs_planning_multi_grid_joint_signal():
-    """两个不同 grid 规格是确定性多控件信号（数词类不含「一」的召回兜底）。"""
-    assert needs_planning("来一个 2x1 电量条和一个 4x2 日程卡片") is True
+    ir = multi_ir("GENERATE_MULTI", 2)
+    ir["slots"] = {"grids": ["2x1", "4x2"]}
+    assert planning_gate(ir) is True
 
 
 def test_child_tasks_carry_task_id_for_fan_in():
@@ -149,7 +158,7 @@ def test_child_tasks_carry_task_id_for_fan_in():
     result = run_fanout_planning(facts, MockPlanLLM())
     queue = FakeQueue()
     for t in result.tasks:
-        queue.enqueue({"task_id": t.task_id, "planning": "0"})
+        queue.enqueue({"task_id": t.task_id, "task_index": str(t.task_index)})
     assert all(item.get("task_id") for item in queue.items)
     assert len(queue.items) == 2
 
@@ -251,6 +260,7 @@ def _make_dispatcher(
     *,
     task_store: Any = None,
     plan_llm: PlanLLM | None = None,
+    channel_runner: Any = None,
 ) -> Any:
     from services.orchestrator.dispatcher import Dispatcher
     from tests.support import pass_through_validator
@@ -260,6 +270,7 @@ def _make_dispatcher(
         deps=deps, sessions=svc,
         validator=pass_through_validator,
         task_store=task_store, plan_llm=plan_llm,
+        deterministic_runner=channel_runner,
     )
 
 
@@ -285,9 +296,12 @@ def test_dispatcher_fans_out_without_planning_field():
         "description": _S10_DESC, "grid": "", "attachment_ids": [],
     })
     store = FakeTaskStore()
-    dispatcher = _make_dispatcher(queue, deps, svc, task_store=store, plan_llm=MockPlanLLM())
+    dispatcher = _make_dispatcher(
+        queue, deps, svc, task_store=store, plan_llm=MockPlanLLM(),
+        channel_runner=scripted_channel_runner(multi_ir()),
+    )
     assert dispatcher.process_one() == 1
-    children = [t for t in queue.enqueued if t.get("planning") == "0"]
+    children = [t for t in queue.enqueued if t.get("task_index")]
     assert len(children) == 2
     assert all(t.get("task_id") and t.get("parent_run_id") == run_id for t in children)
     assert len(store.rows) == 2
@@ -311,8 +325,11 @@ def test_fanout_children_consume_to_fan_in_completed():
         "description": _S10_DESC, "grid": "", "attachment_ids": [],
     })
     store = FakeTaskStore()
-    dispatcher = _make_dispatcher(queue, deps, svc, task_store=store, plan_llm=MockPlanLLM())
-    assert dispatcher.process_one() == 1  # 父任务：扇出
+    dispatcher = _make_dispatcher(
+        queue, deps, svc, task_store=store, plan_llm=MockPlanLLM(),
+        channel_runner=scripted_channel_runner(multi_ir()),
+    )
+    assert dispatcher.process_one() == 1  # 父任务：IntentIR 门 → 扇出
     assert dispatcher.process_one() == 1  # 子任务 1：run() → DONE
     assert dispatcher.process_one() == 1  # 子任务 2：run() → DONE → fan-in
     states = {getattr(r, "id", ""): store.states.get(getattr(r, "id", ""), "") for r in store.rows}
@@ -332,8 +349,10 @@ def test_plan_failure_falls_back_to_run_with_warning(caplog):
         "trace_id": "trace-fanout",
         "description": _S10_DESC, "grid": "", "attachment_ids": [],
     })
-    dispatcher = _make_dispatcher(queue, deps, svc, task_store=FakeTaskStore(),
-                                  plan_llm=ExplodingPlanLLM())
+    dispatcher = _make_dispatcher(
+        queue, deps, svc, task_store=FakeTaskStore(), plan_llm=ExplodingPlanLLM(),
+        channel_runner=scripted_channel_runner(multi_ir()),
+    )
     with caplog.at_level(logging.WARNING, logger="services.orchestrator.dispatcher"):
         assert dispatcher.process_one() == 1
     assert any("plan llm failed" in r.message for r in caplog.records)
@@ -351,7 +370,7 @@ def _enqueue_child(queue: ConsumableQueue, sid: str, run_id: str) -> None:
     queue.enqueue({
         "session_id": sid, "user_id": "u1", "run_id": "child-run-1",
         "trace_id": "trace-fanout",
-        "description": "做一个时钟", "grid": "", "planning": "0",
+        "description": "做一个时钟", "grid": "",
         "task_id": "child-t1", "parent_run_id": run_id,
         "task_index": "1", "task_total": "1",
     })

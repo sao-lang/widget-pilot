@@ -63,6 +63,7 @@ def build_deterministic_runner(
     tracer: Tracer | None = None,
     seq_allocator=None,
     cancel_executor=None,
+    slm: object | None = None,
 ) -> object | None:
     """装配真实信息准备 runner；依赖不全返回 None（fail-open 到纯 LLM，非造假）。
 
@@ -72,6 +73,9 @@ def build_deterministic_runner(
     注入即启用解析管线 span（COMPLEXITY_ROUTE/KEYWORD_PARSE/DB_ENRICH/CLARIFY/
     LOCAL_PARSE/LOCAL_JUDGE/RETRY/MAIN_LLM_FALLBACK）；``gateway`` 参数已随
     cloud_fc 物理删除移除（2026-12-01 修复：同步更新测试装配调用，真跑矩阵恢复）。
+    ``slm``：本地 SLM 解析层注入点（ADR-033：integration 扇出用例经真实通道，
+    注入 tests/support FakeSlmBackend 显式替身，不依赖 Ollama 在场）；
+    None → 生产形态 OllamaBackend。
     """
     try:
         from services.control_plane.bundles.pg_store import PgBundleStore
@@ -89,8 +93,8 @@ def build_deterministic_runner(
     task_locator = _SessionTaskLocator(dsn)
     brief_reader = _brief_reader(dsn)
     # ADR-032：本地 SLM 解析层（懒加载；权重/推理库缺失时层不可用，
-    # 诚实降级主 LLM 兜底——禁止假模型顶替）。
-    slm = _slm_interpreter()
+    # 诚实降级主 LLM 兜底——禁止假模型顶替）。ADR-033：测试可显式注入替身。
+    slm = slm if slm is not None else _slm_interpreter()
     trace_span = _make_trace_span(tracer, seq_allocator)
 
     def runner(inp: Input, session_id: str, run_id: str) -> dict[str, object]:

@@ -59,7 +59,6 @@ from services.orchestrator.dispatch.fields import (
     _FIELD_FACT_REF,
     _FIELD_GRID,
     _FIELD_PARENT_RUN,
-    _FIELD_PLANNING,
     _FIELD_RETRIES,
     _FIELD_RUN,
     _FIELD_SESSION,
@@ -331,22 +330,8 @@ class Dispatcher:
             session_id, run_id, "意图校验通过，开始执行",
             ReasoningStage.INTENT, task_id=task_id_now, branch_id=branch_now,
         )
-        # ③ FanoutPlanner：planning 门。生产 HTTP 层（server.py）已按 needs_planning
-        # 打标；装配层/场景驱动入队不带该字段时，由同一确定性函数补判定——否则
-        # 扇出链路在真实驱动下永不触发。子任务显式带 planning=0，不会重判递归。
-        planning_flag = task_str(task.get(_FIELD_PLANNING))
-        if planning_flag == "":
-            from services.orchestrator.tasks.fanout import needs_planning
-
-            planning_flag = (
-                "1" if needs_planning(task_str(task.get(_FIELD_DESC))) else "0"
-            )
-        if planning_flag == "1" and self.planner.plan_and_fanout(
-            session_id, run_id, user_id, task
-        ):
-            return  # N>1 已扇出 / 歧义已挂起（父任务 ACK）
-
-        # ④ ChannelRouter 分流 + run() 驱动（validation None=恢复任务直跑）。
+        # ③④ ChannelRouter 分流 + run() 驱动（validation None=恢复任务直跑）。
+        # ADR-033：扇出门移入 _drive_run（解析之后消费 IntentIR，时序对调）。
         # ADR-028 目标11：DISPATCH 为 worker 子树根（HTTP_ENTRY 在控制面），
         # INTERPRET/CALL_MODEL/WRITE_BACK 经 current_span_id 嵌套其下；
         # trace 上下文覆盖整个 _drive_run（同线程 run() 内 span 同树）。
@@ -557,6 +542,23 @@ class Dispatcher:
         # 通道异常 → (None, None) → 原 run() 链路。
         with self._trace_span(session_id, run_id, "INTERPRET"):
             state, interp_context = self.router.route(session_id, run_id, run_input)
+        # ADR-033：扇出门（解析之后消费 IntentIR，时序对调）——MULTI 族或
+        # instances>1 才调规划器；澄清/拒绝（state 非 None）、解析失败
+        # （fallback/CLARIFY）、子任务（task_index 在场，防递归）与恢复任务
+        # （validation=None）不进门，走单任务直路。N/描述/附件分配仍全由
+        # PlanLLM 裁定（门只决定"调不调"）。
+        if (
+            validation is not None
+            and state is None
+            and interp_context is not None
+            and task_str(task.get(_FIELD_TASK_INDEX)) == ""
+            and self.planner is not None
+            and self.planner.plan_and_fanout(
+                session_id, run_id, user_id, task,
+                intent_ir=interp_context.get("intent_ir"),
+            )
+        ):
+            return  # N>1 已扇出 / 歧义已挂起（父任务 ACK）
         # ADR-028 目标1/2：任务与任务书创建期落库——直路补 generation_task 行
         # （任务级档案、续做定位锚点），有 interp_context 即写 initial 任务书
         # （append-only，重投幂等）。

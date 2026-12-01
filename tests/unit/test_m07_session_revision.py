@@ -485,7 +485,8 @@ class TestScenario2Endpoint:
         assert status == 202
         task = enqueuer.items[-1]
         assert task["description"] == "做一个时钟和一个日历"
-        assert task["planning"] == "1"
+        # ADR-033：planning 预打标字段退役——扇出门改在 worker 侧消费 IntentIR
+        assert "planning" not in task
         assert task["target_task_id"] == ""
         assert "revision" not in task
         assert "runId" in data

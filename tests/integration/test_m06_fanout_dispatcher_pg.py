@@ -1,7 +1,9 @@
-"""ADR-006/007 父任务→规划→N 子任务→fan-in 的 dispatcher 级真 PG 集成测试。
+"""ADR-006/007/033 父任务→解析→规划→N 子任务→fan-in 的 dispatcher 级真 PG 集成测试。
 
-模型端口用 mock（无真实端点），PG/Redis 存储真实；证明 review B1/B2/B3 修复：
-规划入口触发、子任务独立 run_id、Coordinator 单次会话终态 + 部分成功 notice。
+模型端口用 mock（无真实端点），PG/Redis 存储真实；证明 review B1/B2/B3 修复 +
+ADR-033 扇出门改吃 IntentIR（解析前移）：通道经真实 deterministic_runner
+（本地 SLM 注入 tests/support FakeSlmBackend 显式替身，不依赖 Ollama 在场）、
+planning_gate 按 IntentIR 触发、子任务独立 run_id、Coordinator 单次会话终态。
 """
 from __future__ import annotations
 
@@ -12,10 +14,13 @@ import pytest
 
 from packages.agent_core.types import ModelOutput, Usage
 from packages.contracts.enums import GridSpec
+from services.guardrails.interpreter.local_slm import LocalSlmInterpreter
 from services.orchestrator.deps import build_checkpoint_store
+from services.orchestrator.deterministic_runner import build_deterministic_runner
 from services.orchestrator.tasks.events import HistorySeqWatermark, RedisSeqAllocator
 from tests.support import pass_through_validator
 from tests.support.pg import pg_available, pg_connection, pg_execute
+from tests.support.slm import FakeSlmBackend, judge_payload
 
 PG_DSN = "postgresql://widgetpilot:widgetpilot_dev@127.0.0.1:5432/widgetpilot_test"
 REDIS_URL = "redis://127.0.0.1:6379/0"
@@ -53,6 +58,27 @@ from tests.conftest import (
     InMemoryEventBus,
     InMemoryIdempotencyStore,
 )
+
+_MULTI_PARSE = (
+    '{"intent":"GENERATE_MULTI","instances":['
+    '{"slots":{"content":"时钟"},"missing_slots":[]},'
+    '{"slots":{"content":"日历"},"missing_slots":[]}],'
+    '"slots":{},"missing_slots":[]}'
+)
+
+
+def _channel_runner() -> object:
+    """真实 deterministic_runner + FakeSlmBackend（脚本化 MULTI 解析 + judge 通过）。
+
+    子任务描述（做一个时钟/日历）走 SIMPLE 关键词路径，不消费 SLM 脚本。
+    """
+    backend = FakeSlmBackend(
+        parse_script=[_MULTI_PARSE],
+        judge_script=[judge_payload(1.0, 1.0, 1.0, 0.0)],
+    )
+    return build_deterministic_runner(
+        dsn=PG_DSN, slm=LocalSlmInterpreter(backend=backend),
+    )
 
 
 class TwoTaskPlanLLM:
@@ -104,20 +130,21 @@ def _deps(event_bus: InMemoryEventBus, ledger: PgCostLedger | None = None,
 
 
 def test_planning_creates_two_tasks_with_distinct_run_ids(svc: SessionService) -> None:
-    """B1/B2：planning=1 父任务 → 落 2 条 generation_task + 2 个不同 run_id。"""
+    """B1/B2 + ADR-033：父任务经真实通道解析出 MULTI IntentIR → 扇出门触发
+    → 落 2 条 generation_task + 2 个不同 run_id（planning 预打标字段已退役）。"""
     sid = svc.create("fan-u", "t", "4x4").id
     row = svc.submit_message(sid, "fan-u", "做一个时钟和一个日历", [])
     queue = RedisTaskQueue(REDIS_URL, TASK_QUEUE_KEY + ":fan-" + uuid4().hex)
     queue.enqueue({
         "session_id": sid, "user_id": "fan-u", "run_id": row.run_id, "trace_id": "trace-integ",
-        "description": "做一个时钟和一个日历", "grid": "", "planning": "1",
+        "description": "做一个时钟和一个日历", "grid": "",
     })
     store = PgGenerationTaskStore(PG_DSN)
     events = InMemoryEventBus()
     dispatcher = Dispatcher(
         queue=queue, deps=_deps(events), sessions=svc,
         validator=pass_through_validator, task_store=store,
-        plan_llm=TwoTaskPlanLLM(),
+        plan_llm=TwoTaskPlanLLM(), deterministic_runner=_channel_runner(),
     )
     assert dispatcher.process_one() == 1
 
@@ -168,13 +195,14 @@ def test_child_task_completion_triggers_fan_in_once(svc: SessionService) -> None
 _S10_DESC = "来一个 2x1 电量条，再要一个 4x2 今日日程卡片"
 
 
-def test_s10_desc_real_chain_fanout_without_planning_field(svc: SessionService) -> None:
-    """P1 离线复现 S10 真实链路（真 PG/Redis，mock 模型端口）：
+def test_s10_desc_real_chain_fanout_via_intent_ir(svc: SessionService) -> None:
+    """P1+ADR-033 离线复现 S10 真实链路（真 PG/Redis，mock 模型端口）：
 
-    场景驱动入队不带 planning 字段（与 tests/realmodel/assembly、run_scenarios.py
-    同形）→ dispatcher 用 needs_planning 补判定 → 扇出 2 子任务（真落
-    generation_task + 真 Redis 入队）→ 循环消费 → Coordinator fan-in 会话
-    COMPLETED；cost_ledger 落 generation_path="plan" 账行（真实 PgCostLedger）。
+    场景驱动入队（与 tests/realmodel/assembly、run_scenarios.py 同形，无 planning
+    字段——该字段已退役）→ 真实通道解析出 GENERATE_MULTI IntentIR → planning_gate
+    触发 → 扇出 2 子任务（真落 generation_task + 真 Redis 入队）→ 循环消费 →
+    Coordinator fan-in 会话 COMPLETED；cost_ledger 落 generation_path="plan"
+    账行（真实 PgCostLedger）。
     """
     from services.orchestrator.tasks.states import TaskState as _TaskState
 
@@ -192,9 +220,9 @@ def test_s10_desc_real_chain_fanout_without_planning_field(svc: SessionService) 
     dispatcher = Dispatcher(
         queue=queue, deps=_deps(events, ledger, done_outputs=2), sessions=svc,
         validator=pass_through_validator, task_store=store,
-        plan_llm=TwoTaskPlanLLM(),
+        plan_llm=TwoTaskPlanLLM(), deterministic_runner=_channel_runner(),
     )
-    assert dispatcher.process_one() == 1  # 父任务：补判定 → 规划 → 扇出
+    assert dispatcher.process_one() == 1  # 父任务：IntentIR 门 → 规划 → 扇出
     tasks = store.list_by_session(sid)
     assert len(tasks) == 2
     assert all(t.state == _TaskState.QUEUED.value for t in tasks)

@@ -93,7 +93,6 @@ from services.control_plane.sessions.stores import SessionRow, SessionStore
 from services.guardrails.grid_resolver import resolve_grid
 from services.orchestrator.memory.ports import PreferenceStorePort
 from services.orchestrator.memory.types import PreferenceField, PreferenceSource
-from services.orchestrator.tasks.fanout import needs_planning
 from services.orchestrator.tasks.ports import TaskStorePort, TaskTurnStorePort
 from services.orchestrator.tasks.states import TaskState, is_terminal
 
@@ -685,10 +684,6 @@ def create_app(
             "attachment_ids": req.attachment_ids,
             # ADR-009：多任务消歧 / 迭代目标 task_id（单任务为空）。
             "target_task_id": req.target_task_id or "",
-            # ADR-006：保守触发——仅多 widget 信号请求置 planning=1 走约束式规划器；
-            # 单 widget 保持原 run() 直路零回归。触发只决定是否调规划器，N/描述/附件
-            # 仍全由真实 PlanLLM 裁定（见 services/orchestrator/tasks/fanout.py）。
-            "planning": "1" if needs_planning(run_description) else "0",
         }
         if revision_kind:
             # 下游据此识别修正轮次（仅两分支携带，正常路径不含该字段）。
