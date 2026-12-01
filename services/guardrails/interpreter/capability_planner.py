@@ -142,6 +142,13 @@ def _parse_args(capability_id: str, description: str, att, source_from: str) -> 
         if span:
             args["start_s"] = float(span.group(1))
             args["end_s"] = float(span.group(2))
+        # ADR-033：播放语义元数据——循环/次数限制确定性解析进 ClipArgs，
+        # 随 extracted 进简报（主 LLM 落成 HTML 属性/JS 次数逻辑）。
+        if re.search(r"循环|loop", description, re.IGNORECASE):
+            args["loop"] = True
+        count = re.search(r"(?:最多播|限播|播放?|播)\s*(\d+)\s*次", description)
+        if count:
+            args["play_count"] = int(count.group(1))
     if capability_id == "tool.csv.select":
         fields = _FIELDS_LIST.search(description)
         if fields:

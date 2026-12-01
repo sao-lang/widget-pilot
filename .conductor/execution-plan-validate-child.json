@@ -1,0 +1,255 @@
+{
+  "version": "1.1",
+  "goal": "清理 validate_chain 的 4 个死参数（embedder/classifier/gateway/on_fallback）与 build_validator 关联入参；修复 child_task 接线为显式 skip_sufficiency 语义；补测试并本机真跑验收；同步 ADR-006 与代码精读文档",
+  "source": "user_request",
+  "mode": "conductor",
+  "template": "conductor.6-design-refactor",
+  "confidence": 0.9,
+  "assumptions": [
+    "用户已给出完整规格与已核实代码事实，S2 澄清节点按『用户规格已确认』收口，不再追问",
+    "用户未要求提交，按 --no-commit 省掉 git 节点",
+    "契约/schema/enums 不变，不动 gen；pyright 只求不新增错误"
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "goal": "S2 规格固化：ADR-006 child_task 语义 + 死参数删除推导 + 六段契约"
+    },
+    {
+      "id": "T2",
+      "goal": "S3 TDD：先补失败测试，再改生产代码与全部调用点"
+    },
+    {
+      "id": "T3",
+      "goal": "S4 证据：pytest/ruff/contracts/purity/pyright 本机实测"
+    },
+    {
+      "id": "T4",
+      "goal": "S5 交付：review 门禁 + overview/memory 留痕"
+    }
+  ],
+  "budget": {
+    "max_steps": 30,
+    "max_retries": 2,
+    "noop_limit": 2
+  },
+  "nodes": [
+    {
+      "id": "n_research",
+      "kind": "research",
+      "label": "勘察 validate_chain 参数面与调用链",
+      "serves_task": "T1",
+      "action": "读取 validate_chain.py、semantic.py、guardrail_adapter.py、worker.py、assembly.py、tests 调用点并统计 AST 引用",
+      "command": "grep/Read 全仓 validate_chain( 与 build_validator( 调用点，逐条记录实参",
+      "command_type": "file_read",
+      "exit_criteria": "21 参数引用表与调用点清单已形成",
+      "exit_check": {
+        "kind": "file_content",
+        "expect": "死参数清单 + 调用点清单",
+        "evidence": "勘察报告"
+      },
+      "on_fail": "ask",
+      "atomic": true
+    },
+    {
+      "id": "n_spec",
+      "kind": "action",
+      "label": "先写 ADR-006 增补与 change-contract",
+      "serves_task": "T1",
+      "action": "在 docs/设计/设计决策总集.md 的 ADR-006 增补 child_task 仅跳描述充分性决策，落 .contract.md 六段契约",
+      "command": "Edit docs/设计/设计决策总集.md 并 Write .conductor/contracts/2026-12-01/1c42587a-validate-child.contract.md",
+      "command_type": "file_write",
+      "exit_criteria": "ADR 与契约文件均落盘，含删除项符号名",
+      "exit_check": {
+        "kind": "file_content",
+        "expect": "ADR-006 含 skip_sufficiency 决策；契约含 4 个待删符号名",
+        "evidence": "文件内容"
+      },
+      "on_fail": "ask",
+      "atomic": true
+    },
+    {
+      "id": "n_contract_gate",
+      "kind": "tool",
+      "label": "契约检查门禁",
+      "serves_task": "T1",
+      "action": "运行 contract_check.py 校验六段契约完整",
+      "command": "python C:/Users/30895/.workbuddy/skills/conductor.bak.20261124/organs/conductor-brainstorm/scripts/contract_check.py --contract .conductor/contracts/2026-12-01/1c42587a-validate-child.contract.md",
+      "command_type": "command",
+      "exit_criteria": "退出码 0",
+      "exit_check": {
+        "kind": "exit_code",
+        "expect": "0",
+        "evidence": "命令输出 + rc"
+      },
+      "on_fail": "retry",
+      "on_fail_next": "n_spec",
+      "atomic": true
+    },
+    {
+      "id": "n_red",
+      "kind": "tool",
+      "label": "TDD RED：补 child_task 语义测试",
+      "serves_task": "T2",
+      "action": "新写 tests/unit/test_validate_child_task_sufficiency.py，直接断言 child_task=True 过充分性/=False 被 INPUT_INVALID/护栏仍拦",
+      "command": "python -m pytest tests/unit/test_validate_child_task_sufficiency.py -q",
+      "command_type": "command",
+      "exit_criteria": "新增用例先失败（save_semantic 无 skip_sufficiency 参数）",
+      "exit_check": {
+        "kind": "exit_code",
+        "expect": "非0",
+        "evidence": "pytest RED 输出"
+      },
+      "on_fail": "ask",
+      "atomic": true
+    },
+    {
+      "id": "n_green",
+      "kind": "action",
+      "label": "实现：删死参数 + 接 child_task + 同步调用点",
+      "serves_task": "T2",
+      "action": "改 validate_semantic/validate_chain/guardrail_adapter/worker/assembly/tests 调用点，跑定向 pytest 至全绿",
+      "command": "python -m pytest tests/unit/test_validate_child_task_sufficiency.py tests/unit/test_m06_* tests/unit/test_scenario_fixes_20261127.py tests/unit/test_v3_child_clarification_state.py -q",
+      "command_type": "command",
+      "exit_criteria": "定向测试全部通过",
+      "exit_check": {
+        "kind": "exit_code",
+        "expect": "0",
+        "evidence": "pytest GREEN 输出"
+      },
+      "on_fail": "retry",
+      "on_fail_next": "n_red",
+      "atomic": true
+    },
+    {
+      "id": "n_verify",
+      "kind": "tool",
+      "label": "全量门禁：pytest/ruff/contracts/pyright",
+      "serves_task": "T3",
+      "action": "跑全仓单测、ruff、pnpm contracts:check 与 pyright 对比基线",
+      "command": "python -m pytest tests/unit -q && .venv/Scripts/ruff.exe check . && pnpm contracts:check",
+      "command_type": "command",
+      "exit_criteria": "无新增失败，ruff All passed，drift 为空",
+      "exit_check": {
+        "kind": "exit_code",
+        "expect": "0",
+        "evidence": "三条命令 rc + 摘要"
+      },
+      "on_fail": "ask",
+      "atomic": true
+    },
+    {
+      "id": "n_purity",
+      "kind": "tool",
+      "label": "源码纯净门禁",
+      "serves_task": "T3",
+      "action": "对本次改动文件跑 source_purity.py check --strict",
+      "command": "python C:/Users/30895/.workbuddy/skills/conductor.bak.20261124/organs/conductor-review/scripts/source_purity.py check --path services --lang python --scope <本次改动文件> --strict",
+      "command_type": "command",
+      "exit_criteria": "退出码 0，无新增 fake/占位",
+      "exit_check": {
+        "kind": "exit_code",
+        "expect": "0",
+        "evidence": "命令输出 + rc"
+      },
+      "on_fail": "ask",
+      "atomic": true
+    },
+    {
+      "id": "n_review",
+      "kind": "tool",
+      "label": "独立 review 门禁",
+      "serves_task": "T4",
+      "action": "派独立评审子代理核查改动，review_gate 汇总 Blocker",
+      "command": "python C:/Users/30895/.workbuddy/skills/conductor.bak.20261124/scripts/review_gate.py --overview .conductor/overviews/2026-12-01/1c42587a-全量代码审查-pylance报错修复与注释补充.md",
+      "command_type": "command",
+      "exit_criteria": "Blocker=0，review_gate rc=0",
+      "exit_check": {
+        "kind": "exit_code",
+        "expect": "0",
+        "evidence": "review 结论 + rc"
+      },
+      "on_fail": "ask",
+      "atomic": true
+    },
+    {
+      "id": "n_record",
+      "kind": "action",
+      "label": "overview 与项目记忆留痕",
+      "serves_task": "T4",
+      "action": "append S1/S4/S5 证据到 overview，append 当日工作日志到 .workbuddy/memory/2026-12-01.md",
+      "command": "Edit overview 与 .workbuddy/memory/2026-12-01.md",
+      "command_type": "file_write",
+      "exit_criteria": "两处文件含本次改动摘要与实测数字",
+      "exit_check": {
+        "kind": "file_content",
+        "expect": "改动清单 + 实测数字",
+        "evidence": "文件内容"
+      },
+      "on_fail": "ask",
+      "atomic": true
+    }
+  ],
+  "edges": [
+    {
+      "from": "n_research",
+      "to": "n_spec",
+      "type": "seq"
+    },
+    {
+      "from": "n_spec",
+      "to": "n_contract_gate",
+      "type": "seq"
+    },
+    {
+      "from": "n_contract_gate",
+      "to": "n_red",
+      "type": "seq"
+    },
+    {
+      "from": "n_red",
+      "to": "n_green",
+      "type": "seq"
+    },
+    {
+      "from": "n_green",
+      "to": "n_verify",
+      "type": "seq"
+    },
+    {
+      "from": "n_verify",
+      "to": "n_purity",
+      "type": "seq"
+    },
+    {
+      "from": "n_purity",
+      "to": "n_review",
+      "type": "seq"
+    },
+    {
+      "from": "n_review",
+      "to": "n_record",
+      "type": "seq"
+    }
+  ],
+  "paths": [
+    {
+      "id": "P1",
+      "label": "勘察 validate_chain 参数面与调用 / 先写 ADR-006 增补与 change-co / 契约检查门禁 / TDD RED：补 child_task 语义测",
+      "guard": "默认路线（无分支条件）",
+      "steps": [
+        "n_research",
+        "n_spec",
+        "n_contract_gate",
+        "n_red",
+        "n_green",
+        "n_verify",
+        "n_purity",
+        "n_review",
+        "n_record"
+      ],
+      "terminal": "n_record",
+      "is_happy": true
+    }
+  ]
+}

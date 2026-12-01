@@ -199,6 +199,9 @@ class Dispatcher:
         from services.orchestrator.tasks.events import RedisSeqAllocator
 
         redis_url = getattr(queue, "_redis_url", "")
+        # ADR-031：生产路径 deps 必注入带 PG 水位的分配器（worker 已 fail-fast）；
+        # 这里仅测试装配兜底，且不再用弱水位猜——计数器 key 缺失而未注入水位
+        # 端口时 RedisSeqAllocator 直接 fail-fast，杜绝 seq 静默回退撞号。
         self._seq_allocator = (
             deps.seq_allocator
             if deps.seq_allocator is not None
@@ -411,7 +414,11 @@ class Dispatcher:
                 brief_id_for_task,
             )
 
-            ctx_type = str(interp_context.get("task_type") or "create")
+            # B3 收口（2026-12-01 审计）：channel 产出 task_type ∈ {generate,
+            # modify, continue}，契约 enum（BriefTaskType）用 "create"——写入端
+            # 归一化映射，任务书落库恒满足 schema（审计确认此前违反 enum）。
+            raw_type = str(interp_context.get("task_type") or "create")
+            ctx_type = {"generate": "create"}.get(raw_type, raw_type)
             desc = task_str(task.get(_FIELD_DESC)) or ""
             parent_brief_id: str | None = None
             payload: JsonObject = interp_context

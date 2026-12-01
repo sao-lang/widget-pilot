@@ -92,12 +92,21 @@ class RedisEventSink:
     ``wp:eventseq:`` 撞号——注释虽称"与 M04 会话 seq 同域"实际并不同域）。
     """
 
-    def __init__(self, bus: AgentEventBusPort, redis_url: str) -> None:
-        """注入 M04 RedisEventBus 与 Redis URL。"""
-        from services.orchestrator.tasks.events import RedisSeqAllocator
+    def __init__(
+        self, bus: AgentEventBusPort, redis_url: str, dsn: str | None = None
+    ) -> None:
+        """注入 M04 RedisEventBus、Redis URL 与可选 PG DSN（水位自愈用）。"""
+        from services.control_plane.sessions.pg_history import PgEventHistoryStore
+        from services.orchestrator.tasks.events import (
+            HistorySeqWatermark,
+            RedisSeqAllocator,
+        )
 
         self._bus = bus
-        self._allocator = RedisSeqAllocator(redis_url)
+        self._allocator = RedisSeqAllocator(
+            redis_url,
+            watermark=HistorySeqWatermark(PgEventHistoryStore(dsn)) if dsn else None,
+        )
 
     def emit(self, event: JsonObject) -> None:
         """把事件字典转成 AgentEvent 写入总线（best-effort 由 emitter 保证）。"""

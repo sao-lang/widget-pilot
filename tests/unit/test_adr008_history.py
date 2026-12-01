@@ -135,6 +135,9 @@ def test_emit_frame_carries_branch_id() -> None:
         def xtrim(self, key, maxlen, approximate):
             return 0
 
+        def expire(self, key, ttl_seconds):
+            return True
+
     # cast 仅静态满足 StreamWriter 端口，运行时仍是同一个内存替身。
     bus = RedisEventBus("redis://unused", 500, make_event_decoder(),
                         client=cast(StreamWriter, _Redis()))

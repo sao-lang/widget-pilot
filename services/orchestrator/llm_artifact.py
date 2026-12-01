@@ -30,7 +30,13 @@ if TYPE_CHECKING:
     from services.guardrails.output_ports import ValidateResult
     from services.orchestrator.bundle_pipeline import BundlePipeline
 
-__all__ = ["LlmArtifactSinkFn", "build_llm_artifact_sink", "build_minimal_llm_spec"]
+__all__ = [
+    "LlmArtifactSinkFn",
+    "build_llm_artifact_sink",
+    "build_minimal_llm_spec",
+    "substitute_image_assets",
+    "substitute_video_assets",
+]
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +70,9 @@ _SPEC_NAMESPACE: Final[uuid.UUID] = uuid.UUID("6f8f6f00-0000-4000-8000-000000000
 _PLACEHOLDER_RE = re.compile(r"\{\{IMG:([A-Za-z0-9_.-]+)\}\}")
 """图片素材占位符协议：主 LLM 按信息准备通道给出的名字原样写进 TSX。"""
 
+_VIDEO_PLACEHOLDER_RE = re.compile(r"\{\{VIDEO:([A-Za-z0-9_.-]+)\}\}")
+"""视频片段占位符协议（ADR-033）：与 {{IMG:}} 同构；替换值为 data URL。"""
+
 
 def substitute_image_assets(tsx: str, assets: JsonObject | None) -> str:
     """占位符 → 真实 data URL（确定性可信槽替换）。
@@ -78,6 +87,21 @@ def substitute_image_assets(tsx: str, assets: JsonObject | None) -> str:
         return str(assets.get(match.group(1), ""))
 
     return _PLACEHOLDER_RE.sub(_sub, tsx)
+
+
+def substitute_video_assets(tsx: str, video_assets: JsonObject | None) -> str:
+    """视频片段占位符 → 真实片段 data URL（ADR-033，语义与图片版逐字同纪律）。
+
+    未知素材名替换为空串（片段缺失诚实降级，不留死占位符）；data URL 由
+    信息准备通道按 magic bytes（webm/mp4）生成并 2MB 封顶，无注入面。
+    """
+    if not isinstance(video_assets, dict) or not video_assets:
+        return _VIDEO_PLACEHOLDER_RE.sub("", tsx)
+
+    def _sub(match: re.Match[str]) -> str:
+        return str(video_assets.get(match.group(1), ""))
+
+    return _VIDEO_PLACEHOLDER_RE.sub(_sub, tsx)
 
 
 def build_minimal_llm_spec(description: str, grid: str | None, tsx: str) -> JsonObject:
@@ -193,6 +217,11 @@ def build_llm_artifact_sink(
         prepared_ctx = prepared if isinstance(prepared, dict) else None
         assets = prepared_ctx.get("image_assets") if prepared_ctx else None
         tsx = substitute_image_assets(tsx, assets if isinstance(assets, dict) else None)
+        # ADR-033：视频片段占位符同口径确定性替换（未知名→空串，诚实降级）。
+        video_assets = prepared_ctx.get("video_assets") if prepared_ctx else None
+        tsx = substitute_video_assets(
+            tsx, video_assets if isinstance(video_assets, dict) else None
+        )
 
         from services.control_plane.bundles.adapter import is_validation_passed
 

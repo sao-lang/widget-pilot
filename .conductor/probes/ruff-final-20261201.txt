@@ -1,0 +1,471 @@
+I001 [*] Import block is un-sorted or un-formatted
+  --> .conductor\probes\cloud_fc_real_probe.py:20:5
+   |
+18 |           return 2
+19 |       os.environ.setdefault("WIDGETPILOT_MODEL_PROVIDERS", "infra/deploy/model_providers.yaml")
+20 | /     from services.orchestrator.deps import build_deps  # noqa: F401  (装配路径校验)
+21 | |
+22 | |     from packages.agent_core.model.providers.registry import build_registry_gateway
+   | |___________________________________________________________________________________^
+23 |
+24 |       gateway = build_registry_gateway(os.environ["WIDGETPILOT_MODEL_PROVIDERS"])
+   |
+help: Organize imports
+   |
+19 |     os.environ.setdefault("WIDGETPILOT_MODEL_PROVIDERS", "infra/deploy/model_providers.yaml")
+   -     from services.orchestrator.deps import build_deps  # noqa: F401  (装配路径校验)
+   -
+20 |     from packages.agent_core.model.providers.registry import build_registry_gateway
+21 +     from services.orchestrator.deps import build_deps  # noqa: F401  (装配路径校验)
+22 |
+   |
+
+RUF100 [*] Unused `noqa` directive (non-enabled: `E402`)
+  --> scripts\eval_parse.py:27:51
+   |
+25 | sys.path.insert(0, str(ROOT))
+26 |
+27 | from packages.agent_core.types import JsonObject  # noqa: E402 - 须在 sys.path 注入 ROOT 之后
+   |                                                   ^^^^^^^^^^^^
+28 |
+29 | DATASET = ROOT / "packages" / "datasets" / "parse_complex.jsonl"
+   |
+help: Remove unused `noqa` directive
+   |
+26 |
+   - from packages.agent_core.types import JsonObject  # noqa: E402 - 须在 sys.path 注入 ROOT 之后
+27 + from packages.agent_core.types import JsonObject
+28 |
+   |
+
+RUF100 [*] Unused `noqa` directive (non-enabled: `E402`)
+  --> scripts\eval_trace.py:23:51
+   |
+21 | sys.path.insert(0, str(ROOT))
+22 |
+23 | from packages.agent_core.types import JsonObject  # noqa: E402 - 须在 sys.path 注入 ROOT 之后
+   |                                                   ^^^^^^^^^^^^
+24 |
+25 | BLOCKERS: list[str] = []
+   |
+help: Remove unused `noqa` directive
+   |
+22 |
+   - from packages.agent_core.types import JsonObject  # noqa: E402 - 须在 sys.path 注入 ROOT 之后
+23 + from packages.agent_core.types import JsonObject
+24 |
+   |
+
+I001 [*] Import block is un-sorted or un-formatted
+  --> services\orchestrator\deps.py:24:1
+   |
+22 |       from services.orchestrator.cost.ports import CostLedgerPort
+23 |
+24 | / import redis
+25 | | from sqlalchemy import select
+26 | |
+27 | | from packages.agent_core.errors import CoreError
+28 | | from packages.agent_core.injection import Deps, EventBus, SeqAllocator
+29 | | from packages.agent_core.model import provider as model_provider
+30 | | from packages.agent_core.types import CheckpointNode, JsonObject, Message, ModelOutput, State
+31 | | from packages.contracts.types import JsonObject
+32 | | from services.control_plane.db import make_session_factory, session_scope
+33 | | from services.control_plane.models import Checkpoint
+34 | | from services.orchestrator.adapters import (
+35 | |     PgCheckpointStore,
+36 | |     PgLeaseProvider,
+37 | |     RedisEventBus,
+38 | |     RedisIdempotencyStore,
+39 | |     make_event_decoder,
+40 | | )
+   | |_^
+41 |
+42 |   _ENV_MODEL_ENDPOINT: Final[str] = "MODEL_ENDPOINT"
+   |
+help: Organize imports
+   |
+29 | from packages.agent_core.model import provider as model_provider
+   - from packages.agent_core.types import CheckpointNode, JsonObject, Message, ModelOutput, State
+30 + from packages.agent_core.types import (
+31 +     CheckpointNode,
+32 +     JsonObject,
+33 +     Message,
+34 +     ModelOutput,
+35 +     State,
+36 + )
+37 | from packages.contracts.types import JsonObject
+   |
+
+F811 Redefinition of unused `JsonObject` from line 30
+  --> services\orchestrator\deps.py:31:38
+   |
+28 | from packages.agent_core.injection import Deps, EventBus, SeqAllocator
+29 | from packages.agent_core.model import provider as model_provider
+30 | from packages.agent_core.types import CheckpointNode, JsonObject, Message, ModelOutput, State
+   |                                                       ---------- previous definition of `JsonObject` here
+31 | from packages.contracts.types import JsonObject
+   |                                      ^^^^^^^^^^ `JsonObject` redefined here
+32 | from services.control_plane.db import make_session_factory, session_scope
+33 | from services.control_plane.models import Checkpoint
+   |
+help: Remove definition: `JsonObject`
+
+UP037 [*] Remove quotes from type annotation
+  --> services\orchestrator\deterministic_runner.py:50:54
+   |
+48 | # gateway 收窄为 ModelGateway 而非 object：CloudFcInterpreter 构造需要该 Protocol，
+49 | # 运行期注入值不变，仅补齐静态类型契约（ADR-030 complete 签名含 tools 后）。
+50 | def build_deterministic_runner(*, dsn: str, gateway: "ModelGateway | None" = None) -> object | None:
+   |                                                      ^^^^^^^^^^^^^^^^^^^^^
+51 |     """装配真实信息准备 runner；依赖不全返回 None（fail-open 到纯 LLM，非造假）。
+   |
+help: Remove quotes
+   |
+49 | # 运行期注入值不变，仅补齐静态类型契约（ADR-030 complete 签名含 tools 后）。
+   - def build_deterministic_runner(*, dsn: str, gateway: "ModelGateway | None" = None) -> object | None:
+50 + def build_deterministic_runner(*, dsn: str, gateway: ModelGateway | None = None) -> object | None:
+51 |     """装配真实信息准备 runner；依赖不全返回 None（fail-open 到纯 LLM，非造假）。
+   |
+
+UP037 [*] Remove quotes from type annotation
+   --> services\orchestrator\deterministic_runner.py:147:24
+    |
+147 | def _cloud_fc(gateway: "ModelGateway | None"):
+    |                        ^^^^^^^^^^^^^^^^^^^^^
+148 |     """云端 FC 兜底装配（ADR-028 目标9）：缺 gateway 返回 None（关闭）。"""
+149 |     if gateway is None:
+    |
+help: Remove quotes
+    |
+146 |
+    - def _cloud_fc(gateway: "ModelGateway | None"):
+147 + def _cloud_fc(gateway: ModelGateway | None):
+148 |     """云端 FC 兜底装配（ADR-028 目标9）：缺 gateway 返回 None（关闭）。"""
+    |
+
+I001 [*] Import block is un-sorted or un-formatted
+  --> tests\integration\test_m04_crash_resume_pg.py:15:1
+   |
+13 |   """
+14 |
+15 | / from __future__ import annotations
+16 | |
+17 | | from typing import cast
+18 | |
+19 | | import pytest
+20 | |
+21 | | from packages.agent_core.injection import ModelGateway
+22 | | import redis
+23 | |
+24 | | from packages.agent_core.types import ModelOutput, Usage
+25 | | from services.control_plane.accounts.pg_stores import PgUserStore
+26 | | from services.control_plane.accounts.stores import UserRow
+27 | | from services.control_plane.audit.pg_ledger import PgAuditLedger
+28 | | from services.control_plane.sessions.pg_stores import PgSessionStore
+29 | | from services.control_plane.sessions.service import SessionService
+30 | | from services.orchestrator.deps import build_checkpoint_store
+31 | | from services.orchestrator.dispatcher import Dispatcher, RedisTaskQueue
+32 | | from tests.support import pass_through_validator
+33 | | from tests.support.pg import pg_available, pg_connection, pg_execute
+   | |____________________________________________________________________^
+34 |
+35 |   PG_DSN = "postgresql://widgetpilot:widgetpilot_dev@127.0.0.1:5432/widgetpilot_test"
+   |
+help: Organize imports
+   |
+19 | import pytest
+   -
+   - from packages.agent_core.injection import ModelGateway
+20 | import redis
+21 |
+22 + from packages.agent_core.injection import ModelGateway
+23 | from packages.agent_core.types import ModelOutput, Usage
+   |
+
+I001 [*] Import block is un-sorted or un-formatted
+  --> tests\integration\test_m04_dispatcher.py:11:1
+   |
+ 9 |   """
+10 |
+11 | / from __future__ import annotations
+12 | |
+13 | | from typing import cast
+14 | |
+15 | | import pytest
+16 | |
+17 | | from packages.agent_core.injection import ModelGateway
+18 | | import redis
+19 | |
+20 | | from packages.agent_core.types import ModelOutput, Usage
+21 | | from services.control_plane.accounts.pg_stores import PgUserStore
+22 | | from services.control_plane.accounts.stores import UserRow
+23 | | from services.control_plane.audit.pg_ledger import PgAuditLedger
+24 | | from services.control_plane.sessions.pg_stores import PgSessionStore
+25 | | from services.control_plane.sessions.service import SessionService
+26 | | from services.orchestrator.deps import build_checkpoint_store
+27 | | from services.orchestrator.dispatcher import Dispatcher, RedisTaskQueue
+28 | | from tests.support import pass_through_validator
+29 | | from tests.support.pg import pg_available, pg_connection, pg_execute
+   | |____________________________________________________________________^
+30 |
+31 |   PG_DSN = "postgresql://widgetpilot:widgetpilot_dev@127.0.0.1:5432/widgetpilot_test"
+   |
+help: Organize imports
+   |
+15 | import pytest
+   -
+   - from packages.agent_core.injection import ModelGateway
+16 | import redis
+17 |
+18 + from packages.agent_core.injection import ModelGateway
+19 | from packages.agent_core.types import ModelOutput, Usage
+   |
+
+UP035 [*] Import from `collections.abc` instead: `Iterator`
+  --> tests\integration\test_m11_metrics_trends_pg.py:8:1
+   |
+ 7 | from datetime import UTC, datetime, timedelta
+ 8 | from typing import Any, Iterator, cast
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 9 |
+10 | import pytest
+   |
+help: Import from `collections.abc`
+   |
+7  | from datetime import UTC, datetime, timedelta
+   - from typing import Any, Iterator, cast
+8  + from typing import Any, cast
+9  + from collections.abc import Iterator
+10 |
+   |
+
+UP035 [*] Import from `collections.abc` instead: `Iterator`
+ --> tests\integration\test_m19_eval_pg.py:7:1
+  |
+5 | from __future__ import annotations
+6 |
+7 | from typing import Any, Iterator, cast
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+8 |
+9 | import pytest
+  |
+help: Import from `collections.abc`
+  |
+6 |
+  - from typing import Any, Iterator, cast
+7 + from typing import Any, cast
+8 + from collections.abc import Iterator
+9 |
+  |
+
+I001 [*] Import block is un-sorted or un-formatted
+  --> tests\unit\test_adr008_history.py:5:1
+   |
+ 3 |   桩（FakeEventHistory）在 tests/support/，生产代码只有真实 PG 实现 + Protocol。
+ 4 |   """
+ 5 | / from __future__ import annotations
+ 6 | |
+ 7 | | from typing import cast
+ 8 | |
+ 9 | | import pytest
+10 | |
+11 | | from packages.agent_core.types import AgentEvent
+12 | | from services.control_plane.sessions.history import (
+13 | |     AgentEventHistory,
+14 | |     AgentEventHistoryPort,
+15 | |     EventHistoryService,
+16 | |     HistoryPage,
+17 | | )
+18 | | from services.orchestrator.adapters import RedisEventBus, StreamWriter, make_event_decoder
+19 | | from tests.support.adr008 import FakeEventHistory, FakeRedisClient
+   | |__________________________________________________________________^
+help: Organize imports
+   |
+17 | )
+   - from services.orchestrator.adapters import RedisEventBus, StreamWriter, make_event_decoder
+18 + from services.orchestrator.adapters import (
+19 +     RedisEventBus,
+20 +     StreamWriter,
+21 +     make_event_decoder,
+22 + )
+23 | from tests.support.adr008 import FakeEventHistory, FakeRedisClient
+   |
+
+I001 [*] Import block is un-sorted or un-formatted
+  --> tests\unit\test_m06_dispatcher_fanout_wiring.py:14:1
+   |
+12 |   7. 规划调用落 generation_path="plan" 成本账行（run_id={parent}-plan）。
+13 |   """
+14 | / from __future__ import annotations
+15 | |
+16 | | from collections import deque
+17 | | from dataclasses import dataclass, field, replace
+18 | | from typing import TYPE_CHECKING, Any, cast
+19 | |
+20 | | from packages.agent_core.injection import Deps, ModelGateway, SeqAllocator
+21 | | from packages.agent_core.types import JsonObject, ModelOutput, Usage
+22 | | from services.control_plane.sessions.service import SessionService
+23 | | from services.orchestrator.tasks.ports import TaskStorePort
+24 | | from packages.contracts.enums import GridSpec
+25 | | from services.orchestrator.tasks.fanout import needs_planning
+26 | | from services.orchestrator.tasks.ports import (
+27 | |     PlanningFacts,
+28 | |     PlanValidationError,
+29 | |     TaskDraft,
+30 | |     TaskPlanDraft,
+31 | | )
+   | |_^
+32 |
+33 |   if TYPE_CHECKING:
+   |
+help: Organize imports
+   |
+21 | from packages.agent_core.types import JsonObject, ModelOutput, Usage
+22 + from packages.contracts.enums import GridSpec
+23 | from services.control_plane.sessions.service import SessionService
+   - from services.orchestrator.tasks.ports import TaskStorePort
+   - from packages.contracts.enums import GridSpec
+24 | from services.orchestrator.tasks.fanout import needs_planning
+--------------------------------------------------------------------------------
+29 |     TaskPlanDraft,
+30 +     TaskStorePort,
+31 | )
+   |
+
+TC004 Move import `packages.agent_core.injection.Deps` out of type-checking block. Import is used for more than type hinting.
+   --> tests\unit\test_m06_dispatcher_fanout_wiring.py:34:47
+    |
+ 33 | if TYPE_CHECKING:
+ 34 |     from packages.agent_core.injection import Deps
+    |                                               ^^^^
+ 35 |     from services.control_plane.sessions.service import SessionService
+ 36 |     from services.orchestrator.tasks.pg_stores import GenerationTaskData
+    |
+   ::: tests\unit\test_m06_dispatcher_fanout_wiring.py:233:12
+    |
+231 |     ])
+232 |     ledger = RecordingLedger()
+233 |     deps = Deps(
+    |            ---- Used at runtime here
+234 |         # cast 仅静态满足 ModelGateway 端口，运行时仍是同一个 FakeModel。
+235 |         model=cast(ModelGateway, model),
+    |
+help: Move out of type-checking block
+   |
+31 | )
+32 + from packages.agent_core.injection import Deps
+33 |
+34 | if TYPE_CHECKING:
+   -     from packages.agent_core.injection import Deps
+35 |     from services.control_plane.sessions.service import SessionService
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+TC004 Move import `services.control_plane.sessions.service.SessionService` out of type-checking block. Import is used for more than type hinting.
+   --> tests\unit\test_m06_dispatcher_fanout_wiring.py:35:57
+    |
+ 33 | if TYPE_CHECKING:
+ 34 |     from packages.agent_core.injection import Deps
+ 35 |     from services.control_plane.sessions.service import SessionService
+    |                                                         ^^^^^^^^^^^^^^
+ 36 |     from services.orchestrator.tasks.pg_stores import GenerationTaskData
+ 37 |     from services.orchestrator.tasks.ports import PlanLLM, TaskStorePort
+    |
+   ::: tests\unit\test_m06_dispatcher_fanout_wiring.py:494:23
+    |
+492 |     agg = Aggregator(
+493 |         deps=cast(Deps, SimpleNamespace(event_bus=None)),
+494 |         sessions=cast(SessionService, sessions),
+    |                       -------------- Used at runtime here
+495 |         task_store=cast(TaskStorePort, _Store(rows)),
+496 |         seq_allocator=cast(SeqAllocator, object()),
+    |
+help: Move out of type-checking block
+   |
+31 | )
+32 + from services.control_plane.sessions.service import SessionService
+33 |
+34 | if TYPE_CHECKING:
+35 |     from packages.agent_core.injection import Deps
+   -     from services.control_plane.sessions.service import SessionService
+36 |     from services.orchestrator.tasks.pg_stores import GenerationTaskData
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+TC004 Move import `services.orchestrator.tasks.ports.TaskStorePort` out of type-checking block. Import is used for more than type hinting.
+   --> tests\unit\test_m06_dispatcher_fanout_wiring.py:37:60
+    |
+ 35 |     from services.control_plane.sessions.service import SessionService
+ 36 |     from services.orchestrator.tasks.pg_stores import GenerationTaskData
+ 37 |     from services.orchestrator.tasks.ports import PlanLLM, TaskStorePort
+    |                                                            ^^^^^^^^^^^^^
+    |
+   ::: tests\unit\test_m06_dispatcher_fanout_wiring.py:495:25
+    |
+493 |         deps=cast(Deps, SimpleNamespace(event_bus=None)),
+494 |         sessions=cast(SessionService, sessions),
+495 |         task_store=cast(TaskStorePort, _Store(rows)),
+    |                         ------------- Used at runtime here
+496 |         seq_allocator=cast(SeqAllocator, object()),
+497 |     )
+    |
+help: Move out of type-checking block
+   |
+31 | )
+32 + from services.orchestrator.tasks.ports import TaskStorePort
+33 |
+--------------------------------------------------------------------------------
+37 |     from services.orchestrator.tasks.pg_stores import GenerationTaskData
+   -     from services.orchestrator.tasks.ports import PlanLLM, TaskStorePort
+38 +     from services.orchestrator.tasks.ports import PlanLLM
+39 |
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+I001 [*] Import block is un-sorted or un-formatted
+  --> tests\unit\test_m19_eval.py:5:1
+   |
+ 3 |   fixture 只在测试文件构造（test-only）；协议与统计不需要真实模型/沙箱即可提测。
+ 4 |   """
+ 5 | / from __future__ import annotations
+ 6 | |
+ 7 | | import json
+ 8 | | from pathlib import Path
+ 9 | | from typing import Any, cast
+10 | |
+11 | | import pytest
+12 | |
+13 | | from packages.agent_core.errors import CoreError
+14 | | from services.eval_runner.protocols.assertions_engine import (
+15 | |     TrajectoryResult,
+16 | |     dry_run,
+17 | |     run_assertions,
+18 | | )
+19 | | from services.eval_runner.protocols.schemas import (
+20 | |     Assertion, CaseInput, CaseTags, EvalCaseV2, ExpectFailure,
+21 | | )
+22 | | from services.eval_runner.protocols.scoring import (
+23 | |     aggregate_slice,
+24 | |     attribute_failure,
+25 | |     bootstrap_ci,
+26 | |     cross_check,
+27 | |     score_trajectory,
+28 | | )
+   | |_^
+29 |
+30 |   _ROOT = Path(__file__).resolve().parents[2]
+   |
+help: Organize imports
+   |
+19 | from services.eval_runner.protocols.schemas import (
+   -     Assertion, CaseInput, CaseTags, EvalCaseV2, ExpectFailure,
+20 +     Assertion,
+21 +     CaseInput,
+22 +     CaseTags,
+23 +     EvalCaseV2,
+24 +     ExpectFailure,
+25 | )
+   |
+
+Found 17 errors.
+[*] 13 fixable with `--fix` (3 unsafe fixes available with `--fix --unsafe-fixes`).

@@ -44,6 +44,7 @@ class FakeRedisClient:
     def __init__(self) -> None:
         self.xadd_calls = 0
         self.xtrim_calls = 0
+        self.expire_calls = 0
 
     def xadd(self, key: str, fields: dict[str, str]) -> str:
         self.xadd_calls += 1
@@ -52,6 +53,10 @@ class FakeRedisClient:
     def xtrim(self, key: str, maxlen: int, approximate: bool) -> int:
         self.xtrim_calls += 1
         return 0
+
+    def expire(self, key: str, ttl_seconds: int) -> bool:
+        self.expire_calls += 1
+        return True
 
     def xrevrange(self, key: str, count: int) -> list[tuple[str, dict[str, str]]]:
         return []

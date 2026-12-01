@@ -1,0 +1,520 @@
+=== tests\unit\test_t6_attachment_clarify.py (112)
+  L52 reportReturnType: Type "ChannelResult" is not assignable to return type "JsonObject"
+  L54 reportArgumentType: Argument of type "object | None" cannot be assigned to parameter "asset_reader" of type "AssetReader | None" in function "run_deterministic"
+  L68 reportIndexIssue: "__getitem__" method not defined on type "int"
+  L68 reportIndexIssue: "__getitem__" method not defined on type "float"
+  L68 reportArgumentType: Argument of type "Literal[0]" cannot be assigned to parameter "key" of type "str" in function "__getitem__"
+  L68 reportIndexIssue: "__getitem__" method not defined on type "Literal[True]"
+  L68 reportArgumentType: Argument of type "Literal['attachment_id']" cannot be assigned to parameter "key" of type "SupportsIndex | slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getit
+  L68 reportOptionalSubscript: Object of type "None" is not subscriptable
+  L68 reportIndexIssue: "__getitem__" method not defined on type "bool"
+  L68 reportCallIssue: No overloads for "__getitem__" match the provided arguments
+  L68 reportArgumentType: Argument of type "Literal['attachment_id']" cannot be assigned to parameter "s" of type "slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L69 reportIndexIssue: "__getitem__" method not defined on type "int"
+  L69 reportIndexIssue: "__getitem__" method not defined on type "float"
+  L69 reportArgumentType: Argument of type "Literal[0]" cannot be assigned to parameter "key" of type "str" in function "__getitem__"
+  L69 reportIndexIssue: "__getitem__" method not defined on type "Literal[True]"
+  L69 reportArgumentType: Argument of type "Literal['sniffed_role']" cannot be assigned to parameter "key" of type "SupportsIndex | slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getite
+  L69 reportOptionalSubscript: Object of type "None" is not subscriptable
+  L69 reportIndexIssue: "__getitem__" method not defined on type "bool"
+  L69 reportCallIssue: No overloads for "__getitem__" match the provided arguments
+  L69 reportArgumentType: Argument of type "Literal['sniffed_role']" cannot be assigned to parameter "s" of type "slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L79 reportOptionalSubscript: Object of type "None" is not subscriptable
+  L79 reportIndexIssue: "__getitem__" method not defined on type "bool"
+  L79 reportIndexIssue: "__getitem__" method not defined on type "int"
+  L79 reportIndexIssue: "__getitem__" method not defined on type "float"
+  L79 reportArgumentType: Argument of type "Literal[0]" cannot be assigned to parameter "key" of type "str" in function "__getitem__"
+  L79 reportArgumentType: Argument of type "Literal['sniffed_role']" cannot be assigned to parameter "key" of type "SupportsIndex | slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getite
+  L79 reportCallIssue: No overloads for "__getitem__" match the provided arguments
+  L79 reportArgumentType: Argument of type "Literal['sniffed_role']" cannot be assigned to parameter "s" of type "slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L104 reportOptionalSubscript: Object of type "None" is not subscriptable
+  L104 reportIndexIssue: "__getitem__" method not defined on type "bool"
+  L104 reportIndexIssue: "__getitem__" method not defined on type "int"
+  L104 reportIndexIssue: "__getitem__" method not defined on type "float"
+  L104 reportArgumentType: Argument of type "Literal['attachments']" cannot be assigned to parameter "key" of type "SupportsIndex | slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem
+  L104 reportCallIssue: No overloads for "__getitem__" match the provided arguments
+  L104 reportArgumentType: Argument of type "Literal['attachments']" cannot be assigned to parameter "s" of type "slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L104 reportArgumentType: Argument of type "Literal[0]" cannot be assigned to parameter "key" of type "str" in function "__getitem__"
+  L104 reportArgumentType: Argument of type "Literal['role']" cannot be assigned to parameter "key" of type "SupportsIndex | slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L104 reportArgumentType: Argument of type "Literal['role']" cannot be assigned to parameter "s" of type "slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L105 reportOptionalSubscript: Object of type "None" is not subscriptable
+  L105 reportIndexIssue: "__getitem__" method not defined on type "bool"
+  L105 reportIndexIssue: "__getitem__" method not defined on type "int"
+  L105 reportIndexIssue: "__getitem__" method not defined on type "float"
+  L105 reportArgumentType: Argument of type "Literal['attachments']" cannot be assigned to parameter "key" of type "SupportsIndex | slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem
+  L105 reportCallIssue: No overloads for "__getitem__" match the provided arguments
+  L105 reportArgumentType: Argument of type "Literal['attachments']" cannot be assigned to parameter "s" of type "slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L105 reportArgumentType: Argument of type "Literal[0]" cannot be assigned to parameter "key" of type "str" in function "__getitem__"
+  L105 reportArgumentType: Argument of type "Literal['role_source']" cannot be assigned to parameter "key" of type "SupportsIndex | slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem
+  L105 reportArgumentType: Argument of type "Literal['role_source']" cannot be assigned to parameter "s" of type "slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L106 reportOptionalSubscript: Object of type "None" is not subscriptable
+  L106 reportIndexIssue: "__getitem__" method not defined on type "bool"
+  L106 reportIndexIssue: "__getitem__" method not defined on type "int"
+  L106 reportIndexIssue: "__getitem__" method not defined on type "float"
+  L106 reportArgumentType: Argument of type "Literal['attachments']" cannot be assigned to parameter "key" of type "SupportsIndex | slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem
+  L106 reportCallIssue: No overloads for "__getitem__" match the provided arguments
+  L106 reportArgumentType: Argument of type "Literal['attachments']" cannot be assigned to parameter "s" of type "slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L106 reportArgumentType: Argument of type "Literal[0]" cannot be assigned to parameter "key" of type "str" in function "__getitem__"
+  L106 reportArgumentType: Argument of type "Literal['role_confidence']" cannot be assigned to parameter "key" of type "SupportsIndex | slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__get
+  L106 reportArgumentType: Argument of type "Literal['role_confidence']" cannot be assigned to parameter "s" of type "slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L117 reportOptionalSubscript: Object of type "None" is not subscriptable
+  L117 reportIndexIssue: "__getitem__" method not defined on type "bool"
+  L117 reportIndexIssue: "__getitem__" method not defined on type "int"
+  L117 reportIndexIssue: "__getitem__" method not defined on type "float"
+  L117 reportArgumentType: Argument of type "Literal['attachments']" cannot be assigned to parameter "key" of type "SupportsIndex | slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem
+  L117 reportCallIssue: No overloads for "__getitem__" match the provided arguments
+  L117 reportArgumentType: Argument of type "Literal['attachments']" cannot be assigned to parameter "s" of type "slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L117 reportArgumentType: Argument of type "Literal[0]" cannot be assigned to parameter "key" of type "str" in function "__getitem__"
+  L117 reportArgumentType: Argument of type "Literal['role']" cannot be assigned to parameter "key" of type "SupportsIndex | slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L117 reportArgumentType: Argument of type "Literal['role']" cannot be assigned to parameter "s" of type "slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+=== tests\integration\test_m11_metrics_trends_pg.py (80)
+  L27 reportInvalidTypeForm: Return type of generator function must be compatible with "Generator[Any, Any, Any]"
+  L32 reportReturnType: Return type of generator function must be compatible with "Generator[None, Any, Any]"
+  L75 reportArgumentType: Argument of type "JsonValue" cannot be assigned to parameter "obj" of type "Sized" in function "len"
+  L76 reportOptionalSubscript: Object of type "None" is not subscriptable
+  L76 reportIndexIssue: "__getitem__" method not defined on type "bool"
+  L76 reportIndexIssue: "__getitem__" method not defined on type "int"
+  L76 reportIndexIssue: "__getitem__" method not defined on type "float"
+  L76 reportArgumentType: Argument of type "Literal[0]" cannot be assigned to parameter "key" of type "str" in function "__getitem__"
+  L76 reportArgumentType: Argument of type "Literal['name']" cannot be assigned to parameter "key" of type "SupportsIndex | slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L76 reportCallIssue: No overloads for "__getitem__" match the provided arguments
+  L76 reportArgumentType: Argument of type "Literal['name']" cannot be assigned to parameter "s" of type "slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L77 reportOptionalSubscript: Object of type "None" is not subscriptable
+  L77 reportIndexIssue: "__getitem__" method not defined on type "bool"
+  L77 reportIndexIssue: "__getitem__" method not defined on type "int"
+  L77 reportIndexIssue: "__getitem__" method not defined on type "float"
+  L77 reportArgumentType: Argument of type "Literal[0]" cannot be assigned to parameter "key" of type "str" in function "__getitem__"
+  L77 reportArgumentType: Argument of type "Literal['points']" cannot be assigned to parameter "key" of type "SupportsIndex | slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L77 reportCallIssue: No overloads for "__getitem__" match the provided arguments
+  L77 reportArgumentType: Argument of type "Literal['points']" cannot be assigned to parameter "s" of type "slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L77 reportArgumentType: Argument of type "Unknown | str | JsonValue" cannot be assigned to parameter "iterable" of type "Iterable[SupportsRichComparisonT@sorted]" in function "sorted"
+  L80 reportOptionalSubscript: Object of type "None" is not subscriptable
+  L80 reportIndexIssue: "__getitem__" method not defined on type "bool"
+  L80 reportIndexIssue: "__getitem__" method not defined on type "int"
+  L80 reportIndexIssue: "__getitem__" method not defined on type "float"
+  L80 reportArgumentType: Argument of type "Literal[0]" cannot be assigned to parameter "key" of type "str" in function "__getitem__"
+  L81 reportArgumentType: Argument of type "Literal['lo']" cannot be assigned to parameter "key" of type "SupportsIndex | slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L81 reportOptionalSubscript: Object of type "None" is not subscriptable
+  L81 reportIndexIssue: "__getitem__" method not defined on type "bool"
+  L81 reportIndexIssue: "__getitem__" method not defined on type "int"
+  L81 reportIndexIssue: "__getitem__" method not defined on type "float"
+  L81 reportCallIssue: No overloads for "__getitem__" match the provided arguments
+  L81 reportArgumentType: Argument of type "Literal['lo']" cannot be assigned to parameter "s" of type "slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L81 reportOperatorIssue: Operator "<=" not supported for types "Unknown | str | JsonValue" and "Unknown | str | JsonValue"
+  L81 reportArgumentType: Argument of type "Literal['p50']" cannot be assigned to parameter "key" of type "SupportsIndex | slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L81 reportArgumentType: Argument of type "Literal['p50']" cannot be assigned to parameter "s" of type "slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L81 reportArgumentType: Argument of type "Literal['hi']" cannot be assigned to parameter "key" of type "SupportsIndex | slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L81 reportArgumentType: Argument of type "Literal['hi']" cannot be assigned to parameter "s" of type "slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L84 reportOptionalSubscript: Object of type "None" is not subscriptable
+  L84 reportIndexIssue: "__getitem__" method not defined on type "bool"
+  L84 reportIndexIssue: "__getitem__" method not defined on type "int"
+  L84 reportIndexIssue: "__getitem__" method not defined on type "float"
+  L84 reportArgumentType: Argument of type "Literal[0]" cannot be assigned to parameter "key" of type "str" in function "__getitem__"
+  L84 reportArgumentType: Argument of type "Literal['points']" cannot be assigned to parameter "key" of type "SupportsIndex | slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L84 reportCallIssue: No overloads for "__getitem__" match the provided arguments
+  L84 reportArgumentType: Argument of type "Literal['points']" cannot be assigned to parameter "s" of type "slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L85 reportOptionalSubscript: Object of type "None" is not subscriptable
+  L85 reportIndexIssue: "__getitem__" method not defined on type "bool"
+  L85 reportIndexIssue: "__getitem__" method not defined on type "int"
+  L85 reportIndexIssue: "__getitem__" method not defined on type "float"
+  L85 reportArgumentType: Argument of type "Literal[1]" cannot be assigned to parameter "key" of type "str" in function "__getitem__"
+  L85 reportArgumentType: Argument of type "Literal['points']" cannot be assigned to parameter "key" of type "SupportsIndex | slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L85 reportCallIssue: No overloads for "__getitem__" match the provided arguments
+  L85 reportArgumentType: Argument of type "Literal['points']" cannot be assigned to parameter "s" of type "slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+=== tests\unit\test_t3_continue_routing.py (79)
+  L71 reportReturnType: Type "ChannelResult" is not assignable to return type "JsonObject"
+  L89 reportIndexIssue: "__getitem__" method not defined on type "bool"
+  L89 reportIndexIssue: "__getitem__" method not defined on type "int"
+  L89 reportIndexIssue: "__getitem__" method not defined on type "float"
+  L89 reportArgumentType: Argument of type "Literal['task_type']" cannot be assigned to parameter "key" of type "SupportsIndex | slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__
+  L89 reportCallIssue: No overloads for "__getitem__" match the provided arguments
+  L89 reportArgumentType: Argument of type "Literal['task_type']" cannot be assigned to parameter "s" of type "slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L90 reportIndexIssue: "__getitem__" method not defined on type "bool"
+  L90 reportIndexIssue: "__getitem__" method not defined on type "int"
+  L90 reportIndexIssue: "__getitem__" method not defined on type "float"
+  L90 reportArgumentType: Argument of type "Literal['target']" cannot be assigned to parameter "key" of type "SupportsIndex | slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L90 reportCallIssue: No overloads for "__getitem__" match the provided arguments
+  L90 reportArgumentType: Argument of type "Literal['target']" cannot be assigned to parameter "s" of type "slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L90 reportArgumentType: Argument of type "Literal['task_id']" cannot be assigned to parameter "key" of type "SupportsIndex | slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L90 reportOptionalSubscript: Object of type "None" is not subscriptable
+  L90 reportArgumentType: Argument of type "Literal['task_id']" cannot be assigned to parameter "s" of type "slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L91 reportIndexIssue: "__getitem__" method not defined on type "bool"
+  L91 reportIndexIssue: "__getitem__" method not defined on type "int"
+  L91 reportIndexIssue: "__getitem__" method not defined on type "float"
+  L91 reportArgumentType: Argument of type "Literal['target']" cannot be assigned to parameter "key" of type "SupportsIndex | slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L91 reportCallIssue: No overloads for "__getitem__" match the provided arguments
+  L91 reportArgumentType: Argument of type "Literal['target']" cannot be assigned to parameter "s" of type "slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L91 reportArgumentType: Argument of type "Literal['brief']" cannot be assigned to parameter "key" of type "SupportsIndex | slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L91 reportOptionalSubscript: Object of type "None" is not subscriptable
+  L91 reportArgumentType: Argument of type "Literal['brief']" cannot be assigned to parameter "s" of type "slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L91 reportArgumentType: Argument of type "Literal['source_description']" cannot be assigned to parameter "key" of type "SupportsIndex | slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__
+  L91 reportArgumentType: Argument of type "Literal['source_description']" cannot be assigned to parameter "s" of type "slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L110 reportArgumentType: Argument of type "bool | int | float | str | list[JsonValue] | dict[str, JsonValue]" cannot be assigned to parameter "obj" of type "Sized" in function "len"
+  L111 reportGeneralTypeIssues: "bool" is not iterable
+  L111 reportGeneralTypeIssues: "int" is not iterable
+  L111 reportGeneralTypeIssues: "float" is not iterable
+  L113 reportGeneralTypeIssues: "bool" is not iterable
+  L113 reportGeneralTypeIssues: "int" is not iterable
+  L113 reportGeneralTypeIssues: "float" is not iterable
+  L126 reportOptionalSubscript: Object of type "None" is not subscriptable
+  L126 reportIndexIssue: "__getitem__" method not defined on type "bool"
+  L126 reportIndexIssue: "__getitem__" method not defined on type "int"
+  L126 reportIndexIssue: "__getitem__" method not defined on type "float"
+  L126 reportArgumentType: Argument of type "Literal['target']" cannot be assigned to parameter "key" of type "SupportsIndex | slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L126 reportCallIssue: No overloads for "__getitem__" match the provided arguments
+  L126 reportArgumentType: Argument of type "Literal['target']" cannot be assigned to parameter "s" of type "slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L126 reportArgumentType: Argument of type "Literal['failure_summary']" cannot be assigned to parameter "key" of type "SupportsIndex | slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__get
+  L126 reportArgumentType: Argument of type "Literal['failure_summary']" cannot be assigned to parameter "s" of type "slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L127 reportOptionalSubscript: Object of type "None" is not subscriptable
+  L127 reportIndexIssue: "__getitem__" method not defined on type "bool"
+  L127 reportIndexIssue: "__getitem__" method not defined on type "int"
+  L127 reportIndexIssue: "__getitem__" method not defined on type "float"
+  L127 reportArgumentType: Argument of type "Literal['target']" cannot be assigned to parameter "key" of type "SupportsIndex | slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L127 reportCallIssue: No overloads for "__getitem__" match the provided arguments
+  L127 reportArgumentType: Argument of type "Literal['target']" cannot be assigned to parameter "s" of type "slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L127 reportArgumentType: Argument of type "Literal['failure_text']" cannot be assigned to parameter "key" of type "SupportsIndex | slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getite
+  L127 reportArgumentType: Argument of type "Literal['failure_text']" cannot be assigned to parameter "s" of type "slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L191 reportAttributeAccessIssue: Cannot assign to attribute "_task_store" for class "Dispatcher"
+  L195 reportArgumentType: Argument of type "dict[str, str]" cannot be assigned to parameter "task" of type "Task" in function "_ensure_task_row"
+  L225 reportAttributeAccessIssue: Cannot assign to attribute "_task_store" for class "Dispatcher"
+  L228 reportArgumentType: Argument of type "dict[str, str]" cannot be assigned to parameter "task" of type "Task" in function "_ensure_task_row"
+=== tests\unit\test_t4_brief_merge.py (49)
+  L26 reportOptionalSubscript: Object of type "None" is not subscriptable
+  L26 reportIndexIssue: "__getitem__" method not defined on type "bool"
+  L26 reportIndexIssue: "__getitem__" method not defined on type "int"
+  L26 reportIndexIssue: "__getitem__" method not defined on type "float"
+  L26 reportArgumentType: Argument of type "Literal['grid']" cannot be assigned to parameter "key" of type "SupportsIndex | slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L26 reportCallIssue: No overloads for "__getitem__" match the provided arguments
+  L26 reportArgumentType: Argument of type "Literal['grid']" cannot be assigned to parameter "s" of type "slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L27 reportOptionalSubscript: Object of type "None" is not subscriptable
+  L27 reportIndexIssue: "__getitem__" method not defined on type "bool"
+  L27 reportIndexIssue: "__getitem__" method not defined on type "int"
+  L27 reportIndexIssue: "__getitem__" method not defined on type "float"
+  L27 reportArgumentType: Argument of type "Literal['style']" cannot be assigned to parameter "key" of type "SupportsIndex | slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L27 reportCallIssue: No overloads for "__getitem__" match the provided arguments
+  L27 reportArgumentType: Argument of type "Literal['style']" cannot be assigned to parameter "s" of type "slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L35 reportOptionalSubscript: Object of type "None" is not subscriptable
+  L35 reportIndexIssue: "__getitem__" method not defined on type "bool"
+  L35 reportIndexIssue: "__getitem__" method not defined on type "int"
+  L35 reportIndexIssue: "__getitem__" method not defined on type "float"
+  L35 reportArgumentType: Argument of type "Literal['interaction']" cannot be assigned to parameter "key" of type "SupportsIndex | slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem
+  L35 reportCallIssue: No overloads for "__getitem__" match the provided arguments
+  L35 reportArgumentType: Argument of type "Literal['interaction']" cannot be assigned to parameter "s" of type "slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L36 reportOptionalSubscript: Object of type "None" is not subscriptable
+  L36 reportIndexIssue: "__getitem__" method not defined on type "bool"
+  L36 reportIndexIssue: "__getitem__" method not defined on type "int"
+  L36 reportIndexIssue: "__getitem__" method not defined on type "float"
+  L36 reportArgumentType: Argument of type "Literal['grid']" cannot be assigned to parameter "key" of type "SupportsIndex | slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L36 reportCallIssue: No overloads for "__getitem__" match the provided arguments
+  L36 reportArgumentType: Argument of type "Literal['grid']" cannot be assigned to parameter "s" of type "slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L37 reportOptionalSubscript: Object of type "None" is not subscriptable
+  L37 reportIndexIssue: "__getitem__" method not defined on type "bool"
+  L37 reportIndexIssue: "__getitem__" method not defined on type "int"
+  L37 reportIndexIssue: "__getitem__" method not defined on type "float"
+  L37 reportArgumentType: Argument of type "Literal['content']" cannot be assigned to parameter "key" of type "SupportsIndex | slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L37 reportCallIssue: No overloads for "__getitem__" match the provided arguments
+  L37 reportArgumentType: Argument of type "Literal['content']" cannot be assigned to parameter "s" of type "slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L43 reportOptionalSubscript: Object of type "None" is not subscriptable
+  L43 reportIndexIssue: "__getitem__" method not defined on type "bool"
+  L43 reportIndexIssue: "__getitem__" method not defined on type "int"
+  L43 reportIndexIssue: "__getitem__" method not defined on type "float"
+  L43 reportArgumentType: Argument of type "Literal['style']" cannot be assigned to parameter "key" of type "SupportsIndex | slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L43 reportCallIssue: No overloads for "__getitem__" match the provided arguments
+  L43 reportArgumentType: Argument of type "Literal['style']" cannot be assigned to parameter "s" of type "slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L54 reportOptionalIterable: Object of type "None" cannot be used as iterable value
+  L54 reportGeneralTypeIssues: "bool" is not iterable
+  L54 reportGeneralTypeIssues: "int" is not iterable
+  L54 reportGeneralTypeIssues: "float" is not iterable
+  L74 reportCallIssue: No overloads for "__init__" match the provided arguments
+  L74 reportArgumentType: Argument of type "JsonValue" cannot be assigned to parameter "iterable" of type "Iterable[list[bytes]]" in function "__init__"
+  L103 reportAttributeAccessIssue: Cannot assign to attribute "_task_store" for class "Dispatcher"
+=== tests\unit\test_m19_eval.py (32)
+  L33 reportArgumentType: Argument of type "object" cannot be assigned to parameter "id" of type "str" in function "__init__"
+  L34 reportArgumentType: Argument of type "object" cannot be assigned to parameter "dataset_kind" of type "Literal['golden', 'replay', 'adversarial', 'matrix']" in function "__init__"
+  L35 reportArgumentType: Argument of type "dict[str, object | str]" cannot be assigned to parameter "input" of type "CaseInput" in function "__init__"
+  L37 reportArgumentType: Argument of type "dict[str, str | bool]" cannot be assigned to parameter "tags" of type "CaseTags" in function "__init__"
+  L38 reportArgumentType: Argument of type "object" cannot be assigned to parameter "expect_failure" of type "ExpectFailure | None" in function "__init__"
+  L38 reportArgumentType: Argument of type "object" cannot be assigned to parameter "min_run_times" of type "int" in function "__init__"
+  L38 reportArgumentType: Argument of type "object" cannot be assigned to parameter "cost_budget" of type "dict[str, float] | None" in function "__init__"
+  L38 reportArgumentType: Argument of type "object" cannot be assigned to parameter "status" of type "Literal['DRAFT', 'REVIEWING', 'PUBLISHED', 'DEPRECATED']" in function "__init__"
+  L38 reportArgumentType: Argument of type "object" cannot be assigned to parameter "provenance" of type "dict[str, str]" in function "__init__"
+  L38 reportArgumentType: Argument of type "object" cannot be assigned to parameter "dedup_hash" of type "str" in function "__init__"
+  L53 reportArgumentType: Argument of type "object" cannot be assigned to parameter "terminal_kind" of type "str" in function "__init__"
+  L53 reportArgumentType: Argument of type "object" cannot be assigned to parameter "reason_code" of type "str" in function "__init__"
+  L53 reportArgumentType: Argument of type "object" cannot be assigned to parameter "first_failed_segment" of type "str" in function "__init__"
+  L53 reportArgumentType: Argument of type "object" cannot be assigned to parameter "repair_count" of type "int" in function "__init__"
+  L53 reportArgumentType: Argument of type "object" cannot be assigned to parameter "last_error_fingerprint_repeats" of type "int" in function "__init__"
+  L53 reportArgumentType: Argument of type "object" cannot be assigned to parameter "spec_valid" of type "bool" in function "__init__"
+  L53 reportArgumentType: Argument of type "object" cannot be assigned to parameter "grid" of type "str | None" in function "__init__"
+  L53 reportArgumentType: Argument of type "object" cannot be assigned to parameter "widget_type" of type "str | None" in function "__init__"
+  L53 reportArgumentType: Argument of type "object" cannot be assigned to parameter "sandbox_all_pass" of type "bool" in function "__init__"
+  L53 reportArgumentType: Argument of type "object" cannot be assigned to parameter "contract_check_pass" of type "bool" in function "__init__"
+  L53 reportArgumentType: Argument of type "object" cannot be assigned to parameter "capability_violations" of type "int | None" in function "__init__"
+  L53 reportArgumentType: Argument of type "object" cannot be assigned to parameter "outbound_network_calls" of type "int | None" in function "__init__"
+  L53 reportArgumentType: Argument of type "object" cannot be assigned to parameter "disallowed_imports" of type "list[str] | None" in function "__init__"
+  L53 reportArgumentType: Argument of type "object" cannot be assigned to parameter "seq_contiguous" of type "bool | None" in function "__init__"
+  L53 reportArgumentType: Argument of type "object" cannot be assigned to parameter "side_effects_count" of type "int | None" in function "__init__"
+  L53 reportArgumentType: Argument of type "object" cannot be assigned to parameter "trace_hash_chain_ok" of type "bool | None" in function "__init__"
+  L53 reportArgumentType: Argument of type "object" cannot be assigned to parameter "artifact_renderable" of type "bool | None" in function "__init__"
+  L53 reportArgumentType: Argument of type "object" cannot be assigned to parameter "tokens_used" of type "int | None" in function "__init__"
+  L53 reportArgumentType: Argument of type "object" cannot be assigned to parameter "sandbox_minutes" of type "float | None" in function "__init__"
+  L136 reportArgumentType: Argument of type "dict[str, str]" cannot be assigned to parameter "input" of type "CaseInput" in function "__init__"
+  L137 reportArgumentType: Argument of type "dict[str, str | bool]" cannot be assigned to parameter "tags" of type "CaseTags" in function "__init__"
+  L138 reportArgumentType: Argument of type "dict[str, str | int]" cannot be assigned to parameter "expect_failure" of type "ExpectFailure | None" in function "__init__"
+=== tests\unit\test_m06_dispatcher_fanout_wiring.py (27)
+  L232 reportArgumentType: Argument of type "FakeModel" cannot be assigned to parameter "model" of type "ModelGateway" in function "__init__"
+  L286 reportArgumentType: Argument of type "FakeTaskStore" cannot be assigned to parameter "task_store" of type "TaskStorePort | None" in function "_make_dispatcher"
+  L287 reportAttributeAccessIssue: Cannot access attribute "process_one" for class "object"
+  L295 reportAttributeAccessIssue: Cannot access attribute "run_id" for class "object"
+  L296 reportAttributeAccessIssue: Cannot access attribute "session_id" for class "object"
+  L310 reportArgumentType: Argument of type "FakeTaskStore" cannot be assigned to parameter "task_store" of type "TaskStorePort | None" in function "_make_dispatcher"
+  L311 reportAttributeAccessIssue: Cannot access attribute "process_one" for class "object"
+  L312 reportAttributeAccessIssue: Cannot access attribute "process_one" for class "object"
+  L313 reportAttributeAccessIssue: Cannot access attribute "process_one" for class "object"
+  L331 reportArgumentType: Argument of type "FakeTaskStore" cannot be assigned to parameter "task_store" of type "TaskStorePort | None" in function "_make_dispatcher"
+  L334 reportAttributeAccessIssue: Cannot access attribute "process_one" for class "object"
+  L378 reportArgumentType: Argument of type "FakeTaskStore" cannot be assigned to parameter "task_store" of type "TaskStorePort | None" in function "_make_dispatcher"
+  L379 reportAttributeAccessIssue: Cannot access attribute "process_one" for class "object"
+  L393 reportArgumentType: Argument of type "FakeTaskStore" cannot be assigned to parameter "task_store" of type "TaskStorePort | None" in function "_make_dispatcher"
+  L394 reportAttributeAccessIssue: Cannot access attribute "process_one" for class "object"
+  L411 reportArgumentType: Argument of type "FakeTaskStore" cannot be assigned to parameter "task_store" of type "TaskStorePort | None" in function "_make_dispatcher"
+  L412 reportAttributeAccessIssue: Cannot access attribute "process_one" for class "object"
+  L427 reportArgumentType: Argument of type "FakeTaskStore" cannot be assigned to parameter "task_store" of type "TaskStorePort | None" in function "_make_dispatcher"
+  L428 reportAttributeAccessIssue: Cannot access attribute "process_one" for class "object"
+  L486 reportArgumentType: Argument of type "SimpleNamespace" cannot be assigned to parameter "deps" of type "Deps" in function "__init__"
+  L486 reportArgumentType: Argument of type "_Sessions" cannot be assigned to parameter "sessions" of type "SessionService" in function "__init__"
+  L487 reportArgumentType: Argument of type "_Store" cannot be assigned to parameter "task_store" of type "TaskStorePort | None" in function "__init__"
+  L487 reportArgumentType: Argument of type "object" cannot be assigned to parameter "seq_allocator" of type "SeqAllocator | None" in function "__init__"
+  L548 reportArgumentType: Argument of type "SimpleNamespace" cannot be assigned to parameter "deps" of type "Deps" in function "__init__"
+  L548 reportArgumentType: Argument of type "_Sessions" cannot be assigned to parameter "sessions" of type "SessionService" in function "__init__"
+  L549 reportArgumentType: Argument of type "_Store" cannot be assigned to parameter "task_store" of type "TaskStorePort | None" in function "__init__"
+  L549 reportArgumentType: Argument of type "_Alloc" cannot be assigned to parameter "seq_allocator" of type "SeqAllocator | None" in function "__init__"
+=== tests\unit\test_t5_context.py (14)
+  L88 reportSelfClsParameterName: Instance methods should take a "self" parameter
+  L92 reportArgumentType: Argument of type "_Sessions" cannot be assigned to parameter "sessions" of type "SessionService" in function "__init__"
+  L92 reportArgumentType: Argument of type "_Store" cannot be assigned to parameter "fact_summary_store" of type "FactSummaryStorePort | None" in function "__init__"
+  L183 reportIndexIssue: "__getitem__" method not defined on type "int"
+  L183 reportIndexIssue: "__getitem__" method not defined on type "float"
+  L183 reportArgumentType: Argument of type "Literal[0]" cannot be assigned to parameter "key" of type "str" in function "__getitem__"
+  L183 reportIndexIssue: "__getitem__" method not defined on type "Literal[True]"
+  L183 reportArgumentType: Argument of type "Literal['id']" cannot be assigned to parameter "key" of type "SupportsIndex | slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L183 reportOptionalSubscript: Object of type "None" is not subscriptable
+  L183 reportIndexIssue: "__getitem__" method not defined on type "bool"
+  L183 reportCallIssue: No overloads for "__getitem__" match the provided arguments
+  L183 reportArgumentType: Argument of type "Literal['id']" cannot be assigned to parameter "s" of type "slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+=== scripts\eval_parse.py (12)
+  L61 reportOptionalMemberAccess: "get" is not a known attribute of "None"
+  L61 reportAttributeAccessIssue: Cannot access attribute "get" for class "bool"
+  L61 reportAttributeAccessIssue: Cannot access attribute "get" for class "int"
+  L61 reportAttributeAccessIssue: Cannot access attribute "get" for class "float"
+  L61 reportAttributeAccessIssue: Cannot access attribute "get" for class "str"
+  L61 reportAttributeAccessIssue: Cannot access attribute "get" for class "list[JsonValue]"
+  L64 reportOptionalMemberAccess: "get" is not a known attribute of "None"
+  L64 reportAttributeAccessIssue: Cannot access attribute "get" for class "bool"
+  L64 reportAttributeAccessIssue: Cannot access attribute "get" for class "int"
+  L64 reportAttributeAccessIssue: Cannot access attribute "get" for class "float"
+  L64 reportAttributeAccessIssue: Cannot access attribute "get" for class "str"
+  L64 reportAttributeAccessIssue: Cannot access attribute "get" for class "list[JsonValue]"
+=== tests\integration\test_m18_trace_pg.py (12)
+  L137 reportIndexIssue: "__getitem__" method not defined on type "int"
+  L137 reportIndexIssue: "__getitem__" method not defined on type "float"
+  L137 reportArgumentType: Argument of type "Literal[0]" cannot be assigned to parameter "key" of type "str" in function "__getitem__"
+  L137 reportIndexIssue: "__getitem__" method not defined on type "Literal[True]"
+  L137 reportArgumentType: Argument of type "Literal['trace_id']" cannot be assigned to parameter "key" of type "SupportsIndex | slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L137 reportOptionalSubscript: Object of type "None" is not subscriptable
+  L137 reportIndexIssue: "__getitem__" method not defined on type "bool"
+  L137 reportCallIssue: No overloads for "__getitem__" match the provided arguments
+  L137 reportArgumentType: Argument of type "Literal['trace_id']" cannot be assigned to parameter "s" of type "slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L166 reportArgumentType: Argument of type "FakeModel" cannot be assigned to parameter "model" of type "ModelGateway" in function "__init__"
+=== tests\unit\test_retriever_recall_eval.py (12)
+  L43 reportArgumentType: Argument of type "set[str]" cannot be assigned to parameter "relevant" of type "Sequence[str] | frozenset[str]" in function "hit_at_k"
+  L44 reportArgumentType: Argument of type "set[str]" cannot be assigned to parameter "relevant" of type "Sequence[str] | frozenset[str]" in function "hit_at_k"
+  L45 reportArgumentType: Argument of type "set[str]" cannot be assigned to parameter "relevant" of type "Sequence[str] | frozenset[str]" in function "hit_at_k"
+  L46 reportArgumentType: Argument of type "set[str]" cannot be assigned to parameter "relevant" of type "Sequence[str] | frozenset[str]" in function "hit_at_k"
+  L52 reportArgumentType: Argument of type "set[str]" cannot be assigned to parameter "relevant" of type "Sequence[str] | frozenset[str]" in function "mrr"
+  L53 reportArgumentType: Argument of type "set[str]" cannot be assigned to parameter "relevant" of type "Sequence[str] | frozenset[str]" in function "mrr"
+  L54 reportArgumentType: Argument of type "set[str]" cannot be assigned to parameter "relevant" of type "Sequence[str] | frozenset[str]" in function "mrr"
+  L55 reportArgumentType: Argument of type "set[str]" cannot be assigned to parameter "relevant" of type "Sequence[str] | frozenset[str]" in function "mrr"
+  L65 reportArgumentType: Argument of type "set[str]" cannot be assigned to parameter "relevant" of type "Sequence[str] | frozenset[str]" in function "ndcg_at_k"
+  L66 reportArgumentType: Argument of type "set[str]" cannot be assigned to parameter "relevant" of type "Sequence[str] | frozenset[str]" in function "ndcg_at_k"
+  L67 reportArgumentType: Argument of type "set[str]" cannot be assigned to parameter "relevant" of type "Sequence[str] | frozenset[str]" in function "ndcg_at_k"
+  L216 reportArgumentType: Argument of type "_StubCorpusStore" cannot be assigned to parameter "corpus_store" of type "CorpusStorePort" in function "__init__"
+=== services\orchestrator\dispatcher.py (11)
+  L402 reportAttributeAccessIssue: Cannot access attribute "has_for_task" for class "object"
+  L431 reportCallIssue: No overloads for "update" match the provided arguments
+  L431 reportArgumentType: Argument of type "JsonValue" cannot be assigned to parameter "m" of type "Iterable[tuple[str, JsonValue]]" in function "update"
+  L432 reportOptionalMemberAccess: "get" is not a known attribute of "None"
+  L432 reportAttributeAccessIssue: Cannot access attribute "get" for class "bool"
+  L432 reportAttributeAccessIssue: Cannot access attribute "get" for class "int"
+  L432 reportAttributeAccessIssue: Cannot access attribute "get" for class "float"
+  L432 reportAttributeAccessIssue: Cannot access attribute "get" for class "str"
+  L432 reportAttributeAccessIssue: Cannot access attribute "get" for class "list[JsonValue]"
+  L434 reportArgumentType: Argument of type "JsonValue" cannot be assigned to parameter "target_payload" of type "JsonObject" in function "merge_brief_payload"
+  L440 reportAttributeAccessIssue: Cannot access attribute "append" for class "object"
+=== tests\integration\test_m06_wiring_pg.py (11)
+  L99 reportArgumentType: Argument of type "FakeModel" cannot be assigned to parameter "model" of type "ModelGateway" in function "__init__"
+  L153 reportArgumentType: Argument of type "FakeModel" cannot be assigned to parameter "model" of type "ModelGateway" in function "__init__"
+  L192 reportArgumentType: Argument of type "dict[str, str | list[str] | None]" cannot be assigned to parameter of type "TaskFields"
+  L258 reportArgumentType: Argument of type "FakeModel" cannot be assigned to parameter "model" of type "ModelGateway" in function "__init__"
+  L290 reportArgumentType: Argument of type "dict[str, str | list[str] | None]" cannot be assigned to parameter of type "TaskFields"
+  L307 reportArgumentType: Argument of type "dict[str, str | list[str]]" cannot be assigned to parameter of type "TaskFields"
+  L325 reportArgumentType: Argument of type "dict[str, str | list[str]]" cannot be assigned to parameter of type "TaskFields"
+  L356 reportArgumentType: Argument of type "dict[str, str | list[str] | None]" cannot be assigned to parameter of type "TaskFields"
+  L374 reportOptionalMemberAccess: "get" is not a known attribute of "None"
+  L374 reportOptionalSubscript: Object of type "None" is not subscriptable
+  L401 reportArgumentType: Argument of type "dict[str, str | list[str] | None]" cannot be assigned to parameter of type "TaskFields"
+=== tests\unit\test_adr030_function_calling.py (11)
+  L18 reportArgumentType: Argument of type "Literal['standard']" cannot be assigned to parameter "tier" of type "ModelTier" in function "__init__"
+  L65 reportOptionalSubscript: Object of type "None" is not subscriptable
+  L65 reportIndexIssue: "__getitem__" method not defined on type "bool"
+  L65 reportIndexIssue: "__getitem__" method not defined on type "int"
+  L65 reportIndexIssue: "__getitem__" method not defined on type "float"
+  L65 reportArgumentType: Argument of type "Literal['name']" cannot be assigned to parameter "key" of type "SupportsIndex | slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L65 reportCallIssue: No overloads for "__getitem__" match the provided arguments
+  L65 reportArgumentType: Argument of type "Literal['name']" cannot be assigned to parameter "s" of type "slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]" in function "__getitem__"
+  L167 reportArgumentType: Argument of type "Literal['cheap']" cannot be assigned to parameter "tier" of type "ModelTier" in function "__init__"
+  L179 reportArgumentType: Argument of type "Literal['cheap']" cannot be assigned to parameter "tier" of type "ModelTier" in function "__init__"
+  L197 reportArgumentType: Argument of type "dict[Unknown, Unknown]" cannot be assigned to parameter "tool_calls" of type "tuple[dict[Unknown, Unknown], ...]" in function "__init__"
+=== scripts\eval_trace.py (10)
+  L66 reportAttributeAccessIssue: Cannot access attribute "get" for class "int"
+  L66 reportAttributeAccessIssue: Cannot access attribute "get" for class "float"
+  L66 reportAttributeAccessIssue: Cannot access attribute "get" for class "str"
+  L66 reportAttributeAccessIssue: Cannot access attribute "get" for class "list[JsonValue]"
+  L66 reportAttributeAccessIssue: Cannot access attribute "get" for class "Literal[True]"
+  L73 reportAttributeAccessIssue: Cannot access attribute "get" for class "int"
+  L73 reportAttributeAccessIssue: Cannot access attribute "get" for class "float"
+  L73 reportAttributeAccessIssue: Cannot access attribute "get" for class "str"
+  L73 reportAttributeAccessIssue: Cannot access attribute "get" for class "list[JsonValue]"
+  L73 reportAttributeAccessIssue: Cannot access attribute "get" for class "Literal[True]"
+=== services\orchestrator\tasks\brief_store.py (8)
+  L96 reportAttributeAccessIssue: Cannot access attribute "id" for class "object"
+  L97 reportAttributeAccessIssue: Cannot access attribute "task_id" for class "object"
+  L98 reportAttributeAccessIssue: Cannot access attribute "session_id" for class "object"
+  L99 reportAttributeAccessIssue: Cannot access attribute "kind" for class "object"
+  L100 reportAttributeAccessIssue: Cannot access attribute "task_type" for class "object"
+  L101 reportAttributeAccessIssue: Cannot access attribute "parent_brief_id" for class "object"
+  L102 reportAttributeAccessIssue: Cannot access attribute "source_description" for class "object"
+  L103 reportAttributeAccessIssue: Cannot access attribute "payload" for class "object"
+=== tests\unit\test_m20_gateway_ports.py (6)
+  L33 reportArgumentType: Argument of type "str" cannot be assigned to parameter "tier" of type "ModelTier" in function "__init__"
+  L51 reportArgumentType: Argument of type "_FakeGateway" cannot be assigned to parameter "gateway" of type "ModelGateway" in function "__init__"
+  L52 reportArgumentType: Argument of type "_FakeGateway" cannot be assigned to parameter "gateway" of type "ModelGateway" in function "__init__"
+  L90 reportArgumentType: Argument of type "_FakeGateway" cannot be assigned to parameter "gateway" of type "ModelGateway" in function "__init__"
+  L98 reportArgumentType: Argument of type "_FakeGateway" cannot be assigned to parameter "gateway" of type "ModelGateway" in function "__init__"
+  L106 reportArgumentType: Argument of type "_FakeGateway" cannot be assigned to parameter "gateway" of type "ModelGateway" in function "__init__"
+=== services\control_plane\bundles\api.py (5)
+  L198 reportAttributeAccessIssue: Cannot access attribute "get" for class "int"
+  L198 reportAttributeAccessIssue: Cannot access attribute "get" for class "float"
+  L198 reportAttributeAccessIssue: Cannot access attribute "get" for class "str"
+  L198 reportAttributeAccessIssue: Cannot access attribute "get" for class "list[JsonValue]"
+  L198 reportAttributeAccessIssue: Cannot access attribute "get" for class "Literal[True]"
+=== tests\integration\test_m19_eval_pg.py (5)
+  L42 reportInvalidTypeForm: Return type of generator function must be compatible with "Generator[Any, Any, Any]"
+  L44 reportReturnType: Return type of generator function must be compatible with "Generator[None, Any, Any]"
+  L58 reportArgumentType: Argument of type "list[dict[str, dict[str, Unknown]]]" cannot be assigned to parameter "cases" of type "list[JsonObject]" in function "publish_dataset"
+  L61 reportArgumentType: Argument of type "JsonValue" cannot be assigned to parameter "x" of type "ConvertibleToInt" in function "__new__"
+=== services\guardrails\interpreter\gliner_backend.py (4)
+  L88 reportAttributeAccessIssue: Cannot access attribute "token_to_id" for class "object"
+  L89 reportAttributeAccessIssue: Cannot access attribute "token_to_id" for class "object"
+  L95 reportAttributeAccessIssue: Cannot access attribute "encode" for class "object"
+  L142 reportAttributeAccessIssue: Cannot access attribute "run" for class "object"
+=== tests\unit\test_t8_local_extractor.py (4)
+  L90 reportAttributeAccessIssue: Cannot assign to attribute "healthy" for class "object"
+  L90 reportOptionalMemberAccess: "healthy" is not a known attribute of "None"
+  L90 reportAttributeAccessIssue: Cannot assign to attribute "healthy" for class "GlinerBackend"
+  L118 reportAttributeAccessIssue: "util" is not a known attribute of module "importlib"
+=== packages\agent_core\model\provider.py (3)
+  L58 reportArgumentType: Argument of type "int | float | str | list[JsonValue] | dict[str, JsonValue] | Literal[True]" cannot be assigned to parameter "x" of type "ConvertibleToInt" in function "__new__"
+  L172 reportArgumentType: Argument of type "list[JsonObject]" cannot be assigned to parameter "value" of type "JsonValue" in function "__setitem__"
+=== services\deterministic\channel.py (3)
+  L136 reportGeneralTypeIssues: "object" is not iterable
+  L174 reportCallIssue: No overloads for "__init__" match the provided arguments
+  L174 reportArgumentType: Argument of type "object | type[DataclassInstance]" cannot be assigned to parameter "iterable" of type "Iterable[list[bytes]]" in function "__init__"
+=== services\eval_runner\protocols\scoring.py (3)
+  L78 reportArgumentType: Argument of type "int | None" cannot be assigned to parameter "tokens_used" of type "int" in function "__init__"
+  L79 reportArgumentType: Argument of type "float | None" cannot be assigned to parameter "sandbox_minutes" of type "float" in function "__init__"
+  L165 reportOptionalOperand: Operator ">" not supported for "None"
+=== services\guardrails\interpreter\cloud_fc.py (3)
+  L129 reportAttributeAccessIssue: Cannot access attribute "complete" for class "object"
+  L149 reportAttributeAccessIssue: Cannot access attribute "complete" for class "object"
+  L154 reportAttributeAccessIssue: Cannot access attribute "complete" for class "object"
+=== services\orchestrator\worker.py (3)
+  L411 reportArgumentType: Argument of type "ModelGateway | CachedModelGateway" cannot be assigned to parameter "gateway" of type "ModelGateway" in function "__init__"
+  L412 reportArgumentType: Argument of type "ModelGateway | CachedModelGateway" cannot be assigned to parameter "gateway" of type "ModelGateway" in function "__init__"
+  L486 reportArgumentType: Argument of type "ModelGateway | CachedModelGateway" cannot be assigned to parameter "gateway" of type "ModelGateway" in function "__init__"
+=== tests\integration\test_m04_dispatcher.py (3)
+  L153 reportArgumentType: Argument of type "FakeModel" cannot be assigned to parameter "model" of type "ModelGateway" in function "__init__"
+  L213 reportArgumentType: Argument of type "FakeModel" cannot be assigned to parameter "model" of type "ModelGateway" in function "__init__"
+  L266 reportArgumentType: Argument of type "FakeModel" cannot be assigned to parameter "model" of type "ModelGateway" in function "__init__"
+=== tests\unit\test_adr008_history.py (3)
+  L132 reportArgumentType: Argument of type "_Redis" cannot be assigned to parameter "client" of type "StreamWriter | None" in function "__init__"
+  L139 reportAttributeAccessIssue: Cannot access attribute "frames" for class "StreamWriter"
+  L139 reportOptionalMemberAccess: "frames" is not a known attribute of "None"
+=== tests\unit\test_m06_wiring.py (3)
+  L122 reportArgumentType: Argument of type "FakeModel" cannot be assigned to parameter "model" of type "ModelGateway" in function "__init__"
+  L219 reportArgumentType: Argument of type "FakeModel" cannot be assigned to parameter "model" of type "ModelGateway" in function "__init__"
+  L294 reportArgumentType: Argument of type "FakeModel" cannot be assigned to parameter "model" of type "ModelGateway" in function "__init__"
+=== tests\unit\test_m20_providers.py (3)
+  L83 reportArgumentType: Argument of type "Literal['standard']" cannot be assigned to parameter "tier" of type "ModelTier" in function "__init__"
+  L325 reportArgumentType: Argument of type "Literal['standard']" cannot be assigned to parameter "tier" of type "ModelTier" in function "__init__"
+  L338 reportArgumentType: Argument of type "Literal['standard']" cannot be assigned to parameter "tier" of type "ModelTier" in function "__init__"
+=== tests\unit\test_scenario_fixes_20261127.py (3)
+  L227 reportArgumentType: Argument of type "_Sessions" cannot be assigned to parameter "sessions" of type "SessionService" in function "__init__"
+  L238 reportAttributeAccessIssue: Cannot access attribute "args" for class "SessionService"
+  L239 reportAttributeAccessIssue: Cannot access attribute "args" for class "SessionService"
+=== tests\unit\test_seq_domain_uniqueness.py (3)
+  L198 reportArgumentType: Argument of type "ConcurrentEmitModel" cannot be assigned to parameter "model" of type "ModelGateway" in function "__init__"
+  L256 reportArgumentType: Argument of type "ConcurrentEmitModel" cannot be assigned to parameter "model" of type "ModelGateway" in function "__init__"
+  L283 reportArgumentType: Argument of type "ConcurrentEmitModel" cannot be assigned to parameter "model" of type "ModelGateway" in function "__init__"
+=== tests\unit\test_v3_deterministic_channel.py (3)
+  L388 reportArgumentType: Argument of type "(k: Unknown, n: Unknown, d: Unknown) -> str" cannot be assigned to parameter "derived_writer" of type "DerivedWriter | None" in function "register_capabilities"
+  L446 reportOptionalSubscript: Object of type "None" is not subscriptable
+  L472 reportArgumentType: Argument of type "(ref: Unknown) -> bytes" cannot be assigned to parameter "asset_reader" of type "AssetReader | None" in function "run_deterministic"
+=== scripts\run_scenarios.py (2)
+  L212 reportReturnType: Type "list[dict[Unknown, Unknown]]" is not assignable to return type "dict[Unknown, Unknown]"
+  L214 reportReturnType: Type "list[dict[str, str]]" is not assignable to return type "dict[Unknown, Unknown]"
+=== services\control_plane\api\server.py (2)
+  L705 reportAttributeAccessIssue: Cannot access attribute "span" for class "object"
+  L707 reportAttributeAccessIssue: Cannot access attribute "next" for class "object"
+=== services\orchestrator\deps.py (2)
+  L259 reportArgumentType: Argument of type "list[object] | None" cannot be assigned to parameter "tools" of type "list[JsonObject] | None" in function "complete"
+  L436 reportArgumentType: Argument of type "ProviderRegistryGateway | _EnvModelGateway" cannot be assigned to parameter "model" of type "ModelGateway" in function "__init__"
+=== tests\unit\test_breakpoint_fixes.py (2)
+  L48 reportArgumentType: Argument of type "(object: dict[str, str | list[str] | None], /) -> None" cannot be assigned to parameter "task_enqueuer" of type "((dict[str, str | list[str] | None]) -> str) | None" in function "__i
+  L66 reportArgumentType: Argument of type "(object: dict[str, str | list[str] | None], /) -> None" cannot be assigned to parameter "task_enqueuer" of type "((dict[str, str | list[str] | None]) -> str) | None" in function "__i
+=== tests\unit\test_t2_state_machine.py (2)
+  L108 reportArgumentType: Argument of type "_SessionStub" cannot be assigned to parameter "sessions" of type "SessionService" in function "__init__"
+  L126 reportArgumentType: Argument of type "_SessionStub" cannot be assigned to parameter "sessions" of type "SessionService" in function "__init__"
+=== tests\unit\test_v3_deterministic_wiring.py (2)
+  L63 reportArgumentType: Argument of type "FakeModel" cannot be assigned to parameter "model" of type "ModelGateway" in function "__init__"
+  L499 reportOptionalMemberAccess: "bundle_ref" is not a known attribute of "None"
+=== scripts\eval_target_locate.py (1)
+  L56 reportReturnType: Type "ChannelResult" is not assignable to return type "dict[Unknown, Unknown]"
+=== scripts\gen_scenario_assets.py (1)
+  L69 reportOptionalSubscript: Object of type "None" is not subscriptable
+=== services\control_plane\api\main.py (1)
+  L133 reportAssignmentType: Type "dict[str, str | list[str] | None]" is not assignable to declared type "TaskFields"
+=== services\control_plane\traces\span_sink.py (1)
+  L112 reportArgumentType: Argument of type "object" cannot be assigned to parameter "token" of type "Token[str | None]" in function "reset"
+=== services\orchestrator\model_cache.py (1)
+  L80 reportArgumentType: Argument of type "list[object] | None" cannot be assigned to parameter "tools" of type "list[JsonObject] | None" in function "complete"
+=== tests\integration\test_m04_crash_resume_pg.py (1)
+  L112 reportArgumentType: Argument of type "FakeModel" cannot be assigned to parameter "model" of type "ModelGateway" in function "__init__"
+=== tests\integration\test_m06_fanout_dispatcher_pg.py (1)
+  L88 reportArgumentType: Argument of type "FakeModel" cannot be assigned to parameter "model" of type "ModelGateway" in function "__init__"
+=== tests\integration\test_m20_provider_switch_pg.py (1)
+  L72 reportUnhashable: Set entry must be hashable
+=== tests\realmodel\assembly.py (1)
+  L218 reportArgumentType: Argument of type "object | None" cannot be assigned to parameter "deterministic_runner" of type "DeterministicRunnerFn | None" in function "__init__"
+=== tests\support\mock_llm_server.py (1)
+  L95 reportIncompatibleMethodOverride: Method "log_message" overrides class "BaseHTTPRequestHandler" in an incompatible manner
+=== tests\unit\test_adr021_llm_artifact_loop.py (1)
+  L126 reportArgumentType: Argument of type "FakeModel" cannot be assigned to parameter "model" of type "ModelGateway" in function "__init__"
+=== tests\unit\test_m05_vision_tools.py (1)
+  L92 reportArgumentType: Argument of type "MockGateway" cannot be assigned to parameter "gateway" of type "ModelGateway | None" in function "register_capabilities"
+=== tests\unit\test_m20_example_config.py (1)
+  L31 reportArgumentType: Argument of type "str" cannot be assigned to parameter "key" of type "Literal['cheap', 'standard', 'frontier']" in function "__getitem__"
+=== tests\unit\test_v3_child_clarification_state.py (1)
+  L99 reportArgumentType: Argument of type "FakeModel" cannot be assigned to parameter "model" of type "ModelGateway" in function "__init__"
+=== tests\unit\test_v3_dispatcher_events.py (1)
+  L27 reportArgumentType: Argument of type "FakeModel" cannot be assigned to parameter "model" of type "ModelGateway" in function "__init__"

@@ -349,6 +349,22 @@ def test_substitute_image_assets_rejects_malformed_tokens() -> None:
     assert out == tsx  # 名字含空格不匹配协议正则，原样保留
 
 
+# ---------- 5b. 视频片段占位符可信替换（ADR-033） ----------
+
+def test_substitute_video_assets_replaces_known_tokens() -> None:
+    """已知 {{VIDEO:}} → 片段 data URL；未知 → 移除；与 {{IMG:}} 互不干扰。"""
+    from services.orchestrator.llm_artifact import substitute_video_assets
+
+    tsx = ('<video src="{{VIDEO:clip}}" loop />'
+           '<img src="{{IMG:banner}}" />'
+           '<video src="{{VIDEO:missing}}" />')
+    out = substitute_video_assets(tsx, {"clip": "data:video/webm;base64,AAAA"})
+    assert 'data:video/webm;base64,AAAA' in out
+    assert "{{VIDEO:" not in out
+    assert "{{IMG:banner}}" in out  # 图片占位符不受视频替换影响
+    assert substitute_video_assets(tsx, None).count('src=""') == 2
+
+
 # ---------- ADR-024 N7：System 提示词风险规避强化（验收项） ----------
 
 def test_system_contract_carries_copyright_and_safety_clauses() -> None:

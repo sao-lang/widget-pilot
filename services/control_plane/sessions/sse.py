@@ -12,6 +12,7 @@ from typing import Protocol, TypedDict, runtime_checkable
 from redis.exceptions import TimeoutError as RedisTimeoutError
 
 from packages.agent_core.types import AgentEvent, JsonValue
+from services.control_plane.sessions.history import AgentEventHistoryPort
 
 
 class SSEEvent(TypedDict):
@@ -50,16 +51,20 @@ class RedisEventSource:
     Attributes:
         _window_of: (session_id, n) → AgentEvent 序列的生产回调。
         _window_n: 保留窗口大小（SSE_WINDOW_N）。
+        _history: ADR-031 可选 PG 历史端口；Stream window 空（TTL 过期/
+            显式清理）时从 PG 续传，避免 SSE 静默断档。
     """
 
     def __init__(
         self,
         window_of: Callable[[str, int], Sequence[AgentEvent]],
         window_n: int = 500,
+        history: AgentEventHistoryPort | None = None,
     ) -> None:
-        """注入事件窗口回调与保留窗口大小（SSE_WINDOW_N）。"""
+        """注入事件窗口回调、保留窗口大小与可选历史回退端口。"""
         self._window_of = window_of
         self._window_n = window_n
+        self._history = history
 
     def since(
         self, last_event_id: int, session_id: str | None = None
@@ -77,7 +82,10 @@ class RedisEventSource:
             return []  # 无 session 无法定位 Redis Stream key
         window = self._window_of(session_id, self._window_n)
         if not window:
-            return []
+            # ADR-031 遗留风险3：Stream key  TTL 过期/显式清理后窗口为空，
+            # 不能静默断档——有历史端口就从 PG 续传；查询上限外仍有更早
+            # 事件时补一帧 history_gap，语义与非空窗口的 gap 协议一致。
+            return self._since_history(last_event_id, session_id)
         # §10.2-2 gap 协议：客户端游标落在窗口之前（XTRIM 截断/长时间离线）→
         # 先发一帧 history_gap，前端收到后触发一次 history 全量拉取合并——
         # 静默丢事件变显式可恢复（不再无标记断档）。
@@ -103,6 +111,43 @@ class RedisEventSource:
                         "branchId": getattr(event, "branch_id", None),
                     }
                 )
+        return result
+
+    def _since_history(self, last_event_id: int, session_id: str) -> list[SSEEvent]:
+        """Stream 窗口为空时从 PG 历史续传（ADR-031 风险3 收口）。"""
+        if self._history is None:
+            return []
+        rows = self._history.query(session_id, None, self._window_n + 1)
+        # rows 按 seq DESC；取最新 N 条（与 Stream 窗口同口径），再反转为升序。
+        selected = rows[: self._window_n]
+        newer = [
+            r for r in selected if int(r.seq) > last_event_id
+        ]
+        newer.reverse()
+        if not newer and len(rows) <= self._window_n:
+            return []
+        result: list[SSEEvent] = []
+        if len(rows) > self._window_n:
+            # 查询上限之外还有未取回的事件：显式 gap，不静默丢帧。
+            gap_to = int(rows[self._window_n].seq)
+            if gap_to > last_event_id:
+                result.append(
+                    {
+                        "seq": gap_to,
+                        "kind": "history_gap",
+                        "payload": {"from": last_event_id, "to": gap_to},
+                        "branchId": None,
+                    }
+                )
+        for row in newer:
+            result.append(
+                {
+                    "seq": int(row.seq),
+                    "kind": str(row.kind),
+                    "payload": row.payload,
+                    "branchId": row.branch_id,
+                }
+            )
         return result
 
 

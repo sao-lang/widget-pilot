@@ -209,6 +209,10 @@ class KeyframesArgs(SourceArgs):
 class ClipArgs(SourceArgs):
     start_s: float = Field(ge=0.0)
     end_s: float = Field(gt=0.0)
+    # ADR-033：播放语义元数据（循环/次数限制）——工具只做区间截取，语义
+    # 原样透传进 extracted 随简报交主 LLM 落成 HTML 属性/JS 逻辑。
+    loop: bool = False
+    play_count: int = Field(ge=0, le=99, default=0)
 
 
 class FramesOcrArgs(SourceArgs):
@@ -693,7 +697,8 @@ def _register_media_capabilities(
         ),
         (
             "tool.video.clip", "按时间区间导出短片段", "args.video.clip", 140, ClipArgs,
-            _make_media_handler(reader, writer, clip_video, ("start_s", "end_s")),
+            _make_media_handler(reader, writer, clip_video,
+                                ("start_s", "end_s", "loop", "play_count")),
         ),
         (
             "tool.video.frames_ocr", "指定时刻/关键帧的文字提取", "args.video.frames_ocr", 130,

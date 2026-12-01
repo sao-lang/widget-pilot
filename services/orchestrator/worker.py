@@ -407,15 +407,22 @@ async def main() -> None:
 
     # P1：意图识别信息准备通道钩子（零云端 LLM）。缺依赖（PG）时 build 返回 None
     # → Dispatcher 未注入 → 走纯 run() 链路，fail-open 不阻断生产。
-    from services.orchestrator.deterministic_runner import build_deterministic_runner
-
     # ADR-032：解析管线追踪（COMPLEXITY_ROUTE/KEYWORD_PARSE/DB_ENRICH/CLARIFY/
     # LOCAL_PARSE/LOCAL_JUDGE/RETRY/MAIN_LLM_FALLBACK）与 DISPATCH 同域同构——
     # 复用 deps 注入的 tracer 与统一 seq 分配器。
+    # 对话取消执行器（2026-12-01 审计修复：cancel_target 反问后无消费方）——
+    # bundle 删除 + 任务行 CANCELLED；缺 JWT/S3 时 None → 通道诚实反问不假装。
+    from services.orchestrator.bundle_pipeline import build_cancel_executor
+    from services.orchestrator.deterministic_runner import build_deterministic_runner
+
+    _cancel_executor = build_cancel_executor(
+        dsn=dsn, redis_url=redis_url, jwt_secret=os.getenv("JWT_SECRET"),
+    )
     deterministic_runner = build_deterministic_runner(
         dsn=dsn,
         tracer=getattr(deps, "tracer", None),
         seq_allocator=getattr(deps, "seq_allocator", None),
+        cancel_executor=_cancel_executor,
     )
 
     # ADR-021：主 LLM 产物物化 sink（模型 DONE 信封 spec.tsx → 占位符替换 →

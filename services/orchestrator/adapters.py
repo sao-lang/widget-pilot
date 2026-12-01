@@ -49,6 +49,7 @@ class StreamWriter(Protocol):
 
     def xadd(self, key: str, fields: dict[str, str]) -> str: ...
     def xtrim(self, key: str, maxlen: int, approximate: bool) -> int: ...
+    def expire(self, key: str, ttl_seconds: int) -> bool: ...
     def xrevrange(self, key: str, count: int) -> Sequence[tuple[str, dict[str, str]]]: ...
     def xrange(self, key: str) -> Sequence[tuple[str, dict[str, str]]]: ...
     def scan_iter(self, match: str) -> Iterable[str]: ...
@@ -475,6 +476,7 @@ class RedisEventBus:
         event_decode: EventDecoder,
         history: AgentEventHistoryPort | None = None,
         client: StreamWriter | None = None,
+        ttl_seconds: int | None = None,
     ) -> None:
         """注入 Redis URL、保留窗口 N、事件解码器与可选历史双写端口。
 
@@ -485,11 +487,18 @@ class RedisEventBus:
             history: ADR-008 历史事件写入端口；注入时 emit 先写 PG 再 xadd（PG 失败上抛，
                 fail-closed）；None 为未启用历史形态（非内存桩、不伪造历史）。
             client: 可选 XADD/XTRIM 写入端口（测试注入替身；生产 None 时惰性从 redis_url 建）。
+            ttl_seconds: 事件 Stream key 闲置 TTL（ADR-031）；缺省从环境读，非正数 fail-fast。
         """
+        from services.orchestrator.tasks.events import load_event_key_ttl
+
+        ttl = load_event_key_ttl() if ttl_seconds is None else int(ttl_seconds)
+        if ttl <= 0:
+            raise RuntimeError(f"事件 Stream TTL 必须为正整数秒，实际 {ttl}")
         self._redis_url = redis_url
         self._window_n = window_n
         self._event_decode = event_decode
         self._history = history
+        self._ttl_seconds = ttl
         self._client: StreamWriter | None = client
 
     def _conn(self) -> StreamWriter:
@@ -503,7 +512,7 @@ class RedisEventBus:
         return f"{_KEY_CHECKPOINT}:events:{session_id}"
 
     def emit(self, event: AgentEvent) -> None:
-        """双写历史事件（PG，fail-closed）+ XADD 实时流 + XTRIM 窗口（ADR-008 §7A.3）。
+        """双写历史事件（PG，fail-closed）+ XADD 实时流 + XTRIM 窗口 + EXPIRE 回收（ADR-008 §7A.3 / ADR-031）。
 
         PG 写失败上抛且不写 Redis（fail-closed，不静默丢历史）。未注入 history 端口
         为「历史未启用」部署形态（非内存桩）。
@@ -547,6 +556,8 @@ class RedisEventBus:
             client.xadd(key, {"data": payload})
             # §10.2-4：XTRIM 改 approximate（每条 emit 精确 trim 是 O(窗口) 开销）
             client.xtrim(key, maxlen=self._window_n, approximate=True)
+            # ADR-031：Stream key 本身也要回收；活跃会话每次写刷新 TTL。
+            client.expire(key, self._ttl_seconds)
 
     def window(self, session_id: str, n: int) -> list[AgentEvent]:
         """返回该会话最近 n 条事件（XREVRANGE 取尾部）。"""

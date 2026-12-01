@@ -41,7 +41,7 @@ from services.control_plane.turns.pg_branch import PgBranchAudit, PgBranchStore
 from services.orchestrator.adapters import RedisEventBus, make_event_decoder
 from services.orchestrator.dispatcher import TASK_QUEUE_KEY, RedisTaskQueue
 from services.orchestrator.memory.pg_stores import PgPreferenceStore, PgProcedureStore
-from services.orchestrator.tasks.events import RedisSeqAllocator
+from services.orchestrator.tasks.events import HistorySeqWatermark, RedisSeqAllocator
 from services.orchestrator.tasks.pg_stores import PgGenerationTaskStore, PgTaskTurnStore
 
 # 环境变量名（结构性字面量集中一处）
@@ -72,7 +72,8 @@ def create_prod_app() -> FastAPI:
     bus = RedisEventBus(
         redis_url, SSE_WINDOW_N, make_event_decoder(), history=event_history
     )
-    event_source = RedisEventSource(bus.window, SSE_WINDOW_N)
+    # ADR-031：Stream key TTL 过期/显式清理后窗口为空时，从 PG 历史续传 SSE。
+    event_source = RedisEventSource(bus.window, SSE_WINDOW_N, history=event_history)
     event_tail = RedisEventTail(cast(StreamReader, _redis.from_url(redis_url)))
     user_store = PgUserStore(dsn)
     session_store = PgSessionStore(dsn)
@@ -82,7 +83,7 @@ def create_prod_app() -> FastAPI:
         attachments=PgAttachmentStore(dsn),
         tenant=SessionTenantGuard(session_store),
         processor=RealProcessor(),
-        event_sink=RedisEventSink(bus, redis_url),  # A8：事件跨 worker 可达 SSE
+        event_sink=RedisEventSink(bus, redis_url, dsn=dsn),  # A8：事件跨 worker 可达 SSE
     )
     task_queue = RedisTaskQueue(redis_url, TASK_QUEUE_KEY)
     audit = PgAuditLedger(dsn)  # A18：审计落 PG，跨实例可重放（B2 生产接线）
@@ -105,7 +106,10 @@ def create_prod_app() -> FastAPI:
     bundle_service = BundleService(
         store=PgBundleStore(dsn),
         audit=audit,
-        events=M04ArtifactSink(bus, RedisSeqAllocator(redis_url)),
+        events=M04ArtifactSink(
+            bus,
+            RedisSeqAllocator(redis_url, watermark=HistorySeqWatermark(event_history)),
+        ),
         corpus=make_m10_corpus_link(retrieval_service, audit),
         preference_revocation=pref_store,
         adoption=M07ArtifactAdoption(pref_store, PgProcedureStore(dsn)),
@@ -125,7 +129,7 @@ def create_prod_app() -> FastAPI:
 
     real_validator = build_validator(
         attachment_store.get, redis_url, dsn=dsn, preferred_grids_get=_preferred_grids,
-        history=PgEventHistoryStore(dsn),  # guard/routing 事件双写历史（trace 全链路）
+        history=event_history,  # guard/routing 事件双写历史（trace 全链路）
     )
 
     def edit_validator(description: str, session_id: str, user_id: str) -> bool:
@@ -176,7 +180,9 @@ def create_prod_app() -> FastAPI:
         # ADR-028 目标11：HTTP_ENTRY 根 span（trace 树根）+ 与 worker 事件同域
         # 的 seq 分配器；缺依赖时 server 内部诚实降级不落 span。
         trace_sink=PgSpanTracer(dsn),
-        entry_seq_allocator=RedisSeqAllocator(redis_url),
+        entry_seq_allocator=RedisSeqAllocator(
+            redis_url, watermark=HistorySeqWatermark(event_history)
+        ),
     )
     health = create_health_app("control-plane", 8000)
 

@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     from services.control_plane.bundles.service import BundleService
     from services.sandbox_runner.ports import DockerCliRunner, S3EvidenceStore
 
-__all__ = ["BundlePipeline", "build_bundle_pipeline"]
+__all__ = ["BundlePipeline", "build_bundle_pipeline", "build_cancel_executor"]
 
 logger = logging.getLogger(__name__)
 
@@ -61,7 +61,10 @@ def build_bundle_pipeline(
             PgPreferenceStore,
             PgProcedureStore,
         )
-        from services.orchestrator.tasks.events import RedisSeqAllocator
+        from services.orchestrator.tasks.events import (
+            HistorySeqWatermark,
+            RedisSeqAllocator,
+        )
         from services.sandbox_runner.ports import DockerCliRunner, S3EvidenceStore
     except ImportError as exc:  # 依赖模块缺失 → 不启用
         logger.warning("成包管线未启用：依赖模块缺失 %s", exc)
@@ -79,15 +82,19 @@ def build_bundle_pipeline(
     from services.control_plane.sessions.pg_history import PgEventHistoryStore
     from services.orchestrator.deps import _DEFAULT_SSE_WINDOW
 
+    history_store = PgEventHistoryStore(dsn)
     bus = RedisEventBus(
         redis_url, _DEFAULT_SSE_WINDOW, make_event_decoder(),
-        history=PgEventHistoryStore(dsn),
+        history=history_store,
     )
     audit = PgAuditLedger(dsn)
     bundle_service = BundleService(
         store=PgBundleStore(dsn),
         audit=audit,
-        events=M04ArtifactSink(bus, RedisSeqAllocator(redis_url)),
+        events=M04ArtifactSink(
+            bus,
+            RedisSeqAllocator(redis_url, watermark=HistorySeqWatermark(history_store)),
+        ),
         corpus=AuditBackedCorpusLink(audit),
         preference_revocation=PgPreferenceStore(dsn),
         adoption=M07ArtifactAdoption(PgPreferenceStore(dsn), PgProcedureStore(dsn)),
@@ -98,3 +105,32 @@ def build_bundle_pipeline(
         evidence_store=evidence,
         docker_runner=DockerCliRunner(),
     )
+
+
+def build_cancel_executor(*, dsn: str, redis_url: str, jwt_secret: str | None):
+    """对话取消执行器（2026-12-01 审计修复：cancel_target 反问后无消费方）。
+
+    返回 ``cancel(bundle_id, user_id, session_id) -> JsonObject``：签发删除
+    二次确认 token（HMAC，与 REST 同口径——对话内的明确取消语义即用户确认）
+    → BundleService.delete（状态机 + 审计 + 采纳撤销联动）→ 任务行 CANCELLED。
+    依赖不全返回 None（fail-open，调用方诚实降级为反问）。
+    """
+    pipeline = build_bundle_pipeline(dsn=dsn, redis_url=redis_url, jwt_secret=jwt_secret)
+    if pipeline is None:
+        return None
+    from packages.agent_core.types import JsonObject
+    from services.orchestrator.tasks.pg_stores import PgGenerationTaskStore
+
+    tasks = PgGenerationTaskStore(dsn)
+
+    def cancel(bundle_id: str, user_id: str, session_id: str) -> JsonObject:
+        token, _ = pipeline.bundle_service.issue_delete_confirm(bundle_id, user_id)
+        out = pipeline.bundle_service.delete(bundle_id, user_id, token)
+        # 任务行补一条 CANCELLED（bundle 删除不可逆；任务面板/续做定位同步收口）。
+        for row in tasks.list_by_session(session_id):
+            if str(getattr(row, "current_bundle_ref", "") or "") == bundle_id:
+                tasks.update_state(str(getattr(row, "id", "")), "CANCELLED",
+                                   reason_code="USER_CANCELLED")
+        return out
+
+    return cancel

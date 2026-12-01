@@ -24,11 +24,6 @@ def build_e2e() -> dict:
     from services.control_plane.sessions.pg_history import PgEventHistoryStore
     from services.control_plane.sessions.pg_stores import PgSessionStore
     from services.control_plane.sessions.service import SessionService
-    from services.guardrails.gateway_ports import (
-        GatewayEmbedder,
-        GatewayIntentClassifier,
-        GatewayIntentGateway,
-    )
     from services.orchestrator.cost.meter_adapter import accrue
     from services.orchestrator.cost.occurrence import PgGenerationOccurrenceStore
     from services.orchestrator.cost.pg_ledger import PgCostLedger
@@ -72,16 +67,6 @@ def build_e2e() -> dict:
     preference_port = PreferenceInjectionAdapter(preference_store)
     procedure_port = ProcedureHintAdapter(procedure_store)
     attachment_insight_port = StoreInsightPort(attachment_store, S3ObjectStore())
-    embedding_cfg = None
-    try:
-        from packages.agent_core.model.providers.config import (
-            active_embedding,
-            load_config,
-        )
-
-        embedding_cfg = active_embedding(load_config(os.environ["WIDGETPILOT_MODEL_PROVIDERS"]))
-    except Exception:  # noqa: BLE001 - embedding 未配置走 BM25 降级
-        embedding_cfg = None
     retrieval_service = RetrievalService(
         PgCorpusStore(PG_DSN), PgAuditLedger(PG_DSN), S3CorpusObjectStore(),
         vector_available=False,  # O8：向量消费点未接线，诚实降级
@@ -155,9 +140,6 @@ def build_e2e() -> dict:
         attachment_store.get, REDIS_URL, dsn=PG_DSN,
         history=PgEventHistoryStore(PG_DSN),
         preferred_grids_get=_preferred_grids_get,
-        embedder=GatewayEmbedder(embedding_cfg) if embedding_cfg is not None else None,
-        classifier=GatewayIntentClassifier(deps.model),
-        gateway=GatewayIntentGateway(deps.model),
         # role 纠偏端口（2026-11-27 S01-S09 根因修复）：消息描述重解析命中后
         # 回写 role 并补产 insight，与 worker.py 生产装配同口径。
         role_patch_port=_build_attachment_service().patch_roles,
@@ -192,8 +174,14 @@ def build_e2e() -> dict:
             return None
 
     # ADR-028 目标9：gateway 注入启用云端 FC 兜底第三层（与 worker 同款）。
+    # 2026-12-01 审计修复：对话取消执行器同款接线（缺 JWT → None，诚实降级）。
+    from services.orchestrator.bundle_pipeline import build_cancel_executor
+
     _prepared_runner = build_deterministic_runner(
         dsn=PG_DSN, gateway=getattr(deps, "model_gateway", None),
+        cancel_executor=build_cancel_executor(
+            dsn=PG_DSN, redis_url=REDIS_URL, jwt_secret=os.getenv("JWT_SECRET"),
+        ),
     )
 
     # ADR-021：与 worker.py 同款 LLM 兜底产物物化 sink——E2E 必须走生产闭环，

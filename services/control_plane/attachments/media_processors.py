@@ -287,8 +287,15 @@ def keyframes(
     )
 
 
-def clip_video(data: bytes, start_s: float, end_s: float) -> MediaResult:
-    """按时间区间导出短片段（先 stream copy，失败再重编码）。"""
+def clip_video(
+    data: bytes, start_s: float, end_s: float,
+    loop: bool = False, play_count: int = 0,
+) -> MediaResult:
+    """按时间区间导出短片段（先 stream copy，失败再重编码）。
+
+    ADR-033：loop/play_count 是播放语义元数据（不参与截取计算），随
+    extracted 原样透传——简报据此把「循环/最多播 N 次」落给主 LLM。
+    """
     if start_s < 0 or end_s <= start_s:
         raise ValueError("INPUT_INVALID: require 0 <= start_s < end_s")
     if end_s - start_s > MAX_CLIP_S:
@@ -310,7 +317,10 @@ def clip_video(data: bytes, start_s: float, end_s: float) -> MediaResult:
         payload = out.read_bytes()
     return MediaResult(
         "VideoClipProcessor",
-        cast(JsonObject, {"start_s": start_s, "end_s": end_s, "size_bytes": len(payload)}),
+        cast(JsonObject, {
+            "start_s": start_s, "end_s": end_s, "size_bytes": len(payload),
+            "loop": loop, "play_count": play_count,
+        }),
         derived=(DerivedBytes(name="clip.webm", data=payload, mime="video/webm"),),
     )
 

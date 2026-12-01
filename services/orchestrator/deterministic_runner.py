@@ -62,6 +62,7 @@ def build_deterministic_runner(
     dsn: str,
     tracer: Tracer | None = None,
     seq_allocator=None,
+    cancel_executor=None,
 ) -> object | None:
     """装配真实信息准备 runner；依赖不全返回 None（fail-open 到纯 LLM，非造假）。
 
@@ -115,6 +116,9 @@ def build_deterministic_runner(
                 clarification_answer=inp.clarification_answer or "",
                 slm=slm,
                 trace_span=trace_span,
+                # 2026-12-01 审计修复：对话取消闭环——唯一目标经执行器真取消
+                # （bundle 删除 + 任务行 CANCELLED）；未注入 → 诚实反问不假装。
+                cancel_executor=cancel_executor,
             )
         )
 

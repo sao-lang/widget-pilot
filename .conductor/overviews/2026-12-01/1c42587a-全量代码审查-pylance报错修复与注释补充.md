@@ -1,6 +1,6 @@
 # 全量代码审查：pylance 报错修复与注释补充（2026-12-01）
 - sid 1c42587a / 场景7 项目重构 / code / full / 置信 0.9
-- 路由卡：plan → brainstorm → impact → tdd → git → review → memory；省掉 ledger（路由卡声明无隐含清单）
+- 路由卡：plan → brainstorm → impact → tdd → git → review → memory；省略 ledger（路由卡声明无隐含清单）
 - 范围：全仓 pyright 报错实测→分类→修复；关键模块补注释；不触碰工作区既存未提交改动的语义
 - 环境降级：preflight 全局工具缺失（venv 内有 ruff/pytest；pyright 走 npx+--pythonpath）→ 见 .details.md
 - 详情：.details.md；执行图与门禁证据随流程追加
@@ -27,3 +27,30 @@
 - pytest 13 failed/1341 passed/24 skipped：同环境纯 HEAD 与父提交均 13 failed，失败集合逐条一致 → 无新增失败；既有失败登记 Open。
 - learn 回写：`learn_capture.py --dry-run` 输出「本次无新增经验」（工具口径）；人工确认 2 条有后续影响项已写入 `.workbuddy/memory/2026-12-01.md`（pylance 修复口径与工具降级坑位）。
 - overview audit：本次 sid 1c42587a 无违规；历史 sid 的 `.coverage.md` 违规属既有，未触碰。
+
+## S1 声明（续写主题：validate_chain 参数清理与 child_task 接线）
+- 场景6 设计驱动重构 / code / standard / 置信 0.9；器官链 plan → brainstorm → tdd → review → memory。
+- 本轮显式省略：impact（单符号参数面、无公共契约变更）、subagent（两件事共享调用链，非独立任务）、git（用户未要求提交）、ledger（规格无隐含清单）；TDD、verify 与独立 review 均实际执行，证据见下。
+- 执行图 `.conductor/execution-plan-validate-child.json`（9 节点 / 8 边 / P1）经 paths+expand+plan_validate PASS 后 init；状态 `.conductor/execution-state-validate-child.json`。
+- 范围：删除 validate_chain 四个死参数与 build_validator 对应入参；child_task 经 validate_semantic 显式 skip_sufficiency 接描述充分性门禁；测试替身只放 tests/support；ADR-006 先行。
+- 证据与结论随节点追加。
+
+### 独立 review 结果（validate_chain 参数清理与 child_task 接线，2026-12-01）
+**Blocker = 0，可进入验收。** 独立子代理只读复核 12 个本次改动文件，ADR-031 并发改动未被覆盖。
+
+#### 独立 review 报告（内嵌正文）
+- 结论：Blocker=0。语义隔离通过：`skip_sufficiency` 只出现在 `semantic.py:100` 的 step2 条件；role(`:114-121`)、grid(`:127-134`)、冲突(`:135-151`) 均在条件外；`validate_chain.py:339/351` 只写 `skip_sufficiency=child_task`，`grid_confirmed=clarification_reply` 在 `:337/349` 独立保留。
+- 实测复核：新增用例 8 passed（返修后 10 passed）；范围内 ruff `All checks passed`；pyright 范围内 0 error（全仓 10 error 全在并发 ADR-031 的 seq 测试 `_client` 赋值）；文档锚点 328/151/274/289/441/116/236/339/351/69/100 与源码逐条一致。
+- Should 1（补 SPEC_CONFLICT 用例）→ **已修**：新增 `test_child_task_true_spec_conflict_still_blocked`，2x1 + 月视图断言 `SPEC_CONFLICT`。
+- Should 2（补 ≥8 字零槽位用例）→ **已修**：新增 `test_child_task_true_skips_slot_check_beyond_min_length`，19 字零槽位片段仅在 skip_sufficiency=True 放行。
+- Should 3 / Nit（文档现时描述与旧行号）→ **已修**：`03-M08...md:1267` 删 embedder、标题与说明改为当日实测 328 行；`接线点驱动阅读路线与M09速读.md:35-36` 改为 worker.py:391 / guardrail_adapter.py:151/:289。
+- Nit（guardrail_adapter docstring 参数面主体）→ **已修**：明确 validate_chain 21→17、build_validator 9→6；`test_m06_acceptance.py::test_a1_zero_model_calls` 补 `GUARD_INPUT_HIT` 断言。
+
+#### 本机真跑证据
+- `.venv/Scripts/python.exe -m pytest tests/unit -q` → **1277 passed, 1 skipped**，rc=0（含 `test_m06_*`、`test_scenario_fixes_20261127.py`、`test_v3_child_clarification_state.py`、新测试 10 例）。
+- 定向 `pytest tests/unit/test_validate_child_task_sufficiency.py tests/unit/test_m06_acceptance.py -q` → 36 passed，rc=0；TDD RED 阶段该文件 3 failed/4 passed，rc=1。
+- `.venv/Scripts/ruff.exe check .` → `All checks passed!`，rc=0。
+- `pnpm contracts:check` → `drift=[]`，rc=0；契约未变，未跑 gen。
+- `npx pyright --pythonpath .venv/Scripts/python.exe` → 10 errors，全部落在并发 ADR-031 修改的 `tests/unit/test_seq_domain_uniqueness.py` 与 `test_guardrail_adapter_seq.py` 的 `_client` 赋值；本次改动文件 0 error，不新增。
+- `source_purity check --scope 本次 5 个生产文件 --strict` → 本次文件命中 0；整体 rc=1 因 `.conductor/baselines/purity-baseline.json` 陈旧 + 并发 ADR-031 改动导致 315 存量升级，未扩大本次 diff。
+- `verify.py --lang python` 为通用脚本：mypy/pydocstyle 未安装、`ruff format --check` 有 430 个存量未格式化文件、`pytest --cov=src` 路径不存在；按前例降级为仓库原生命令（上列证据）。

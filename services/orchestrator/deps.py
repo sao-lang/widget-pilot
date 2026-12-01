@@ -363,14 +363,21 @@ def build_deps(
     # main.py:70-73 同一装配形态：注入真 PG store，emit 先写 PG 再 xadd（fail-closed）。
     from services.control_plane.sessions.pg_history import PgEventHistoryStore
 
+    history_store = PgEventHistoryStore(dsn)
     bus = RedisEventBus(
-        redis_url, window, make_event_decoder(), history=PgEventHistoryStore(dsn)
+        redis_url, window, make_event_decoder(), history=history_store
     )
     checkpoint_store = build_checkpoint_store(dsn, redis_url)
-    # 统一 seq 域（2026-11-27）：run 内核与护栏桥接/扇出共用同一 Redis 计数器
-    from services.orchestrator.tasks.events import RedisSeqAllocator as _Alloc
+    # 统一 seq 域（2026-11-27）+ 水位自愈（ADR-031）：run 内核与护栏桥接/扇出
+    # 共用同一 Redis 计数器；计数器丢失时从 PG 历史恢复水位，seq 不回退。
+    from services.orchestrator.tasks.events import (
+        HistorySeqWatermark,
+    )
+    from services.orchestrator.tasks.events import (
+        RedisSeqAllocator as _Alloc,
+    )
 
-    seq_allocator = _Alloc(redis_url)
+    seq_allocator = _Alloc(redis_url, watermark=HistorySeqWatermark(history_store))
     # M20 分档网关（2026-11-26）：优先 model_providers.yaml（resolve(tier) →
     # fallback 链）；未配置回落 env 三件套单 provider 兼容入口；两者皆无 fail-fast。
     # notice_sink 生产绑定（2026-11-29 缺口收口）：降级 notice 经会话事件通道

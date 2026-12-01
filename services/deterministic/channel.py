@@ -34,6 +34,7 @@ from services.guardrails.interpreter.types import InterpretResult
 __all__ = [
     "ChannelResult",
     "collect_image_assets",
+    "collect_video_assets",
     "render_interp_context",
     "run_deterministic",
 ]
@@ -49,6 +50,10 @@ _MAX_TARGET_TSX_CHARS = 10000
 MAX_IMAGE_ASSETS = 4
 _MAX_INLINE_IMAGE_BYTES = 64 * 1024
 _IMAGE_SUFFIX_MIME = {".webp": "webp", ".png": "png", ".jpg": "jpeg", ".jpeg": "jpeg"}
+# ADR-033：视频片段素材（沙箱无网络，data URL 同样是片段出沙箱的唯一形态）。
+MAX_VIDEO_ASSETS = 2
+_MAX_INLINE_VIDEO_BYTES = 2 * 1024 * 1024
+_VIDEO_SUFFIX_MIME = {".webm": "webm", ".mp4": "mp4"}
 _SAFE_ASSET_NAME = re.compile(r"[^A-Za-z0-9_.-]+")
 
 
@@ -275,6 +280,15 @@ def _image_mime(data: bytes) -> str:
     return ""
 
 
+def _video_mime(data: bytes) -> str:
+    """视频 MIME 按 magic bytes 判（webm=EBML 头；mp4=ftyp box），不匹配空串。"""
+    if data.startswith(b"\x1a\x45\xdf\xa3"):
+        return "webm"
+    if len(data) > 8 and data[4:8] == b"ftyp":
+        return "mp4"
+    return ""
+
+
 def _read_image(reader: AssetReader | None, ref: str) -> str | None:
     """ref → data URL；超大/非图片/读失败一律 None（诚实降级，不阻断）。"""
     if reader is None or not isinstance(ref, str) or "#sha256:" not in ref:
@@ -292,6 +306,29 @@ def _read_image(reader: AssetReader | None, ref: str) -> str | None:
     if not mime:
         return None
     return f"data:image/{mime};base64," + base64.b64encode(data).decode()
+
+
+def _read_video(reader: AssetReader | None, ref: str) -> str | None:
+    """ref → 视频片段 data URL；超大/非视频/读失败一律 None（诚实降级）。
+
+    ADR-033：片段字节内联进 TSX（data URL）是沙箱 --network none 下视频
+    可播放的唯一形态；2MB 封顶防简报/源码爆炸。
+    """
+    if reader is None or not isinstance(ref, str) or "#sha256:" not in ref:
+        return None
+    try:
+        raw = reader.get(ref)
+    except Exception:  # noqa: BLE001 - 素材读失败降级纯文本，不阻断生成
+        return None
+    if not isinstance(raw, (bytes, bytearray, memoryview)):
+        return None
+    data = bytes(raw)
+    if not data or len(data) > _MAX_INLINE_VIDEO_BYTES:
+        return None
+    mime = _video_mime(data)
+    if not mime:
+        return None
+    return f"data:video/{mime};base64," + base64.b64encode(data).decode()
 
 
 def collect_image_assets(
@@ -331,6 +368,35 @@ def collect_image_assets(
             if url is None:
                 continue
             assets[_safe_name(f"{key}-derived")] = url
+    return assets
+
+
+def collect_video_assets(
+    derived_refs: object,
+    reader: AssetReader | None,
+) -> dict[str, str]:
+    """视频片段派生 ref → {素材名: data URL}（{{VIDEO:}} 占位符替换的单一事实源）。
+
+    ADR-033：只收**派生片段**（tool.video.clip 产出的 webm/mp4，1-2 秒级，
+    2MB 封顶）——原始上传视频（≤10MB）不内联。素材名取 ref key 去扩展名
+    （clip.webm → clip）。读失败/非视频/超尺寸跳过，诚实降级不阻断。
+    """
+    assets: dict[str, str] = {}
+    if not isinstance(derived_refs, dict):
+        return assets
+    for key, ref in derived_refs.items():
+        if len(assets) >= MAX_VIDEO_ASSETS:
+            break
+        if not isinstance(ref, str):
+            continue
+        key_l = ref.partition("#sha256:")[0].lower()
+        if not any(key_l.endswith(suf) for suf in _VIDEO_SUFFIX_MIME):
+            continue
+        url = _read_video(reader, ref)
+        if url is None:
+            continue
+        stem = key.rsplit(".", 1)[0] if "." in key else key
+        assets[_safe_name(stem) or "clip"] = url
     return assets
 
 
@@ -632,6 +698,16 @@ def render_interp_context(ctx: JsonObject) -> str:
                     "系统物化时替换为真实图片（禁止自己编造 data URL）"
                 )
 
+    # ADR-033：视频片段素材指引（{{VIDEO:}} 占位符协议，与 {{IMG:}} 同构）。
+    video_assets = ctx.get("video_assets")
+    if isinstance(video_assets, dict) and video_assets:
+        names = ", ".join(f"{{{{VIDEO:{name}}}}}" for name in video_assets)
+        lines.append(
+            f"视频片段素材已就绪：占位符 {names}——原样写进 <video> 的 src，"
+            "系统物化时替换为真实片段（禁止自己编造 data URL）；"
+            "循环播放用 loop 属性、次数限制用 JS 计数实现，语义按用户原话执行"
+        )
+
     hints = ctx.get("capabilities_hint")
     if isinstance(hints, list) and hints:
         lines.append(
@@ -734,6 +810,7 @@ def run_deterministic(
     clarification_answer: str = "",
     slm=None,
     trace_span: SpanFactory | None = None,
+    cancel_executor: Callable[[str, str, str], object] | None = None,
 ) -> ChannelResult:
     """一条描述 → 一个通道结果 dict；不调云端解析（llm_fallback 只准备信息）。"""
     span = trace_span if trace_span is not None else _NullSpanFactory()
@@ -798,11 +875,61 @@ def run_deterministic(
 
     fill = result.instances[0] if result.instances else None
 
-    # 取消意图：真取消——不生成、不重成包，直接返回取消反问（零模型）。
+    # 取消意图：真取消闭环（2026-12-01 审计修复：此前只反问不执行，全库无
+    # 消费方）。唯一目标 → 经 cancel_executor 执行（bundle 删除 + 任务行
+    # CANCELLED）后落 "cancelled" 分支交确定性终态；歧义 → cancel 反问带
+    # target_choices（修复"cancel 反问不带精准信息"违反点）；无候选/执行器
+    # 未装配 → 诚实反问，绝不假装已取消。
     if fill is not None and fill.intent_id == "WIDGET_CANCEL":
-        base.update(branch="clarification", question_kind="cancel",
-                    missing_slots=["cancel_target"])
-        return _clarify()
+        bundles = (
+            _db_bundles(target_store, user_id, session_id, span)
+            if target_store is not None else []
+        )
+        if not bundles or cancel_executor is None:
+            base.update(branch="clarification", question_kind="cancel",
+                        missing_slots=["cancel_target"],
+                        target_choices=None)
+            return _clarify()
+        from services.control_plane.bundles.registry import (
+            ambiguous_choices,
+            resolve_target,
+        )
+        from services.control_plane.bundles.target_hint import parse_target_hint
+
+        hint = parse_target_hint(description)
+        method = str(hint.pop("method", "last"))
+        target = resolve_target(bundles, method, **hint)  # type: ignore[arg-type]
+        if isinstance(target, dict) and "choices" in target:
+            base.update(branch="clarification", question_kind="cancel",
+                        missing_slots=["cancel_target"],
+                        target_choices=cast(list[JsonObject], target["choices"]))
+            return _clarify()
+        if not isinstance(target, dict):
+            # hint 指向不存在目标/多目标范围词 → 反问带全部候选
+            base.update(branch="clarification", question_kind="cancel",
+                        missing_slots=["cancel_target"],
+                        target_choices=ambiguous_choices(bundles))
+            return _clarify()
+        bundle_id = str(target.get("bundle_id", ""))
+        try:
+            with span("CANCEL_EXECUTE", session_id, bundle_id=bundle_id):
+                cancel_executor(bundle_id, user_id, session_id)
+        except Exception as exc:  # noqa: BLE001 - 取消执行失败如实上抛语义
+            base.update(branch="clarification", question_kind="cancel",
+                        missing_slots=["cancel_target"],
+                        reason=f"CANCEL_EXECUTE_FAILED:{type(exc).__name__}")
+            return _clarify()
+        base.update(
+            branch="cancelled",
+            interp_context={
+                "task_type": "cancel",
+                "description": description,
+                "target": target,
+                "intent_ir": base["intent_ir"],
+                "parse_route": base["parse_route"],
+            },
+        )
+        return base
 
     # 修改/继续意图：先定位会话内目标 widget（不定位就等于改错对象）。
     # DB_ENRICH：目标定位的 DB 取数（bundle 列表/任务行）统一落 span。
@@ -923,6 +1050,9 @@ def run_deterministic(
         chain_map = merged_slots.get("chain_by_attachment")
         chain_map = chain_map if isinstance(chain_map, dict) else {}
         image_assets = collect_image_assets(attachments, derived_refs, asset_reader)
+        # ADR-033：视频片段素材（tool.video.clip 派生件）——{{VIDEO:}} 占位符
+        # 替换的单一事实源；原始视频不内联，只有截取片段进素材表。
+        video_assets = collect_video_assets(derived_refs, asset_reader)
         # 修改场景：目标控件旧版源码里还原出的图片素材并入素材表——旧版
         # TSX 里的 {{IMG:restore-N}} 占位符物化时才能被确定性替换回像素。
         if target_summary is not None:
@@ -1008,6 +1138,7 @@ def run_deterministic(
             "requirements": [cast(JsonValue, item) for item in _clause_tags(description)],
             "attachments": attachments_brief,
             "image_assets": cast(JsonValue, image_assets),
+            "video_assets": cast(JsonValue, video_assets),
             "capabilities_hint": [
                 cast(JsonValue, h) for h in capability_hints_for(_interp_text)
             ],

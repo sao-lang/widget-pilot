@@ -203,7 +203,7 @@ def test_csv_filter_without_op_not_planned() -> None:
 
 
 def test_video_clip_span_parsed() -> None:
-    """「截取第 1 到 2 秒的片段做循环背景」→ clip(start_s=1.0, end_s=2.0)。"""
+    """「截取第 1 到 2 秒的片段做循环背景」→ clip(start_s=1.0, end_s=2.0, loop=True)。"""
     planner = _import("services.guardrails.interpreter.capability_planner")
     plan = planner.plan_attachment(
         "截取我视频第 1 到 2 秒的片段做循环背景，做一个 2x2 背景卡片",
@@ -211,6 +211,23 @@ def test_video_clip_span_parsed() -> None:
     )
     clip = [s for s in plan.steps if s.capability_id == "tool.video.clip"]
     assert clip and clip[0].args["start_s"] == 1.0 and clip[0].args["end_s"] == 2.0
+    assert clip[0].args["loop"] is True
+
+
+def test_video_clip_play_count_parsed() -> None:
+    """ADR-033：「最多播 3 次」→ play_count=3；无次数语义时不写该键。"""
+    planner = _import("services.guardrails.interpreter.capability_planner")
+    plan = planner.plan_attachment(
+        "截取我视频第 1 到 2 秒的片段做循环播放的背景，最多播 3 次",
+        (_Att("a7", "video"),),
+    )
+    clip = [s for s in plan.steps if s.capability_id == "tool.video.clip"]
+    assert clip and clip[0].args["play_count"] == 3 and clip[0].args["loop"] is True
+    plan2 = planner.plan_attachment(
+        "截取我视频第 1 秒到 2 秒的片段做背景", (_Att("a8", "video"),),
+    )
+    clip2 = [s for s in plan2.steps if s.capability_id == "tool.video.clip"]
+    assert clip2 and "loop" not in clip2[0].args and "play_count" not in clip2[0].args
 
 
 def test_csv_select_and_sort_args_parsed() -> None:

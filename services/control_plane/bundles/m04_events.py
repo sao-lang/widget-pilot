@@ -8,7 +8,11 @@ from __future__ import annotations
 from packages.agent_core.injection import EventBus, SeqAllocator
 from packages.contracts.types import JsonObject
 from services.control_plane.bundles.ports import EventSinkPort
-from services.orchestrator.tasks.events import RedisSeqAllocator, TypedEventEmitter
+from services.orchestrator.tasks.events import (
+    RedisSeqAllocator,
+    SeqWatermarkPort,
+    TypedEventEmitter,
+)
 
 
 class M04ArtifactSink:
@@ -31,6 +35,8 @@ class M04ArtifactSink:
         emitter.emit(kind, payload, phase="COMPLETED" if kind == "artifact" else "RUNNING")
 
 
-def make_artifact_sink(bus: EventBus, redis_url: str) -> EventSinkPort:
-    """生产工厂：构造 M04 事件 sink（含 Redis 原子 seq 分配器）。"""
-    return M04ArtifactSink(bus, RedisSeqAllocator(redis_url))
+def make_artifact_sink(
+    bus: EventBus, redis_url: str, watermark: SeqWatermarkPort | None = None
+) -> EventSinkPort:
+    """生产工厂：构造 M04 事件 sink（含 Redis 原子 seq 分配器 + 水位自愈）。"""
+    return M04ArtifactSink(bus, RedisSeqAllocator(redis_url, watermark=watermark))

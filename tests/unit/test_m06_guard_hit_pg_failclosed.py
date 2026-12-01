@@ -22,11 +22,9 @@ def test_pg_unavailable_returns_reject_not_pass(monkeypatch: pytest.MonkeyPatch)
         """模拟 guard_hit 留证写 PG 失败。"""
         raise SQLAlchemyError("simulated PG outage")
 
-    class _UnusedRedisClient:
-        """占位 Redis 客户端：boom 先抛错，客户端方法不会被调用。"""
-
+    # ADR-031：护栏事件已改走 EventBus（惰性连接），不再在装配层建 redis 客户端，
+    # 无需替换 adapter.redis；validate_chain 抛错即证明 fail-closed 路径。
     monkeypatch.setattr(adapter, "validate_chain", boom)
-    monkeypatch.setattr(adapter.redis, "from_url", lambda url: _UnusedRedisClient())
 
     validator = adapter.build_validator(lambda att_id: None, "redis://unused", dsn="postgresql://x")
     result = validator(

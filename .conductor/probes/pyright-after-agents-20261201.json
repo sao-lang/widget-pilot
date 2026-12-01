@@ -1,0 +1,142 @@
+{
+    "version": "1.1.414",
+    "time": "1796093383027",
+    "generalDiagnostics": [
+        {
+            "file": "e:\\vsc-workspace\\widgetpilot\\services\\orchestrator\\deterministic_runner.py",
+            "severity": "error",
+            "message": "Argument of type \"object\" cannot be assigned to parameter \"gateway\" of type \"ModelGateway\" in function \"__init__\"\n  \"object\" is incompatible with protocol \"ModelGateway\"\n    \"complete\" is not present",
+            "range": {
+                "start": {
+                    "line": 146,
+                    "character": 30
+                },
+                "end": {
+                    "line": 146,
+                    "character": 37
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "e:\\vsc-workspace\\widgetpilot\\tests\\unit\\test_t7_cloud_fc.py",
+            "severity": "error",
+            "message": "Argument of type \"_FakeGateway\" cannot be assigned to parameter \"gateway\" of type \"ModelGateway\" in function \"__init__\"\n  \"_FakeGateway\" is incompatible with protocol \"ModelGateway\"\n    \"complete\" is an incompatible type\n      Type \"(messages: list[Message], tier: str, stream: bool) -> ModelOutput\" is not assignable to type \"(messages: list[Message], tier: str, stream: bool, tools: list[JsonObject] | None = None) -> ModelOutput\"\n        Function accepts too few positional parameters; expected 4 but received 3",
+            "range": {
+                "start": {
+                    "line": 40,
+                    "character": 36
+                },
+                "end": {
+                    "line": 40,
+                    "character": 38
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "e:\\vsc-workspace\\widgetpilot\\tests\\unit\\test_t7_cloud_fc.py",
+            "severity": "error",
+            "message": "Argument of type \"_FakeGateway\" cannot be assigned to parameter \"gateway\" of type \"ModelGateway\" in function \"__init__\"\n  \"_FakeGateway\" is incompatible with protocol \"ModelGateway\"\n    \"complete\" is an incompatible type\n      Type \"(messages: list[Message], tier: str, stream: bool) -> ModelOutput\" is not assignable to type \"(messages: list[Message], tier: str, stream: bool, tools: list[JsonObject] | None = None) -> ModelOutput\"\n        Function accepts too few positional parameters; expected 4 but received 3",
+            "range": {
+                "start": {
+                    "line": 51,
+                    "character": 36
+                },
+                "end": {
+                    "line": 51,
+                    "character": 38
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "e:\\vsc-workspace\\widgetpilot\\tests\\unit\\test_t7_cloud_fc.py",
+            "severity": "error",
+            "message": "Argument of type \"_FakeGateway\" cannot be assigned to parameter \"gateway\" of type \"ModelGateway\" in function \"__init__\"\n  \"_FakeGateway\" is incompatible with protocol \"ModelGateway\"\n    \"complete\" is an incompatible type\n      Type \"(messages: list[Message], tier: str, stream: bool) -> ModelOutput\" is not assignable to type \"(messages: list[Message], tier: str, stream: bool, tools: list[JsonObject] | None = None) -> ModelOutput\"\n        Function accepts too few positional parameters; expected 4 but received 3",
+            "range": {
+                "start": {
+                    "line": 60,
+                    "character": 36
+                },
+                "end": {
+                    "line": 60,
+                    "character": 38
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "e:\\vsc-workspace\\widgetpilot\\tests\\unit\\test_t7_cloud_fc.py",
+            "severity": "error",
+            "message": "Argument of type \"_FakeGateway\" cannot be assigned to parameter \"gateway\" of type \"ModelGateway\" in function \"__init__\"\n  \"_FakeGateway\" is incompatible with protocol \"ModelGateway\"\n    \"complete\" is an incompatible type\n      Type \"(messages: list[Message], tier: str, stream: bool) -> ModelOutput\" is not assignable to type \"(messages: list[Message], tier: str, stream: bool, tools: list[JsonObject] | None = None) -> ModelOutput\"\n        Function accepts too few positional parameters; expected 4 but received 3",
+            "range": {
+                "start": {
+                    "line": 69,
+                    "character": 36
+                },
+                "end": {
+                    "line": 69,
+                    "character": 38
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "e:\\vsc-workspace\\widgetpilot\\tests\\unit\\test_t7_cloud_fc.py",
+            "severity": "error",
+            "message": "Argument of type \"_FakeGateway\" cannot be assigned to parameter \"gateway\" of type \"ModelGateway\" in function \"__init__\"\n  \"_FakeGateway\" is incompatible with protocol \"ModelGateway\"\n    \"complete\" is an incompatible type\n      Type \"(messages: list[Message], tier: str, stream: bool) -> ModelOutput\" is not assignable to type \"(messages: list[Message], tier: str, stream: bool, tools: list[JsonObject] | None = None) -> ModelOutput\"\n        Function accepts too few positional parameters; expected 4 but received 3",
+            "range": {
+                "start": {
+                    "line": 78,
+                    "character": 36
+                },
+                "end": {
+                    "line": 78,
+                    "character": 38
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "e:\\vsc-workspace\\widgetpilot\\tests\\unit\\test_t7_cloud_fc.py",
+            "severity": "error",
+            "message": "Argument of type \"_FakeGateway\" cannot be assigned to parameter \"gateway\" of type \"ModelGateway\" in function \"__init__\"\n  \"_FakeGateway\" is incompatible with protocol \"ModelGateway\"\n    \"complete\" is an incompatible type\n      Type \"(messages: list[Message], tier: str, stream: bool) -> ModelOutput\" is not assignable to type \"(messages: list[Message], tier: str, stream: bool, tools: list[JsonObject] | None = None) -> ModelOutput\"\n        Function accepts too few positional parameters; expected 4 but received 3",
+            "range": {
+                "start": {
+                    "line": 87,
+                    "character": 36
+                },
+                "end": {
+                    "line": 87,
+                    "character": 38
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "e:\\vsc-workspace\\widgetpilot\\tests\\unit\\test_t7_cloud_fc.py",
+            "severity": "error",
+            "message": "Argument of type \"_FakeGateway\" cannot be assigned to parameter \"gateway\" of type \"ModelGateway\" in function \"__init__\"\n  \"_FakeGateway\" is incompatible with protocol \"ModelGateway\"\n    \"complete\" is an incompatible type\n      Type \"(messages: list[Message], tier: str, stream: bool) -> ModelOutput\" is not assignable to type \"(messages: list[Message], tier: str, stream: bool, tools: list[JsonObject] | None = None) -> ModelOutput\"\n        Function accepts too few positional parameters; expected 4 but received 3",
+            "range": {
+                "start": {
+                    "line": 99,
+                    "character": 36
+                },
+                "end": {
+                    "line": 99,
+                    "character": 38
+                }
+            },
+            "rule": "reportArgumentType"
+        }
+    ],
+    "summary": {
+        "filesAnalyzed": 543,
+        "errorCount": 8,
+        "warningCount": 0,
+        "informationCount": 0,
+        "timeInSec": 23.05
+    }
+}
+

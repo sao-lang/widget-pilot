@@ -306,6 +306,59 @@ def test_collect_image_assets_caps_count() -> None:
     assert len(assets) == MAX_IMAGE_ASSETS
 
 
+# ---------- 5b. 视频片段素材收集（ADR-033 {{VIDEO:}} 单一事实源） ----------
+
+_WEBM = b"\x1a\x45\xdf\xa3" + b"0" * 32
+
+
+def test_collect_video_assets_reads_derived_clips() -> None:
+    """clip 派生 ref → 素材名取 key 去扩展名；图片/文本 ref 不进视频素材表。"""
+    from services.deterministic.channel import collect_video_assets
+
+    assets = collect_video_assets(
+        {
+            "clip.webm": "derived/clip.webm#sha256:" + "a" * 64,
+            "f.webp": "derived/f.webp#sha256:" + "b" * 64,
+        },
+        _Reader({"derived/clip.webm": _WEBM, "derived/f.webp": _WEBP}),
+    )
+    assert set(assets) == {"clip"}
+    assert assets["clip"].startswith("data:video/webm;base64,")
+
+
+def test_collect_video_assets_skips_oversize_and_bad_magic() -> None:
+    """超大（>2MB）与 magic bytes 不匹配的跳过；原始 mp4 整段（>2MB）天然排除。"""
+    from services.deterministic.channel import collect_video_assets
+
+    assets = collect_video_assets(
+        {
+            "big.webm": "derived/big.webm#sha256:" + "a" * 64,
+            "bad.webm": "derived/bad.webm#sha256:" + "b" * 64,
+        },
+        _Reader({
+            "derived/big.webm": _WEBM + b"x" * (2 * 1024 * 1024),
+            "derived/bad.webm": b"<script>alert(1)</script>",
+        }),
+    )
+    assert assets == {}
+
+
+def test_collect_video_assets_caps_count_and_bad_reader() -> None:
+    """片段数封顶 MAX_VIDEO_ASSETS；reader 为 None 诚实返回空表。"""
+    from services.deterministic.channel import MAX_VIDEO_ASSETS, collect_video_assets
+
+    refs = {
+        f"clip{i}.webm": f"derived/clip{i}.webm#sha256:" + "a" * 64
+        for i in range(MAX_VIDEO_ASSETS + 2)
+    }
+    blobs = {
+        f"derived/clip{i}.webm": _WEBM for i in range(MAX_VIDEO_ASSETS + 2)
+    }
+    assets = collect_video_assets(refs, _Reader(blobs))
+    assert len(assets) == MAX_VIDEO_ASSETS
+    assert collect_video_assets(refs, None) == {}
+
+
 # ---------- 6. spec_contract：物化管线仍需的纯函数 ----------
 
 def test_spec_contract_validates_and_builds_manifest() -> None:

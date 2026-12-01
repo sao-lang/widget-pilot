@@ -111,6 +111,19 @@ class ChannelRouter:
                     ensure_ascii=False, default=str,
                 ))
                 return base.pause(reason), None
+            if branch == "cancelled":
+                # 对话取消真闭环（2026-12-01 审计修复）：通道已执行取消
+                # （bundle 删除 + 任务行 CANCELLED），此处落确定性终态。
+                # USER_CANCELLED 是合法 ReasonCode（normalize_reason 直通）；
+                # 不走 DONE——DONE 无 bundle 会被 write_back 判假绿。
+                record(path, branch)
+                interp = result.get("interp_context")
+                target = interp.get("target") if isinstance(interp, dict) else None
+                bundle_id = str((target or {}).get("bundle_id") or "")
+                return base.terminate(
+                    Decision(DecisionKind.FAILED, reason_code="USER_CANCELLED"),
+                    evidence_ref=f"cancel/{bundle_id or session_id}",
+                ), None
             if branch == "prepared" or (
                 branch == "llm_fallback" and result.get("interp_context") is not None
             ):

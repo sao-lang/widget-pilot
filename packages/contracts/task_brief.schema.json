@@ -14,7 +14,7 @@
         "type": "string"
       },
       "session_id": {
-        "description": "会话 id（定位/检索索引；跨会话续做按 task_id+user_id 放宽，见 ADR-028 Open ④）。",
+        "description": "会话 id（定位/检索索引；继续任务仅会话内定位，跨会话续做 Deferred——ADR-032 决策4 收口，取消 ADR-028 Open ④ 的跨会话放宽）。",
         "type": "string"
       },
       "kind": {
