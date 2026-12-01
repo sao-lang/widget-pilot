@@ -61,6 +61,18 @@ def is_modify_intent(text: str) -> bool:
     return any(re.search(p, text) for p in MODIFY_INTENT_PATTERNS)
 
 
+# 继续意图词表（ADR-032 Open⑤ 收口，2026-12-01）：续做类描述的规格继承自
+# 目标任务书——validate_chain 语义门 grid_optional 据此放行裸继续描述
+# （此前 is_modify_intent 不覆盖继续族，裸"继续做"在 step2 被 INPUT_INVALID
+# 前置拦截，到不了通道的 select_task 澄清）。解释器 rule 层按句判族共用本表。
+CONTINUE_INTENT_PATTERN: str = r"继续|接着|续做"
+
+
+def is_continue_intent(text: str) -> bool:
+    """继续/续做类意图判定（词表唯一入口，消费方必须走本函数）。"""
+    return re.search(CONTINUE_INTENT_PATTERN, text) is not None
+
+
 # 诉求分类词表（ADR-024 v2 信息整理专用：把用户原话分句标注为诉求类型，
 # 只服务于 prompt 任务简报，不参与意图门禁/路由判定）。
 AESTHETIC_WORDS: re.Pattern[str] = re.compile(

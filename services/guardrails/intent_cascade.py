@@ -68,6 +68,19 @@ def is_modify_intent(text: str) -> bool:
     return _unified(text)
 
 
+def is_continue_intent(text: str) -> bool:
+    """继续/续做类意图判定（ADR-032 Open⑤ 收口，2026-12-01）。
+
+    词表单一事实源在 constants.CONTINUE_INTENT_PATTERN（与解释器句级判族
+    共用），本函数只委托。续做请求的规格继承自目标任务书，validate_chain
+    据此与修改族一并放宽 grid 缺省——裸"继续做"描述不再被语义门
+    INPUT_INVALID 前置拦截，得以到达通道的 select_task 澄清。
+    """
+    from services.guardrails.constants import is_continue_intent as _unified
+
+    return _unified(text)
+
+
 def is_out_of_scope(text: str) -> bool:
     """L1 越界判定，供 check_scope 在语义层之前短路（A3/A24，I14）。
 

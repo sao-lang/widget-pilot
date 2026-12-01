@@ -232,3 +232,32 @@ def test_dispatcher_ensure_task_row_idempotent_on_existing_brief() -> None:
     task: dict[str, Any] = {"description": "做一个时钟", "task_id": "t-1"}
     d._ensure_task_row(task, "s1", "run-1", {"task_type": "create"})
     assert appended == []
+
+
+# ---------- validate_chain 语义门放行裸继续描述（ADR-032 Open⑤ 收口）----------
+
+def test_bare_continue_description_passes_semantic_gate() -> None:
+    """裸"继续做"描述在 validate_chain 不被 INPUT_INVALID 前置拦截。
+
+    修复前：is_modify_intent 不覆盖继续族 → grid_optional=False →
+    step2 描述充分性（_has_required_slots False）拒之门外，请求到不了
+    通道的 select_task 澄清。修复后 grid_optional 覆盖继续族。
+    """
+    from packages.contracts.enums import ReasonCode
+    from services.orchestrator.validate_chain import validate_chain
+    from tests.support import (
+        InMemoryAuditStore,
+        InMemoryGuardHitStore,
+        IntentRouteLogStore,
+    )
+
+    result = validate_chain(
+        "s1", "run-1", "继续做刚才那个任务", None, [],
+        "WIDGET_GENERATION", 100.0,
+        hit_store=InMemoryGuardHitStore(),
+        route_log=IntentRouteLogStore(),
+        audit_store=InMemoryAuditStore(),
+    )
+    assert result.reason_code is not ReasonCode.INPUT_INVALID, (
+        f"裸继续描述被语义门前置拦截：{result.reason_code}"
+    )

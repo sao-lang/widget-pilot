@@ -14,6 +14,7 @@ import re
 
 from services.guardrails.constants import (
     CAPABILITY_VETO_PATTERNS,
+    CONTINUE_INTENT_PATTERN,
     FEATURE_HINTS,
     GRID_HINT_PATTERNS,
     INTENT_GUARD_PATTERNS,
@@ -102,7 +103,9 @@ _WIDGET_OBJECT = re.compile(
 # P2：修改/继续/取消意图词族。修改词表已统一收敛到 constants.MODIFY_INTENT_PATTERNS
 # （ADR-024 N4 单一事实源，与 validate_chain.is_modify_intent 共用）；继续/取消仍为
 # 解释器局部词族。顺序敏感：取消 > 继续 > 修改 > 默认生成（「取消生成」不能被「生成」抢先）。
-_LOCAL_INTENT_CONTINUE = re.compile(r"继续|接着|接着做|续做")
+# 继续词表单一事实源在 constants（ADR-032 Open⑤ 收口：语义门 grid_optional
+# 与解释器句级判族共用）；此处按句编译消费。
+_LOCAL_INTENT_CONTINUE = re.compile(CONTINUE_INTENT_PATTERN)
 _LOCAL_INTENT_CANCEL = re.compile(
     r"取消(?!按钮|键|栏)|撤销|不做了|别做了|先别做|先不做了|停掉|终止"
     # 「不要 X 了」放弃语义（金样本 L16）；「不要显示秒数」类移除指令无「了」不命中

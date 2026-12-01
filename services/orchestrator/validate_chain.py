@@ -268,13 +268,14 @@ def validate_chain(
     # R2-2：空 answer 由 API 层 min_length 拒绝，此处 description 非空且做注入扫描。
     # ADR-006 v2：child_task 只映射为 skip_sufficiency，不写 clarification_reply
     # 对应的 grid_confirmed，两个开关互不污染；其余门禁一律保持。
-    # grid_optional（2026-11-27 场景化测试 S13）：修改/继续意图的规格继承自
-    # 目标 spec，描述无 grid 合法——零模型词表判定（MODIFY_INTENT_PATTERNS
-    # 单一事实源）在此复用。注意这是语义门的布尔输入，不是意图解析路由：
-    # ADR-032 后 validate_chain 无模型端口，解析决策在下游三层分流管线。
-    from services.guardrails.intent_cascade import is_modify_intent
+    # grid_optional（2026-11-27 场景化测试 S13；ADR-032 Open⑤ 收口 2026-12-01）：
+    # 修改/继续意图的规格继承自目标 spec/task_brief，描述无 grid 合法——零模型
+    # 词表判定（MODIFY_INTENT_PATTERNS + CONTINUE_INTENT_PATTERN 单一事实源）
+    # 在此复用。注意这是语义门的布尔输入，不是意图解析路由：ADR-032 后
+    # validate_chain 无模型端口，解析决策在下游三层分流管线。
+    from services.guardrails.intent_cascade import is_continue_intent, is_modify_intent
 
-    grid_optional = is_modify_intent(description)
+    grid_optional = is_modify_intent(description) or is_continue_intent(description)
     if clarified_grid is not None:
         semantic = validate_semantic(
             description,
