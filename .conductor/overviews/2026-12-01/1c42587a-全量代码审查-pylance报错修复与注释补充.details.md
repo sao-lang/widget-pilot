@@ -23,7 +23,7 @@
 
 ## S2 澄清与覆盖门禁
 - 用户三项确认（2026-12-01）：① pyright **全量清零 566→0**（含测试文件）；② 注释粒度 **修复处 + 关键模块**；③ **按流程精确提交**（只暂存本次修复文件，保留既存 ADR-030 未提交改动）。
-- 覆盖矩阵落 `.conductor/overviews/2026-12-01/1c42587a-全量代码审查-pylance报错修复与注释补充.coverage.md`：13 行（用户原话 4 条 + 澄清 3 条 + 约束 4 条 + 否决/范围外 2 条），含 6 维模式切换红队复审。
+- 覆盖矩阵 13 行（用户原话 4 条 + 澄清 3 条 + 约束 4 条 + 否决/范围外 2 条）含 6 维模式切换红队复审，内嵌于本文件「S2 需求覆盖矩阵」章节（原独立 `.coverage.md` 因 overview audit 不认可该后缀，已合并入本文件）。
 - `coverage_check.py --matrix ...` → rc=0，PASS 13 行全勾销；WARN=3（FR-2/FR-3/FR-5 各被 2 行引用）为「用户原话」与「澄清确认」重复归因同一需求，已核对非漏项。
 - 规格固化 `.conductor/contracts/2026-12-01/1c42587a-pylance-cleanup.contract.md`：`contract_check.py` rc=0 PASS 六段 Acceptance=7；带 `--spec` 补跑 coverage_check rc=0。
 - **台账决策**：路由卡原声明省掉 ledger；因 `contract_gate` 模板要求 Acceptance 入台账，补建**本次专属** `.conductor/ledgers/commitment-ledger-1c42587a.json`（init rc=0，7 条 pending）。历史 `commitment-ledger.json` 的 15 条 pending 属上一会话，不混入本次收尾门禁。
@@ -52,3 +52,32 @@
   | 当前工作区（用户改动 + 本次类型/注释修复） | 13 failed / 1341 passed / 24 skipped |
   → 三口径失败集合逐条一致，**无新增失败**。先前「14→13、少 1 条」的叙事源于 worktree 缺 `.env`/`infra/models/gliner/v1` 导致 `test_t6_attachment_clarify::test_no_attachments_unaffected` 额外失败，属环境差异，已按独立 reviewer 证据更正。失败本身是仓库既有基线（`trace_id` KeyError 与 ContextVar 泄漏），登记为 Open，不越界修改用户未提交语义。
 - source_purity：`check --path packages --lang python --baseline .conductor/baselines/purity-baseline-packages.json --strict` rc=1，5 条新增命中全在 `packages/agent_core/state/checkpoint.py`（本次未触碰，属 baseline 过期误报）。按历史先例降级：人工核验本次改动文件无 fake/stub/无注释占位新增，且 ruff/pyright 全绿；不更新 baseline 掩盖。
+
+## S2 需求覆盖矩阵（内嵌；原独立 `.coverage.md` 因 overview audit 不认可该后缀已合并）
+> 需求列逐条抄用户原话与三项确认回复；决策列四类：采用/否决/进Open/范围外。红队复审在表后。
+
+| 需求 | 决策 | FR | 验收 |
+|---|---|---|---|
+| R1 「审查全部代码」 | 采用 A1 全仓 pyright 扫描与分类 | FR-1 | AC-1 实测基线 566 errors/53 文件证据落 .conductor/probes/ |
+| R2 「现在很多文件都有pylance报错」 | 采用 A2 访问点窄化与类型精确化 | FR-2 | AC-2 全量 pyright 0 errors（命令+退出码） |
+| R3 「同时补充注释」 | 采用 A3 修复处 why 注释+关键模块 docstring | FR-3 | AC-3 dispatcher/brief_store/provider 等模块注释齐备且改动行有 why |
+| R4 「按照 @skill:conductor 执行」 | 采用 A4 场景7 full 档执行图编排 | FR-4 | AC-4 plan_validate PASS + next/done 证据链完整 |
+| R5 澄清确认：pyright 全量清零含测试文件（566→0） | 采用 A2 | FR-2 | AC-2 |
+| R6 澄清确认：修复处+关键模块补注释 | 采用 A3 | FR-3 | AC-3 |
+| R7 澄清确认：按流程精确提交 | 采用 A5 精确 git add 本次文件 | FR-5 | AC-5 提交前 status 核对，用户既存未提交改动未入暂存区 |
+| R8 全量本机门禁证据（pytest/ruff/contracts/purity） | 采用 A6 verify.py 实测 | FR-6 | AC-6 各门禁命令+退出码写进 overview |
+| R9 独立子代理复审 Blocker=0 | 采用 A7 review/DISPATCH | FR-7 | AC-7 review_gate rc=0 且报告含 Blocker/Should/Nit |
+| R10 保持运行语义、仅类型与注释改动 | 采用 A8 cast/isinstance 仅在已确知形态处收口 | FR-8 | AC-8 pytest 无新增失败，未改断言与行为 |
+| R11 用户既存未提交改动（ADR-030 相关）保留 | 采用 A5 | FR-5 | AC-5 |
+| R12 降低 pyright 规则级别以求绿 | 否决（属掩盖而非修复，违反真实门禁） | — | — |
+| R13 前端 tsc/eslint 一并审查 | 范围外（用户原话为 pylance，Python 类型检查器） | — | — |
+
+### 模式切换红队复审（假设规格有漏，逐维找洞）
+| 维度 | 反问 | 结论 |
+|---|---|---|
+| 手段与目标 | 让报错消失是否只能靠修类型？ | R12 已显式否决降规则级别；只做真实窄化/cast |
+| 测试代码 cast 是否掩盖真 bug | 把 result 标成 dict[str, Any] 后断言还测得到行为吗？ | cast 只作用于静态类型，运行时值不变；断言原样保留，pytest 同环境失败集合一致佐证 |
+| 生产代码窄化是否改行为 | isinstance 分支跳过会不会把原 AttributeError 变成静默通过？ | 生产代码只在已确知形态处 cast，不新增跳过分支；未知形态保留原访问与错误语义 |
+| 全量清零的连带回归 | pyright 清零后 pytest/ruff 是否回退？ | AC-6 全量门禁，回退即返修 |
+| 版本漂移 | npx pyright 版本变化导致数字不可复现？ | 证据记录固定命令；本次以实测基线为准 |
+| 提交越界 | 误把用户未提交改动带进提交？ | AC-5 精确暂存 + 提交前 status/diff --cached 两步核对 |
