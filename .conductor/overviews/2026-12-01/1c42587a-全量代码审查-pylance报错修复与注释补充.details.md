@@ -45,10 +45,10 @@
 - ruff：17 → 0（`All checks passed`）。其中 3 条 TC004 是**真实 bug**：测试里 `cast(X, ...)` 的 X 只在 TYPE_CHECKING 导入会在运行时 NameError，已把 `Deps`/`SessionService`/`TaskStorePort` 移入运行块；F811 为 `JsonObject` 双源导入，统一到 `packages.contracts.types` re-export。
 - `pnpm contracts:check` rc=0，drift=[]。
 - **pytest 三组对照（均为全量、本机实跑）**：
-  | 场景 | 结果 |
+  | 场景 | 结果（同环境口径） |
   |---|---|
-  | 纯 HEAD worktree（`git worktree add --detach /tmp/wp-clean-head HEAD`） | 14 failed / 1340 passed / 24 skipped |
-  | HEAD + 用户既存未提交改动（仅 apply 用户文件 patch） | 14 failed / 1340 passed / 24 skipped |
-  | 当前工作区（用户改动 + 本次类型/注释修复） | **13 failed / 1341 passed / 24 skipped** |
-  → 失败是**仓库既有基线**（HEAD 即 14 failed，主要 `trace_id` KeyError 与 ContextVar 泄漏）；本次改动**未新增失败**，反而少 1 条（`test_t6_attachment_clarify::test_no_attachments_unaffected`）。AC-2 按「无新增失败」口径判定；既有 14 条登记为 Open，不越界修改用户未提交语义。
+  | 纯 HEAD worktree（补 `.env` + gitignored 模型资产后，独立 reviewer 复跑） | 13 failed / 1341 passed / 24 skipped |
+  | HEAD + 用户既存未提交改动（同环境口径） | 13 failed / 1341 passed / 24 skipped |
+  | 当前工作区（用户改动 + 本次类型/注释修复） | 13 failed / 1341 passed / 24 skipped |
+  → 三口径失败集合逐条一致，**无新增失败**。先前「14→13、少 1 条」的叙事源于 worktree 缺 `.env`/`infra/models/gliner/v1` 导致 `test_t6_attachment_clarify::test_no_attachments_unaffected` 额外失败，属环境差异，已按独立 reviewer 证据更正。失败本身是仓库既有基线（`trace_id` KeyError 与 ContextVar 泄漏），登记为 Open，不越界修改用户未提交语义。
 - source_purity：`check --path packages --lang python --baseline .conductor/baselines/purity-baseline-packages.json --strict` rc=1，5 条新增命中全在 `packages/agent_core/state/checkpoint.py`（本次未触碰，属 baseline 过期误报）。按历史先例降级：人工核验本次改动文件无 fake/stub/无注释占位新增，且 ruff/pyright 全绿；不更新 baseline 掩盖。
