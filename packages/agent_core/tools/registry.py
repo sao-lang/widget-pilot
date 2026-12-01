@@ -23,7 +23,7 @@ class Capability:
     """一个可发现、可加载的 agent 能力（tool 或 skill，ADR-003）。
 
     Attributes:
-        id: 唯一句柄（tool.attachment.process / recipe.calendar.month.v3）。
+        id: 唯一句柄（tool.attachment.process / skill.bridge.timer）。
         kind: 能力族；tool 的 L2 执行 handler，skill 的 L2 返回正文。
         brief: L0 一句话摘要（唯一常驻字段之一）。
         detail_ref: L1 详情引用（args schema / skill manifest）。
@@ -33,7 +33,7 @@ class Capability:
         args_model: L2-tool 的参数校验模型；skill 为 None。
         handler: L2-tool 的执行函数；skill 为 None。
         max_output_chars: L2 输出截断上限。
-        body: L2-skill 的正文文本；tool 为 None（测试/内置规程用）。
+        body: L2-skill 的正文文本（ADR-029 技能包）；tool 为 None（测试用）。
     """
 
     id: str

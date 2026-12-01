@@ -90,6 +90,26 @@ def capability_hints_for(text: str) -> list[str]:
     return out
 
 
+# 描述特征 → 技能加载建议（ADR-029 确定性触发引导：命中即进任务简报，
+# 指示模型 LOAD_CAPABILITY level=2 加载技能正文——把"赌模型自主加载"
+# 改为 0-LLM 确定性引导，与信息准备哲学一致）。触发词与技能包 frontmatter
+# triggers 对齐；单一事实源在本表（技能包 triggers 供 loader 校验一致性）。
+SKILL_HINTS: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("时钟", "时间", "倒计时", "计时", "秒表", "闹钟", "定时"), "先经 LOAD_CAPABILITY level=2 加载 skill.bridge.timer（计时器实现模式与预算红线）"),
+    (("日期", "日历", "星期", "农历", "电量", "电池", "网络", "定位", "通知", "主题", "深色", "夜间", "记住", "保存", "上次", "存储", "天气"), "先经 LOAD_CAPABILITY level=2 加载 skill.bridge.host（宿主能力与设备 API 用法/限流码/交互选择器）"),
+    (("图表", "柱状", "折线", "趋势", "表格", "清单", "列表", "温度", "步数", "行情", "待办", "数据"), "先经 LOAD_CAPABILITY level=2 加载 skill.chart.data（数据映射与纯 SVG/DIV 图表模式）"),
+)
+
+
+def skill_hints_for(text: str) -> list[str]:
+    """按描述特征给出技能加载建议（确定性、可空；与 capability_hints_for 同构）。"""
+    out: list[str] = []
+    for keys, hint in SKILL_HINTS:
+        if any(k in text for k in keys) and hint not in out:
+            out.append(hint)
+    return out
+
+
 # 描述线索词表 → GridSpec（§3.4 G explicit_text，规则词表影子期校准）
 GRID_HINT_PATTERNS: tuple[tuple[str, GridSpec], ...] = (
     (r"4\s*[x×]\s*4|四行四列|宽\s*4\s*格.{0,4}高\s*4\s*格", GridSpec._4X4),

@@ -58,7 +58,7 @@ from services.control_plane.attachments.vision_tools import (
     vision_locate,
     vision_ocr,
 )
-from services.orchestrator.recipe_loader import load_recipe
+from services.orchestrator.skill_loader import scan_skills
 
 
 class AttachmentArgs(BaseModel):
@@ -76,8 +76,8 @@ class CodeArgs(BaseModel):
     timeout_s: int = 10
 
 
-class RecipeArgs(BaseModel):
-    """规程加载参数（L2-skill 无需额外参数）。"""
+class SkillArgs(BaseModel):
+    """技能加载参数（L2-skill 无需额外参数）。"""
 
     reason: str = ""
 
@@ -636,18 +636,18 @@ def register_capabilities(
                 cost_hint=60, args_model=CodeArgs, handler=_make_code_handler(),
             ),
         )
-    for recipe_id, cost in (
-        ("recipe.calendar.month.v3", 220),
-        ("recipe.task.list.v2", 180),
-        ("recipe.weather.card.v1", 180),
-    ):
+    # ADR-029：技能包目录扫描自动注册（加技能 = 加目录，零代码改动）。
+    # 正文来自 packages/skills/<id>/SKILL.md——只装硬门禁覆盖不了的知识
+    # （bridge/device API 用法、实现模式），不复述门禁已强制的约束。
+    for meta in scan_skills():
         register(
-            recipe_id,
+            meta.skill_id,
             Capability(
-                id=recipe_id, kind="skill", brief=f"生成规程：{recipe_id}",
-                detail_ref="manifest.recipe", payload_ref=f"body.{recipe_id}",
-                surfaces=frozenset({"generation"}), cost_hint=cost,
-                args_model=RecipeArgs, body=load_recipe(recipe_id).text,
+                id=meta.skill_id, kind="skill",
+                brief=f"技能：{meta.description}",
+                detail_ref="manifest.skill", payload_ref=f"body.{meta.skill_id}",
+                surfaces=frozenset({"generation"}), cost_hint=meta.cost_hint,
+                args_model=SkillArgs, body=meta.text,
             ),
         )
     # ADR-014：14 个多媒体工具与首批能力在同一函数注册，同一个 freeze 收口。

@@ -610,6 +610,14 @@ def render_interp_context(ctx: JsonObject) -> str:
             "能力声明建议（宿主能力必须经 bridge.call 声明，声明即调用，由沙箱复核）："
             + "；".join(str(h) for h in hints)
         )
+    # ADR-029：技能加载建议（确定性触发引导，紧跟能力声明之后）。
+    skill_hints = ctx.get("skill_hints")
+    if isinstance(skill_hints, list) and skill_hints:
+        lines.append(
+            "技能加载建议（实现模式与设备 API 用法在技能正文里，写代码前先经"
+            " LOAD_CAPABILITY level=2 加载对应技能）："
+            + "；".join(str(h) for h in skill_hints)
+        )
     return _clip("\n".join(lines), MAX_INTERP_CHARS)
 
 
@@ -852,7 +860,7 @@ def run_deterministic(
 
         # 附件清单：逐个整理（类型/用途/解析结果/素材占位符），解析结果按
         # 附件归属取自 chain_by_attachment（rule 层已按 step.attachment_id 分组）。
-        from services.guardrails.constants import capability_hints_for
+        from services.guardrails.constants import capability_hints_for, skill_hints_for
 
         explicit_purpose = str(merged_slots.get("attachment_purpose", "") or "")
         chain_map = merged_slots.get("chain_by_attachment")
@@ -932,6 +940,9 @@ def run_deterministic(
                         target_choices=cast(list[JsonObject], pending))
             return base
 
+        _interp_text = description + " " + " ".join(
+            str(s) for s in merged_slots.values() if isinstance(s, str)
+        )
         ctx: JsonObject = {
             "task_type": resolved_task_type if target_summary is not None else "generate",
             "intent_id": fill.intent_id if fill is not None else "",
@@ -941,11 +952,11 @@ def run_deterministic(
             "attachments": attachments_brief,
             "image_assets": cast(JsonValue, image_assets),
             "capabilities_hint": [
-                cast(JsonValue, h)
-                for h in capability_hints_for(description + " " + " ".join(
-                    str(s) for s in merged_slots.values() if isinstance(s, str)
-                ))
+                cast(JsonValue, h) for h in capability_hints_for(_interp_text)
             ],
+            # ADR-029：技能加载建议（确定性触发引导——命中触发词即指示模型
+            # 先经 LOAD_CAPABILITY level=2 加载对应技能正文再写代码）。
+            "skill_hints": [cast(JsonValue, h) for h in skill_hints_for(_interp_text)],
             "target": target_summary,
         }
         base["interp_context"] = ctx

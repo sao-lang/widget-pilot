@@ -85,7 +85,7 @@ def test_l0_catalog_slot_after_system_contract():
     contents = [m.content for m in msgs]
     system_idx = next(i for i, c in enumerate(contents) if c.startswith("系统契约"))
     catalog_idx = next(i for i, c in enumerate(contents) if c.startswith("可用能力"))
-    recipe_idx = next(i for i, c in enumerate(contents) if c.startswith("规程"))
+    recipe_idx = next(i for i, c in enumerate(contents) if c.startswith("技能"))
     assert system_idx < catalog_idx < recipe_idx
     assert "tool.weather" in contents[catalog_idx]
     assert "args" not in contents[catalog_idx]  # L0 不泄漏 schema

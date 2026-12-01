@@ -46,11 +46,11 @@ def clean_registry():
         ),
     )
     register(
-        "recipe.calendar.month.v3",
+        "skill.calendar.month",
         Capability(
-            id="recipe.calendar.month.v3",
+            id="skill.calendar.month",
             kind="skill",
-            brief="月视图日历规程",
+            brief="月视图日历技能",
             detail_ref="manifest.calendar",
             payload_ref="body.calendar.v3",
             surfaces=frozenset({"generation"}),
@@ -124,7 +124,7 @@ def test_load_level2_skill_returns_body_not_executed():
     result = load(
         Decision(
             DecisionKind.LOAD_CAPABILITY,
-            capability_id="recipe.calendar.month.v3",
+            capability_id="skill.calendar.month",
             level=2,
             surface="generation",
         )

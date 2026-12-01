@@ -78,7 +78,7 @@ def test_csv_tools_registered_and_l1_schema_real() -> None:
     register_capabilities(gateway=None, blob_reader=reader, derived_writer=MemoryWriter())
     ids = {str(item["id"]) for item in level0()}
     assert _CSV_IDS <= ids
-    assert len(ids) == 34  # 6 首批 + 14 媒体 + 7 CSV + 6 视觉 + 3 规程（加 weather）
+    assert len(ids) == 34  # 6 首批 + 14 媒体 + 7 CSV + 6 视觉 + 3 技能包（ADR-029）
     for item in level0():
         assert set(item) == {"id", "kind", "brief", "cost_hint"}
     detail = capability_detail("tool.csv.filter")

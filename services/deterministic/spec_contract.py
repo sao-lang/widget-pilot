@@ -19,7 +19,9 @@ __all__ = ["assert_valid_spec", "build_manifest"]
 _SCHEMA_PATH = Path(__file__).resolve().parents[2] / "packages" / "contracts" / "widget_spec.schema.json"
 _SPEC_SCHEMA = Draft202012Validator(json.loads(_SCHEMA_PATH.read_text(encoding="utf-8")))
 
-_DEFAULT_RECIPE = "recipe.task.list.v2"
+# recipe_version 已随 ADR-029 降级为溯源字符串（契约 schema 字段保留）；
+# 缺省值不再指向任何已退役规程 id。
+_DEFAULT_RECIPE_VERSION = "llm-primary"
 
 
 def assert_valid_spec(spec: JsonObject) -> None:
@@ -37,7 +39,7 @@ def build_manifest(spec: JsonObject, *, recipe_id: str | None = None) -> JsonObj
     if recipe_id is None:
         dc = spec.get("data_contract")
         ns = str(dc.get("storage_namespace", "")) if isinstance(dc, dict) else ""
-        recipe_id = ns.rsplit("/", 1)[-1] or _DEFAULT_RECIPE
+        recipe_id = ns.rsplit("/", 1)[-1] or _DEFAULT_RECIPE_VERSION
 
     return {
         "spec_version": "v1",

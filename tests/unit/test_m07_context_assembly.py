@@ -92,12 +92,12 @@ def test_default_assembly_has_no_placeholder_strings() -> None:
 
 
 def test_no_ports_omits_data_slots_without_crash() -> None:
-    """无端口时只产出确定槽（系统契约 + 规程契约 + 会话结论），数据槽省略。"""
+    """无端口时只产出确定槽（系统契约 + 技能契约 + 会话结论），数据槽省略。"""
     state = State.initial("s", "run", "做一个日历")
     msgs = assemble(state, SlotConfig())
     assert [m.role for m in msgs] == ["system", "system", "user"]
     assert msgs[0].content.startswith("系统契约")
-    assert msgs[1].content.startswith("规程")
+    assert msgs[1].content.startswith("技能")
     assert "做一个日历" in msgs[-1].content
     joined = "\n".join(m.content for m in msgs)
     assert "[不可信数据]" not in joined

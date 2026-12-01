@@ -20,8 +20,8 @@ class FakeGateway:
         return ModelOutput(content='{"elements": ["标题", "网格"]}', usage=Usage(), tier=ModelTier.STANDARD)
 
 
-def test_register_capabilities_registers_four_tools_and_two_skills():
-    """首批能力：三类附件 + 代码执行（tool）+ 两个规程（skill）。"""
+def test_register_capabilities_registers_four_tools_and_three_skills():
+    """首批能力：三类附件 + 代码执行（tool）+ 技能包扫描注册（skill，ADR-029）。"""
     unfreeze_registry()
     REGISTRY.clear()
     register_capabilities(FakeGateway())  # type: ignore[arg-type]
@@ -30,8 +30,9 @@ def test_register_capabilities_registers_four_tools_and_two_skills():
     assert "tool.attachment.ocr" in ids
     assert "tool.attachment.video" in ids
     assert "tool.code.execute" in ids
-    assert "recipe.calendar.month.v3" in ids
-    assert "recipe.task.list.v2" in ids
+    assert "skill.bridge.timer" in ids
+    assert "skill.bridge.host" in ids
+    assert "skill.chart.data" in ids
     assert is_frozen() is True
     unfreeze_registry()
     REGISTRY.clear()

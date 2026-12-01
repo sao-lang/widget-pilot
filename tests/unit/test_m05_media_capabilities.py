@@ -86,8 +86,8 @@ def test_registers_all_14_tools() -> None:
     _register()
     ids = {str(item["id"]) for item in level0()}
     assert _EXPECTED_IDS <= ids
-    # 统一注册：首批 3 附件 + 1 代码 + 2 规程 + 媒体 14 + CSV 7 + 视觉 6 = 33
-    assert len(ids) == 34  # +1 规程 recipe.weather.card.v1
+    # 统一注册：首批 3 附件 + 1 代码 + 技能包 + 媒体 14 + CSV 7 + 视觉 6 = 33
+    assert len(ids) == 34  # +3 技能包（ADR-029 扫描注册）
     from packages.agent_core.tools.registry import is_frozen
 
     assert is_frozen() is True  # 一个 freeze 收口，不再有双注册时序
