@@ -266,8 +266,6 @@ def validate_chain(
     # 用户答 "4x4"/"四行四列" 本就是回答询问，不该再被描述长度/槽位判定拒绝。
     # R2-1：跳过的依据是该标记而非 grid 是否解析成功（role 澄清等纯文本回答也适用）；
     # R2-2：空 answer 由 API 层 min_length 拒绝，此处 description 非空且做注入扫描。
-    # grid_optional（2026-11-27 场景化测试 S13）：修改/继续意图的规格继承自
-    # 目标 spec，描述无 grid 合法——L1 规则判定（零模型）在此复用。
     # ADR-006 v2：child_task 只映射为 skip_sufficiency，不写 clarification_reply
     # 对应的 grid_confirmed，两个开关互不污染；其余门禁一律保持。
     # grid_optional（2026-11-27 场景化测试 S13）：修改/继续意图的规格继承自
