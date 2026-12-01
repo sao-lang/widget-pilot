@@ -112,7 +112,7 @@ P0/P1/P2 每阶段都通过了测试全绿、review Blocker=0。但门禁放行�
 
 - ✅ **重成包新版本（2026-11-25 21:50 完成）**。此前声称"依赖 M07 模型回路/真实模型端点，无新 TSX 产物来源"是**错的**。实证：`RuleInterpreter` 对"把第二个日历改成 4x4"已产出 `grid=4x4/data=日历/host=日历`（零模型），`compile_spec` 只需这 4 槽；目标 bundle 旧 spec 形状与编译输出逐字一致可继承；`versions.append_version` 支持追加、`PgBundleStore.replace_versions` 支持复用 bundle_id（rollback 已是生产范例）；ADR-012 只缺"会话指针回写"，版本链追加本身可做。现已实现 `BundleService.rework()` + `PgBundleStore.update_content()` + `merge_rework_slots()` 继承 helper：复用 bundle_id、追加版本链，全程零 `model.complete`。此前 fail-closed 避免假绿是对的，但"依赖模型"定性错误。
 - ✅ 四类返工：②ambiguity 追问闭环已覆盖、④成本账数值真实化；①修复表大多不可达不硬做。
-- ✅ **返工③有界 LLM 返工（2026-11-25 21:50 完成接线，真调用留后续）**：拆分表见 `docs/模块-模型依赖与接线拆分表.md`。已落 `services/deterministic/rework.py`（零模型调度：失败证据回填、最多 1 次、非法输出拒绝）+ `services/orchestrator/rework/model_ports.py`（`ReworkLLMPort` 协议 + `GatewayReworkLLM` 真实接线点，走 `deps.model`）+ `channel.py` 返工分支（同款三门禁不豁免、`generation_path=llm-rework`、`model_calls=1`）+ `WIDGETPILOT_REWORK_LLM` env 门控（off 零调用 / on 缺 gateway fail-fast）+ 7 个 mock 测试。真实 `model.complete` 统一留后续接线；mock 只证明调度不变量，不代表模型能力已验收。
+- ✅ **返工③有界 LLM 返工（2026-11-25 21:50 完成接线，真调用留后续）**：拆分表见 `docs/设计/模块-模型依赖与接线拆分表.md`。已落 `services/deterministic/rework.py`（零模型调度：失败证据回填、最多 1 次、非法输出拒绝）+ `services/orchestrator/rework/model_ports.py`（`ReworkLLMPort` 协议 + `GatewayReworkLLM` 真实接线点，走 `deps.model`）+ `channel.py` 返工分支（同款三门禁不豁免、`generation_path=llm-rework`、`model_calls=1`）+ `WIDGETPILOT_REWORK_LLM` env 门控（off 零调用 / on 缺 gateway fail-fast）+ 7 个 mock 测试。真实 `model.complete` 统一留后续接线；mock 只证明调度不变量，不代表模型能力已验收。
 - ✅ P1 遗留已全修（澄清误判 / cost_sink / generation_path 指标）。
 - 📋 描述压缩环节：核实后判定**设计上不该做**（ADR-009 N3 禁止 LLM 摘要/压缩，规则解释器已直接抽 grid/host/data 无需压缩；真正的 tool-message 窗口压缩 `budget.py` 已实现）。此前"排 P5"是伪需求。
 
