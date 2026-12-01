@@ -68,6 +68,7 @@ def register_governance_routes(
     """挂 M11 治理路由（current_user 为 create_app 的 JWT 闭包；dsn 供指标趋势聚合）。"""
     from fastapi import Depends
 
+    from services.control_plane.governance.cost_report import cost_report
     from services.control_plane.governance.metrics_trends import metrics_trends
 
     CurrentUser = Depends(current_user)
@@ -137,3 +138,19 @@ def register_governance_routes(
         except ValueError as exc:
             raise HTTPException(400, {"code": "INPUT_INVALID", "message": str(exc)}) from exc
         return _envelope(trends)
+
+    @app.get("/api/metrics/cost-report")
+    def cost_report_route(
+        range: str = "7d",
+        user: UserRow = CurrentUser,
+    ) -> ApiEnvelope:
+        """成本报表（P1 成本可视化：账面四维 × 天/档位/生成路径/会话 + 供应商口径）。
+
+        权限沿用治理面（curator/admin），user 归属限定聚合范围（只聚合本人数据）。
+        """
+        _require_curator(user)
+        try:
+            report = cost_report(dsn, str(user.id), range)
+        except ValueError as exc:
+            raise HTTPException(400, {"code": "INPUT_INVALID", "message": str(exc)}) from exc
+        return _envelope(report)

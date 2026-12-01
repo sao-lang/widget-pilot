@@ -2,6 +2,7 @@
  * M12/M13 路由壳（URL 参数路由，无 react-router 依赖）：
  * - ?traceId=xxx    → M18 链路追踪页
  * - ?view=metrics   → M11 指标趋势页
+ * - ?view=cost      → P1 成本报表页（账面四维 + 供应商口径）
  * - ?view=traces    → ADR-028 跨会话 trace 列表页
  * - ?view=widgets   → M16 控件墙
  * - 其余            → 会话壳（未登录 → LoginPage；已登录 → SessionsPage，
@@ -10,6 +11,7 @@
 import { useEffect, useState } from "react";
 
 import MetricsTrendPage from "./metrics/MetricsTrendPage.tsx";
+import CostReportPage from "./metrics/CostReportPage.tsx";
 import LoginPage from "./pages/LoginPage.tsx";
 import SessionPage from "./pages/SessionPage.tsx";
 import SessionsPage from "./pages/SessionsPage.tsx";
@@ -37,6 +39,7 @@ export default function App() {
 
   if (traceId !== null) return <TracePage traceId={traceId} />;
   if (view === "metrics") return <MetricsTrendPage />;
+  if (view === "cost") return <CostReportPage />;
   if (view === "traces") return <TraceListPage />;
   if (view === "widgets") return <WidgetWallPage />;
   if (!authed) return <LoginPage />;
