@@ -7,7 +7,8 @@
     "types": ["node"],
     "strict": true,
     "skipLibCheck": true,
-    "noEmit": true
+    "noEmit": true,
+    "allowImportingTsExtensions": true
   },
-  "include": ["server.ts"]
+  "include": ["server.ts", "core.ts", "core.test.ts"]
 }

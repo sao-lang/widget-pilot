@@ -6,7 +6,7 @@
   "scripts": {
     "contracts:check": "pnpm --filter @widgetpilot/contracts run contracts:check",
     "gen:all": "pnpm --filter @widgetpilot/contracts run gen:all",
-    "test:device-sim": "node --experimental-strip-types --test packages/device_sim/ts/index.test.ts packages/device_sim/ts/telemetry.test.ts packages/widget_bridge/ts/device-channel.test.ts apps/web/src/state/session-view.test.ts apps/web/src/state/seq-merge.test.ts apps/web/src/state/replay.test.ts apps/web/src/lib/base.test.ts apps/web/src/pages/session-page.test.ts apps/web/src/pages/user-timeline.test.ts apps/web/src/dev/metrics/cost-report-utils.test.ts"
+    "test:device-sim": "node --experimental-strip-types --test packages/device_sim/ts/index.test.ts packages/device_sim/ts/telemetry.test.ts packages/widget_bridge/ts/device-channel.test.ts apps/web/src/state/session-view.test.ts apps/web/src/state/seq-merge.test.ts apps/web/src/state/replay.test.ts apps/web/src/lib/base.test.ts apps/web/src/pages/session-page.test.ts apps/web/src/pages/user-timeline.test.ts apps/web/src/dev/metrics/cost-report-utils.test.ts apps/bff/core.test.ts"
   },
   "devDependencies": {
     "typescript": "^5.7.0"
